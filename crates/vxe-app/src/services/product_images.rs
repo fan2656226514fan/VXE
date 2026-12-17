@@ -16,6 +16,32 @@ pub struct Product {
     pub variants: &'static [Variant],
 }
 
+const ATK_X1_ULTIMATE: Product = Product {
+    key: "atk-x1-ultimate",
+    variants: &[
+        Variant {
+            id: "white",
+            name: "白色",
+            png: include_bytes!("../../../../src/assets/products/atk_white.png"),
+        },
+        Variant {
+            id: "black",
+            name: "黑色",
+            png: include_bytes!("../../../../src/assets/products/atk_black.png"),
+        },
+        Variant {
+            id: "purple",
+            name: "紫色",
+            png: include_bytes!("../../../../src/assets/products/atk_purple.png"),
+        },
+        Variant {
+            id: "red",
+            name: "红色",
+            png: include_bytes!("../../../../src/assets/products/atk_red.png"),
+        },
+    ],
+};
+
 const GAMESIR_T4N_LITE: Product = Product {
     key: "gamesir-t4n-lite",
     variants: &[
@@ -29,37 +55,99 @@ const GAMESIR_T4N_LITE: Product = Product {
             name: "绿色",
             png: include_bytes!("../../../../src/assets/products/gamesir_green.png"),
         },
+        Variant {
+            id: "blue",
+            name: "午夜蓝",
+            png: include_bytes!("../../../../src/assets/products/gamesir_blue.png"),
+        },
+        Variant {
+            id: "gray",
+            name: "灰色",
+            png: include_bytes!("../../../../src/assets/products/gamesir_gray.png"),
+        },
+        Variant {
+            id: "black",
+            name: "黑色",
+            png: include_bytes!("../../../../src/assets/products/gamesir_black.png"),
+        },
     ],
 };
 
 const LEOBOG_HI75: Product = Product {
     key: "leobog-hi75",
-    variants: &[Variant {
-        id: "white",
-        name: "白色",
-        png: include_bytes!("../../../../src/assets/products/leobog_white.png"),
-    }],
+    variants: &[
+        Variant {
+            id: "white",
+            name: "白紫",
+            png: include_bytes!("../../../../src/assets/products/leobog_white.png"),
+        },
+        Variant {
+            id: "whiteblue",
+            name: "白蓝",
+            png: include_bytes!("../../../../src/assets/products/leobog_whiteblue.png"),
+        },
+        Variant {
+            id: "blackpink",
+            name: "黑粉",
+            png: include_bytes!("../../../../src/assets/products/leobog_blackpink.png"),
+        },
+        Variant {
+            id: "black",
+            name: "黑紫",
+            png: include_bytes!("../../../../src/assets/products/leobog_black.png"),
+        },
+    ],
 };
 
 const TAIDU_THS318: Product = Product {
     key: "taidu-ths318",
-    variants: &[Variant {
-        id: "orange",
-        name: "黑橙",
-        png: include_bytes!("../../../../src/assets/products/taidu_orange.png"),
-    }],
+    variants: &[
+        Variant {
+            id: "orange",
+            name: "黑橙",
+            png: include_bytes!("../../../../src/assets/products/taidu_orange.png"),
+        },
+        Variant {
+            id: "blue",
+            name: "冰蓝",
+            png: include_bytes!("../../../../src/assets/products/taidu_blue.png"),
+        },
+        Variant {
+            id: "yellow",
+            name: "明黄",
+            png: include_bytes!("../../../../src/assets/products/taidu_yellow.png"),
+        },
+        Variant {
+            id: "cyan",
+            name: "青蓝",
+            png: include_bytes!("../../../../src/assets/products/taidu_cyan.png"),
+        },
+    ],
 };
 
 const OPPO_ENCO_X3: Product = Product {
     key: "oppo-enco-x3",
-    variants: &[Variant {
-        id: "white",
-        name: "米白",
-        png: include_bytes!("../../../../src/assets/products/oppo_white.png"),
-    }],
+    variants: &[
+        Variant {
+            id: "white",
+            name: "米白",
+            png: include_bytes!("../../../../src/assets/products/oppo_white.png"),
+        },
+        Variant {
+            id: "black",
+            name: "雅黑",
+            png: include_bytes!("../../../../src/assets/products/oppo_black.png"),
+        },
+    ],
 };
 
-const PRODUCTS: &[Product] = &[GAMESIR_T4N_LITE, LEOBOG_HI75, TAIDU_THS318, OPPO_ENCO_X3];
+const PRODUCTS: &[Product] = &[
+    ATK_X1_ULTIMATE,
+    GAMESIR_T4N_LITE,
+    LEOBOG_HI75,
+    TAIDU_THS318,
+    OPPO_ENCO_X3,
+];
 
 fn field<'a>(device: &'a Value, key: &str) -> &'a str {
     device.get(key).and_then(Value::as_str).unwrap_or("")
@@ -71,6 +159,12 @@ pub fn product_for_device(device: &Value) -> Option<&'static Product> {
     let profile = field(device, "profile").to_lowercase();
     let id = field(device, "id").to_lowercase();
     let label = field(device, "label").to_lowercase();
+    if model == "atk-x1-ultimate"
+        || profile == "atk-f1-family"
+        || label.contains("x1 ultimate")
+    {
+        return Some(&ATK_X1_ULTIMATE);
+    }
     if model == "gamesir-t4n-lite-a5"
         || profile == "gamesir-t4n-a5"
         || (profile == "gatt"
@@ -84,10 +178,7 @@ pub fn product_for_device(device: &Value) -> Option<&'static Product> {
     {
         return Some(&LEOBOG_HI75);
     }
-    if model == "taidu-ths318-usb"
-        || profile == "taidu-ths318-usb"
-        || label.contains("ths318")
-    {
+    if model == "taidu-ths318-usb" || profile == "taidu-ths318-usb" || label.contains("ths318") {
         return Some(&TAIDU_THS318);
     }
     if profile == "bt-audio" || id.starts_with("rfcomm:") || label.contains("enco x3") {
