@@ -10150,11 +10150,6 @@ const COMMUNITY8_JSON: &str = r#"{
         "vid": "3537",
         "pid": "105A",
         "wired_pid": ""
-      },
-      {
-        "vid": "3537",
-        "pid": "1040",
-        "wired_pid": ""
       }
     ],
     "match": {
@@ -11864,6 +11859,46 @@ const COMMUNITY11_JSON: &str = r#"{
       "pick": "last",
       "min_interval_s": 60
     }
+  },
+  "gamesir-t4n-a5": {
+    "schema_version": 1,
+    "label": "盖世小鸡 GameSir T4n Lite 手柄（USB 有线 / 2.4G）",
+    "vendor": "盖世小鸡 GameSir",
+    "keywords": "GameSir T4n Lite Nova Lite 手柄 USB 2.4G XInput DInput Switch",
+    "notes": "第一代 T4n Lite / Nova Lite：USB 有线与 2.4G 接收器同一组 USB 身份（3537:1040 XInput、3537:1041 DInput、057E:2009 Switch），FF7A 厂商集合 64B 报告（写 65B，含 report id 0）。A5 帧查询 A5 04 04 AD → A5 06 04 <percent> <charging> <sum>；原厂 2.4G 接收器固件回 A5 05 FF 04 AD（不支持），USB 有线直连控制器可读电量与充电位。XInput 模式下 Windows.Gaming.Input 另可提供电量/充电。来源 omesis-sec/nova-lite-reverse-engineering（Apache-2.0，仅取协议事实）。",
+    "known_ids": [
+      {
+        "vid": "3537",
+        "pid": "1040",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3537",
+        "pid": "1041",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF7A",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 A5 04 04 AD",
+      "out_len": 65,
+      "in_len": 65,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 5
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1000,
+      "total_timeout_s": 3,
+      "pick": "last"
+    }
   }
 }"#;
 
@@ -13551,8 +13586,8 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
             table.len(),
-            193,
-            "57 builtin + 17 community + 24 community2 + 7 community3 + 21 community4 + 14 community5 + 10 community6 + 14 community7 + 13 community8 + 12 community9 + 2 community10 + 2 community11"
+            194,
+            "57 builtin + 17 community + 24 community2 + 7 community3 + 21 community4 + 14 community5 + 10 community6 + 14 community7 + 13 community8 + 12 community9 + 2 community10 + 3 community11"
         );
         assert!(table.contains_key("mchose-kb-ff04"));
         assert!(table.contains_key("nzxt-lift-elite"));

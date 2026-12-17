@@ -576,7 +576,7 @@ fn scan_with_tables(
             instance: String::new(),
             hit: true,
             level: Some(device.level),
-            charging: false,
+            charging: device.charging,
         });
     }
 
@@ -1013,6 +1013,7 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
         device.bt_addr = found.addr;
         device.icon = bt_icon(&label);
         device.level = Some(found.level);
+        device.charging = found.charging;
         out.push(device);
     }
     for (addr, name, reading) in crate::bleadv::read_all() {
@@ -1028,6 +1029,7 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
         device.bt_addr = addr;
         device.icon = "earbuds".to_string();
         device.level = reading.aggregate();
+        device.charging = reading.left_charging || reading.right_charging;
         out.push(device);
     }
     // RFCOMM 与 GATT / BLE 广播一样读缓存：没起后台轮询时是空的。

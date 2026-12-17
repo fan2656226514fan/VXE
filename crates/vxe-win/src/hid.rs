@@ -1486,6 +1486,36 @@ fn parse_report(profile: &Profile, raw: &[u8], wired: bool) -> (Option<i64>, boo
             _ => (None, false),
         };
     }
+    if profile.id == "gamesir-t4n-a5" {
+        // FF7A 输入报告可能带 report ID 0；A5 帧：A5 len cmd data... checksum。
+        let data = if raw.first() == Some(&0) && raw.get(1) == Some(&0xA5) {
+            &raw[1..]
+        } else {
+            raw
+        };
+        if data.len() < 4 || data[0] != 0xA5 {
+            return (None, false);
+        }
+        let size = usize::from(data[1]);
+        if size < 4 || size > data.len() {
+            return (None, false);
+        }
+        let checksum = data[..size - 1]
+            .iter()
+            .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        if checksum != data[size - 1] {
+            return (None, false);
+        }
+        let cmd = data[2];
+        if cmd == 0xFF {
+            // A5 05 FF 04 AD：原厂 2.4G 接收器不支持转发控制器电量。
+            return (None, false);
+        }
+        if cmd != 0x04 || size < 6 || data[3] > 100 {
+            return (None, false);
+        }
+        return (Some(i64::from(data[3])), data[4] != 0);
+    }
 
     if profile.id == "mchose-qhw-keyboard" {
         let raw = raw.strip_prefix(&[0]).unwrap_or(raw);
@@ -2442,6 +2472,31 @@ mod tests {
         ] {
             assert_eq!(parse_report(profile, &frame, false), want, "{frame:02X?}");
         }
+    }
+
+    #[test]
+    fn gamesir_t4n_a5_frames_decode_battery_and_charging() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["gamesir-t4n-a5"];
+        // A5 06 04 <percent> <charging> <checksum>，前面可能带 report ID 0。
+        let mut frame = vec![0u8, 0xA5, 0x06, 0x04, 0x3B, 0x01];
+        let sum = frame[1..6].iter().fold(0u8, |s, b| s.wrapping_add(*b));
+        frame.push(sum);
+        assert_eq!(parse_report(profile, &frame, false), (Some(59), true));
+        let mut frame = vec![0xA5, 0x06, 0x04, 0x50, 0x00];
+        let sum = frame.iter().fold(0u8, |s, b| s.wrapping_add(*b));
+        frame.push(sum);
+        assert_eq!(parse_report(profile, &frame, false), (Some(80), false));
+        // 原厂接收器不支持转发电量：A5 05 FF 04 AD（checksum AD）。
+        assert_eq!(
+            parse_report(profile, &[0u8, 0xA5, 0x05, 0xFF, 0x04, 0xAD], false),
+            (None, false)
+        );
+        // 校验和错误不接受。
+        let mut bad = vec![0xA5, 0x06, 0x04, 0x50, 0x00, 0x00];
+        bad[0] = 0xA5;
+        assert_eq!(parse_report(profile, &bad, false), (None, false));
     }
 
     #[test]

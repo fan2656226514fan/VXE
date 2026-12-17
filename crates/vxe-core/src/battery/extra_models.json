@@ -34,5 +34,26 @@
       "THS318"
     ],
     "keywords": "钛度 TAIDU THS318 轻鸾 无线耳机 2.4G USB"
+  },
+  "gamesir-t4n-lite-a5": {
+    "label": "盖世小鸡 GameSir T4n Lite 手柄（USB / 2.4G）",
+    "vendor": "盖世小鸡 GameSir",
+    "icon": "gamepad",
+    "link": "2.4G",
+    "profile": "gamesir-t4n-a5",
+    "known_ids": [
+      {
+        "vid": "3537",
+        "pid": "1040",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3537",
+        "pid": "1041",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "GameSir T4n Lite Nova Lite 手柄 USB 2.4G"
   }
 }

@@ -39,8 +39,8 @@ use vxe_win::{bleadv, bt, gatt, hid, hidbatt, hidpp, passive, rfcomm, serial, wg
 /// 逐台重连既慢又费电，所以在 `collect` 里各扫一次、按身份建表，`read_one` 只查表。
 #[derive(Default)]
 struct ChannelLevels {
-    /// 蓝牙音频：归一化 MAC → 电量。
-    audio: HashMap<String, u8>,
+    /// 蓝牙音频：归一化 MAC → (电量, 充电)。
+    audio: HashMap<String, (u8, bool)>,
     /// Windows.Gaming.Input：槽位 → (电量, 充电)。
     wgi: HashMap<u32, (u8, bool)>,
     /// USB 串口 / HID 电池：设备接口路径 → (电量, 充电)。
@@ -48,8 +48,8 @@ struct ChannelLevels {
     hidbatt: HashMap<String, (u8, bool)>,
     /// 罗技 HID++：路径#槽位 → (电量, 充电)。
     hidpp: HashMap<String, (u8, bool)>,
-    /// GATT 电池服务：MAC → 电量。
-    gatt: HashMap<String, u8>,
+    /// GATT 电池服务：MAC → (电量, 充电)。
+    gatt: HashMap<String, (u8, bool)>,
     /// BLE 广播 TWS：MAC → 三路读数。
     tws: HashMap<String, bleadv::TwsReading>,
     /// RFCOMM / SPP：MAC → 主电量及左右耳/盒读数。
@@ -68,7 +68,12 @@ impl ChannelLevels {
         let audio = if devices.iter().any(is_audio) {
             bt::read_all()
                 .into_iter()
-                .map(|device| (bt::normalize_addr(&device.addr), device.level))
+                .map(|device| {
+                    (
+                        bt::normalize_addr(&device.addr),
+                        (device.level, device.charging),
+                    )
+                })
                 .collect()
         } else {
             HashMap::new()
@@ -124,7 +129,7 @@ impl ChannelLevels {
         let gatt = if wants(gatt::PROFILE_ID) {
             gatt::read_all()
                 .into_iter()
-                .map(|device| (device.addr, device.level))
+                .map(|device| (device.addr, (device.level, device.charging)))
                 .collect()
         } else {
             HashMap::new()
@@ -343,13 +348,7 @@ fn read_one(
     passive: Option<&passive::Hub>,
 ) -> ReadResult {
     if is_audio(dev) {
-        return from_lookup(
-            channels
-                .audio
-                .get(&bt::normalize_addr(&dev.bt_addr))
-                .copied()
-                .map(|level| (level, false)),
-        );
+        return from_lookup(channels.audio.get(&bt::normalize_addr(&dev.bt_addr)).copied());
     }
     if dev.profile.eq_ignore_ascii_case(xinput::PROFILE_ID) {
         let index = dev.pid.parse::<u32>().unwrap_or(u32::MAX);
@@ -371,24 +370,22 @@ fn read_one(
     }
     // GATT 按 MAC 认领；RFCOMM 读路径未接通，直接落 Absent。
     if dev.profile.eq_ignore_ascii_case(gatt::PROFILE_ID) {
-        return from_lookup(
-            channels
-                .gatt
-                .get(&bt::normalize_addr(&dev.bt_addr))
-                .copied()
-                .map(|level| (level, false)),
-        );
+        return from_lookup(channels.gatt.get(&bt::normalize_addr(&dev.bt_addr)).copied());
     }
     if dev.profile.eq_ignore_ascii_case(bleadv::PROFILE_ID) {
         // 主 level 取左右耳较小值，托盘与告警逻辑与单路设备一致；
         // 三路明细在 collect 的后置填充里补进 DeviceStatus.channels。
-        return from_lookup(
-            channels
-                .tws
-                .get(&bt::normalize_addr(&dev.bt_addr))
-                .and_then(bleadv::TwsReading::aggregate)
-                .map(|level| (level, false)),
-        );
+        let reading = channels
+            .tws
+            .get(&bt::normalize_addr(&dev.bt_addr))
+            .and_then(|reading| {
+                reading.aggregate().map(|level| {
+                    let charging = (reading.left.is_some() && reading.left_charging)
+                        || (reading.right.is_some() && reading.right_charging);
+                    (level, charging)
+                })
+            });
+        return from_lookup(reading);
     }
     if dev.profile.eq_ignore_ascii_case(rfcomm::PROFILE_ID) {
         return from_lookup(

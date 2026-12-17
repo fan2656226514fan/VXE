@@ -31,6 +31,8 @@ pub const LABEL: &str = "GATT 电池服务电量";
 const BATTERY_SERVICE: GUID = GUID::from_u128(0x0000180F_0000_1000_8000_00805F9B34FB);
 /// Battery Level Characteristic `0x2A19`。
 const BATTERY_LEVEL: GUID = GUID::from_u128(0x00002A19_0000_1000_8000_00805F9B34FB);
+/// Battery Level Status Characteristic `0x2BED`（含充电状态位）。
+const BATTERY_LEVEL_STATUS: GUID = GUID::from_u128(0x00002BED_0000_1000_8000_00805F9B34FB);
 /// 后台轮询间隔；电量变化慢，15 秒足够，比 3 秒省电得多。
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
 /// 缓存超过这个时间没更新就丢弃（设备走开或断开）。
@@ -46,10 +48,12 @@ pub struct GattDevice {
     pub addr: String,
     pub label: String,
     pub level: u8,
+    pub charging: bool,
 }
 
 struct Entry {
     level: u8,
+    charging: bool,
     label: String,
     at: Instant,
 }
@@ -100,49 +104,103 @@ fn buffer_bytes(buffer: &windows::Storage::Streams::IBuffer) -> Option<Vec<u8>> 
     Some(bytes)
 }
 
-/// 读一只 BLE 设备的电池电量；没有电池服务或读失败返回 `None`。
-fn read_device(device_id: &HSTRING) -> Option<(u64, u8, String)> {
+/// 解析 Battery Level Status（0x2BED）：返回 (电量, 充电中)。
+///
+/// 布局：Flags(1, bit1=含电量) + Power State(2 小端；bits5..6=充电状态，1=充电中)
+/// + Identifier(可选 2) + Battery Level(可选 1)。
+fn parse_level_status(bytes: &[u8]) -> (Option<u8>, bool) {
+    let Some(&flags) = bytes.first() else {
+        return (None, false);
+    };
+    if bytes.len() < 3 {
+        return (None, false);
+    }
+    let power = u16::from_le_bytes([bytes[1], bytes[2]]);
+    let charging = ((power >> 5) & 0x03) == 1;
+    let level = if flags & 0x02 != 0 {
+        let offset = 3 + if flags & 0x01 != 0 { 2 } else { 0 };
+        bytes
+            .get(offset)
+            .copied()
+            .filter(|level| *level <= 100)
+    } else {
+        None
+    };
+    (level, charging)
+}
+
+/// 读一只 BLE 设备的电池电量/充电状态；没有电池服务或读失败返回 `None`。
+fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
     use windows::Devices::Bluetooth::BluetoothLEDevice;
 
-    let from_id = BluetoothLEDevice::FromIdAsync(device_id).ok()?;
-    let device = block_on(&from_id)?;
-    let address = device.BluetoothAddress().ok()?;
+    let from_address = BluetoothLEDevice::FromBluetoothAddressAsync(address).ok()?;
+    let device = block_on(&from_address)?;
+    // 注意：BT HID 设备常报告 Disconnected（0）但 GATT 仍可直连读取，
+    // 不要在这里按 ConnectionStatus 过滤（实测 Xbox/GameSir 蓝牙手柄如此）。
     let label = device
         .Name()
         .ok()
         .map(|name| name.to_string())
         .unwrap_or_default();
 
-    // Uncached：拿到的是设备当前值，不是 Windows 缓存的陈旧值。
-    let services_op = device
-        .GetGattServicesForUuidWithCacheModeAsync(BATTERY_SERVICE, BluetoothCacheMode::Uncached)
-        .ok()?;
-    let services = block_on(&services_op)?;
-    if services.Status().ok()? != GattCommunicationStatus::Success {
-        return None;
-    }
-
-    for service in services.Services().ok()?.into_iter() {
-        let Ok(characteristics) = service.GetAllCharacteristics() else {
+    // 优先 Uncached 取当前值；部分耳机/手柄不支持 Uncached 时会返回空或错误，
+    // 退回 Cached（Windows 的 GATT 缓存通常由设备通知保持更新）。
+    for cache in [BluetoothCacheMode::Uncached, BluetoothCacheMode::Cached] {
+        // 不用 GetGattServicesForUuidAsync：部分 Xbox 模式手柄/耳机在它上面返回空，
+        // 列全部服务后再按 Battery Service UUID 过滤。
+        let Ok(services_op) = device.GetGattServicesWithCacheModeAsync(cache) else {
             continue;
         };
-        for characteristic in characteristics.into_iter() {
-            if characteristic.Uuid().ok()? != BATTERY_LEVEL {
+        let Some(services) = block_on(&services_op) else {
+            continue;
+        };
+        let Ok(service_list) = services.Services() else {
+            continue;
+        };
+        let mut level: Option<u8> = None;
+        let mut charging = false;
+        for service in service_list.into_iter() {
+            if service.Uuid().ok() != Some(BATTERY_SERVICE) {
                 continue;
             }
-            let read_op = characteristic
-                .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
-                .ok()?;
-            let result = block_on(&read_op)?;
-            if result.Status().ok()? != GattCommunicationStatus::Success {
+            let Ok(characteristics) = service.GetAllCharacteristics() else {
                 continue;
+            };
+            for characteristic in characteristics.into_iter() {
+                let Ok(uuid) = characteristic.Uuid() else {
+                    continue;
+                };
+                if uuid != BATTERY_LEVEL && uuid != BATTERY_LEVEL_STATUS {
+                    continue;
+                }
+                let Ok(read_op) = characteristic.ReadValueWithCacheModeAsync(cache) else {
+                    continue;
+                };
+                let Some(result) = block_on(&read_op) else {
+                    continue;
+                };
+                if result.Status().ok() != Some(GattCommunicationStatus::Success) {
+                    continue;
+                }
+                let Some(bytes) = result.Value().ok().and_then(|value| buffer_bytes(&value))
+                else {
+                    continue;
+                };
+                if uuid == BATTERY_LEVEL {
+                    if let Some(value) = bytes.first().copied().filter(|value| *value <= 100) {
+                        level = Some(value);
+                    }
+                } else {
+                    let (status_level, status_charging) = parse_level_status(&bytes);
+                    if status_level.is_some() {
+                        level = level.or(status_level);
+                    }
+                    charging |= status_charging;
+                }
             }
-            let bytes = buffer_bytes(&result.Value().ok()?)?;
-            let level = *bytes.first()?;
-            if level > 100 {
-                continue;
-            }
-            return Some((address, level, label));
+        }
+        if let Some(level) = level {
+            return Some((address, level, charging, label));
         }
     }
     None
@@ -157,6 +215,7 @@ struct CandidateIds {
     id_keys: HashSet<String>,
 }
 
+#[allow(dead_code)]
 impl CandidateIds {
     fn push_address(&mut self, address: u64) -> bool {
         if self.address_keys.insert(address) {
@@ -240,22 +299,22 @@ fn candidate_ids() -> CandidateIds {
 
 /// Read each discovered device once per polling round, keyed by its Bluetooth MAC.
 fn scan_once() {
-    let candidates = candidate_ids();
-    let mut seen = HashSet::new();
+    let mut seen = std::collections::HashSet::new();
     for (addr, _) in crate::bt::present_addrs() {
-        if let Ok(address) = u64::from_str_radix(&addr, 16) {
-            seen.insert(address);
+        let Ok(address) = u64::from_str_radix(addr.trim(), 16) else {
+            continue;
+        };
+        if address == 0 {
+            continue;
         }
-    }
-    let ids = candidates.ids;
-    for id in ids {
-        if let Some((address, level, label)) = read_device(&id)
+        if let Some((address, level, charging, label)) = read_address(address)
             && seen.insert(address)
         {
             lock_cache().insert(
                 mac_of(address),
                 Entry {
                     level,
+                    charging,
                     label,
                     at: Instant::now(),
                 },
@@ -291,6 +350,7 @@ pub fn read_all() -> Vec<GattDevice> {
             addr: addr.clone(),
             label: entry.label.clone(),
             level: entry.level,
+            charging: entry.charging,
         })
         .collect()
 }
@@ -298,8 +358,8 @@ pub fn read_all() -> Vec<GattDevice> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BATTERY_LEVEL, BATTERY_SERVICE, CandidateIds, POLL_INTERVAL, PROFILE_ID, STALE_AFTER,
-        mac_of,
+        BATTERY_LEVEL, BATTERY_LEVEL_STATUS, BATTERY_SERVICE, CandidateIds, POLL_INTERVAL,
+        PROFILE_ID, STALE_AFTER, mac_of, parse_level_status,
     };
     use std::time::Duration;
 
@@ -331,6 +391,10 @@ mod tests {
             BATTERY_LEVEL.to_u128(),
             0x00002A19_0000_1000_8000_00805F9B34FB
         );
+        assert_eq!(
+            BATTERY_LEVEL_STATUS.to_u128(),
+            0x00002BED_0000_1000_8000_00805F9B34FB
+        );
     }
 
     #[test]
@@ -338,6 +402,17 @@ mod tests {
         assert_eq!(mac_of(0xAABBCCDDEEFF), "AABBCCDDEEFF");
         // 小地址也要补满 12 位，否则去重键会撞。
         assert_eq!(mac_of(0x1), "000000000001");
+    }
+
+    #[test]
+    fn battery_level_status_parses_charge_state_and_level() {
+        // Flags=0x02 (level present), PowerState=0x0021 (charge state bits5..6 = 1 charging).
+        assert_eq!(parse_level_status(&[0x02, 0x21, 0x00, 0x5C]), (Some(92), true));
+        // Discharging active: power state 0x0041 -> bits 5..6 = 2.
+        assert_eq!(parse_level_status(&[0x02, 0x41, 0x00, 0x50]), (Some(80), false));
+        // Identifier present (flags 0x03) shifts level to offset 5.
+        assert_eq!(parse_level_status(&[0x03, 0x21, 0x00, 0x00, 0x00, 0x64]), (Some(100), true));
+        assert_eq!(parse_level_status(&[]), (None, false));
     }
 
     #[test]

@@ -51,6 +51,16 @@ const KEY_BATTERY: DEVPROPKEY = DEVPROPKEY {
     },
     pid: 2,
 };
+/// 同一 GUID 的充电标记（Boolean，DEVPROP_TRUE = 0xFF）。
+const KEY_CHARGING: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID {
+        data1: 0x104E_A319,
+        data2: 0x6EE2,
+        data3: 0x4701,
+        data4: [0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5],
+    },
+    pid: 3,
+};
 
 const ENUM_KEY: &str = r"SYSTEM\CurrentControlSet\Enum";
 const FRIENDLY_NAME: &str = "FriendlyName";
@@ -82,6 +92,7 @@ pub struct BtDevice {
     pub vid: String,
     pub pid: String,
     pub level: u8,
+    pub charging: bool,
     pub instance: String,
 }
 
@@ -104,11 +115,14 @@ pub fn read_all() -> Vec<BtDevice> {
             }
         };
         let group = &mut groups[index].1;
-        if group.level.is_none()
-            && let Some(level) = battery_of(&instance)
-        {
-            group.level = Some(level);
-            group.node = instance.clone();
+        if let Some(level) = battery_of(&instance) {
+            if group.level.is_none() {
+                group.level = Some(level);
+                group.node = instance.clone();
+            }
+            if charging_of(&instance) {
+                group.charging = true;
+            }
         }
         group.instances.push(instance);
     }
@@ -131,6 +145,7 @@ pub fn read_all() -> Vec<BtDevice> {
             vid: vid_of(&low).unwrap_or_default(),
             pid: pid_of(&low).unwrap_or_default(),
             level,
+            charging: group.charging,
             instance: group.node,
         });
     }
@@ -223,6 +238,7 @@ pub fn connection_map() -> Option<HashMap<String, bool>> {
 struct Group {
     instances: Vec<String>,
     level: Option<u8>,
+    charging: bool,
     /// 真正报出电量的那个节点，vid/pid 从它这里取。
     node: String,
 }
@@ -301,6 +317,24 @@ fn devnode_property(devinst: u32, key: &DEVPROPKEY, cap: usize) -> Option<(DEVPR
         }
     }
     None
+}
+
+fn charging_of(instance: &str) -> bool {
+    let device_id = wide(instance);
+    let mut devinst: u32 = 0;
+    let rc = unsafe {
+        CM_Locate_DevNodeW(
+            &mut devinst,
+            PCWSTR(device_id.as_ptr()),
+            CM_LOCATE_DEVNODE_NORMAL,
+        )
+    };
+    if rc != CR_SUCCESS {
+        return false;
+    }
+    devnode_property(devinst, &KEY_CHARGING, 8)
+        .and_then(|(_ptype, raw)| raw.first().copied())
+        .is_some_and(|value| value != 0)
 }
 
 fn battery_of(instance: &str) -> Option<u8> {
