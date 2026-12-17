@@ -1379,6 +1379,9 @@ fn window_options(spec: WindowSpec, bounds: Bounds<gpui::Pixels>) -> WindowOptio
         is_movable: false,
         is_resizable: false,
         is_minimizable: spec.id == SurfaceId::Main,
+        // 背景窗口也按显示器刷新率绘制：GPUI 默认在窗口失焦时把帧率压到 30 fps，
+        // 轮播和涟漪动画在软件窗口位于其他窗口后面时会明显卡顿。
+        inactive_frame_interval: None,
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
