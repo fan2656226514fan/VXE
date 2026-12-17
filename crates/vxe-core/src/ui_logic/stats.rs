@@ -122,7 +122,7 @@ pub struct DisplayLevel {
     pub live: bool,
 }
 
-/// 展示用电量：实时优先，休眠/掉线退回上次读数。
+/// 展示用电量：实时优先，休眠退回上次读数；未连接（掉线）显示 `--`，不展示旧缓存。
 pub fn level_of(device: &DeviceStatus) -> DisplayLevel {
     if device.state == Some(BatteryState::Ok)
         && let Some(level) = device.level.filter(|v| v.is_finite())
@@ -130,6 +130,12 @@ pub fn level_of(device: &DeviceStatus) -> DisplayLevel {
         return DisplayLevel {
             level: Some(level),
             live: true,
+        };
+    }
+    if device.state == Some(BatteryState::Absent) {
+        return DisplayLevel {
+            level: None,
+            live: false,
         };
     }
     if let Some(last) = device.last.filter(|v| v.is_finite()) {
@@ -270,9 +276,10 @@ mod tests {
         assert_eq!(
             level_of(&absent),
             DisplayLevel {
-                level: Some(50.0),
+                level: None,
                 live: false
-            }
+            },
+            "未连接不展示旧缓存"
         );
 
         let error_no_last = DeviceStatus::new(BatteryState::Error, Some(77.0));
@@ -376,8 +383,8 @@ mod tests {
         let got = stats(&mixed);
         assert_eq!(got.total, 4);
         assert_eq!(got.online, 2);
-        assert_eq!(got.min, Some(10.0));
-        assert_eq!(got.avg, 47); // 140 / 3 = 46.666…
+        assert_eq!(got.min, Some(40.0));
+        assert_eq!(got.avg, 65); // (90 + 40) / 2
 
         // 95 + 96 = 191 / 2 = 95.5 → 96（奇数进偶数）
         let pair2 = [
