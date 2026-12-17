@@ -3,8 +3,8 @@
 //! The pipeline is the optimized one from `rust/spikes/s3-glass`:
 //!
 //! 1. wallpaper cover fit (`ratio`, `dx`/`dy`, theme fill) — rayon bilinear;
-//! 2. custom wallpapers only: backdrop blur (`bg_blur × scale`, CSS px = 2σ)
-//!    plus `saturate(115%)`;
+//! 2. when `bg_blur > 0`: backdrop blur (`bg_blur × scale`, CSS px = 2σ)
+//!    plus `saturate(115%)` — applies to both built-in and custom wallpapers;
 //! 3. dim overlay (`dim` %) and the `--win-bg` gradient (two `rgba()` stops,
 //!    parsed from the theme token table);
 //! 4. card backdrop: blur the finished window layer by `--card-blur × scale`
@@ -62,10 +62,11 @@ const LIGHT_WIN_BG: [[f32; 4]; 2] = [[255.0, 255.0, 255.0, 0.56], [255.0, 255.0,
 /// Everything the background layer needs to bake.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BackgroundParams {
-    /// Wallpaper placement (ratio/pan/fill) plus the custom blur and dim state.
+    /// Wallpaper placement (ratio/pan/fill) plus the blur and dim state.
     pub wallpaper: WallpaperParams,
-    /// `true` when the user supplied a wallpaper: enables the backdrop
-    /// blur + saturation layer (`--bg-blur` / `saturate(115%)`).
+    /// `true` when the user supplied a wallpaper: controls the contained
+    /// fill of auxiliary windows. Backdrop blur/saturation depends only on
+    /// `bg_blur` and applies to built-in wallpapers as well.
     pub custom: bool,
 }
 
@@ -252,7 +253,7 @@ fn finish_window_backdrop(
     scale: f32,
     params: BackgroundParams,
 ) -> RgbaImage {
-    if params.custom && params.wallpaper.bg_blur > 0.0 {
+    if params.wallpaper.bg_blur > 0.0 {
         // CSS `blur(Npx)` is a Gaussian with σ = N / 2.
         let sigma = params.wallpaper.bg_blur * normalized_scale(scale) / 2.0;
         window_bg = box_blur_fractional(window_bg, sigma);
@@ -738,8 +739,7 @@ fn box_blur_vertical(src: &[u8], dst: &mut [u8], width: usize, height: usize, ke
 // ---------------------------------------------------------------------------
 
 /// Baked-texture cache key: theme + device size + scale + the background state
-/// quantized to editor precision. `bg_blur` is ignored (folded to 0) for the
-/// built-in wallpaper because the bake ignores it too.
+/// quantized to editor precision. Blur applies to built-in and custom wallpapers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlassKey {
     pub theme: ThemeId,
@@ -754,7 +754,7 @@ pub struct GlassKey {
     pub dx_centi: i32,
     /// Pan y × 100.
     pub dy_centi: i32,
-    /// Blur px × 100 (0 when `custom` is false).
+    /// Blur px × 100.
     pub bg_blur_centi: i32,
     pub dim: u8,
     pub fill_dark: bool,
@@ -778,11 +778,7 @@ impl GlassKey {
             ratio_milli: quantize_i32(wallpaper.ratio, 1000.0),
             dx_centi: quantize_i32(wallpaper.dx, 100.0),
             dy_centi: quantize_i32(wallpaper.dy, 100.0),
-            bg_blur_centi: if params.custom {
-                quantize_i32(wallpaper.bg_blur, 100.0)
-            } else {
-                0
-            },
+            bg_blur_centi: quantize_i32(wallpaper.bg_blur, 100.0),
             dim: wallpaper.dim,
             fill_dark: wallpaper.fill_dark,
         }
@@ -1302,14 +1298,15 @@ mod tests {
     }
 
     #[test]
-    fn builtin_cache_key_ignores_the_blur_strength() {
+    fn builtin_cache_key_tracks_the_blur_strength() {
         let theme = Theme::dark();
         let mut with_blur = BackgroundParams::builtin();
         with_blur.wallpaper.bg_blur = 30.0;
         let builtin = BackgroundParams::builtin();
-        assert_eq!(
+        assert_ne!(
             GlassKey::new(&theme, 8, 8, 1.0, builtin),
-            GlassKey::new(&theme, 8, 8, 1.0, with_blur)
+            GlassKey::new(&theme, 8, 8, 1.0, with_blur),
+            "the built-in wallpaper now honours bg_blur, so the key must include it"
         );
 
         let mut custom_a = BackgroundParams::custom();
