@@ -4606,7 +4606,7 @@ fn photo_summary_card(
                 .flex_col()
                 .gap(px(metrics.s(typ.gap_meta)))
                 .when(appearance.is_none_or(|a| a.draft.link), |el| {
-                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink3, ink))
+                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink2, ink))
                 })
                 .when(appearance.is_none_or(|a| a.draft.ident), |el| {
                     el.child(photo_meta_row(
@@ -5473,7 +5473,7 @@ fn photo_meta_link_row(
         .child(styled_text(
             "连接方式",
             typ.meta_label,
-            FontWeight::NORMAL,
+            FontWeight::MEDIUM,
             ink3,
             metrics,
             FONT_BODY,
@@ -5528,7 +5528,7 @@ fn photo_meta_row(
         .child(styled_text(
             label,
             typ.meta_label,
-            FontWeight::NORMAL,
+            FontWeight::MEDIUM,
             ink3,
             metrics,
             FONT_BODY,
@@ -6373,17 +6373,17 @@ fn device_photo_typography(card_w: f32) -> PhotoTypography {
         brand: cq(6.4).clamp(17.0, 30.0),
         // Main-window overrides.
         model: cq(3.8).clamp(14.0, 18.0),
-        pct: cq(3.3).clamp(12.0, 15.0),
-        tag: cq(2.6).clamp(10.0, 11.5),
-        meta_label: cq(2.6).clamp(10.0, 11.5),
-        meta_value: cq(3.1).clamp(11.5, 13.5),
-        chip: cq(2.5).clamp(9.5, 11.5),
+        pct: cq(3.6).clamp(13.0, 16.0),
+        tag: cq(2.9).clamp(11.0, 12.5),
+        meta_label: cq(3.0).clamp(11.5, 13.0),
+        meta_value: cq(3.6).clamp(13.5, 15.5),
+        chip: cq(2.9).clamp(11.0, 12.5),
         pad_top: w * 0.052,
         pad_x: w * 0.06,
         pad_bottom: w * 0.048,
         gap_model: cq(0.5),
-        gap_label: cq(0.4),
-        gap_meta: cq(1.25),
+        gap_label: cq(0.7),
+        gap_meta: cq(1.6),
         gap_batt: cq(1.0),
     }
 }
@@ -6853,7 +6853,7 @@ fn photo_device_card(
                 .flex_col()
                 .gap(px(metrics.s(typ.gap_meta)))
                 .when(appearance.is_none_or(|a| a.draft.link), |el| {
-                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink3, ink))
+                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink2, ink))
                 })
                 .when(appearance.is_none_or(|a| a.draft.ident), |el| {
                     el.child(photo_meta_row(
@@ -9928,10 +9928,10 @@ mod tests {
         );
         close(card.brand, 17.0);
         close(card.model, 14.0);
-        close(card.pct, 12.0);
-        close(card.meta_label, 10.0);
-        close(card.meta_value, 11.5);
-        close(card.chip, 9.5);
+        close(card.pct, 13.0);
+        close(card.meta_label, 11.5);
+        close(card.meta_value, 13.5);
+        close(card.chip, 11.0);
         close(card.pad_top, 262.4 * 0.052);
         close(card.pad_x, 262.4 * 0.06);
         close(card.pad_bottom, 262.4 * 0.048);
@@ -9939,7 +9939,7 @@ mod tests {
         let wide = device_photo_typography(500.0);
         close(wide.brand, (500.0 * 0.86 - 3.0) * 0.064);
         close(wide.model, (500.0 * 0.86 - 3.0) * 0.038);
-        close(wide.chip, (500.0 * 0.86 - 3.0) * 0.025);
+        close(wide.chip, (500.0 * 0.86 - 3.0) * 0.029);
         assert!(wide.model > card.model);
         assert!(device_photo_typography(0.0).brand >= 17.0);
     }
