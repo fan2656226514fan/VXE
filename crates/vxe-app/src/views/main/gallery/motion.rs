@@ -1,7 +1,8 @@
 pub(super) fn slots(n: usize) -> usize {
     match n {
         0 => 0,
-        _ if n.is_multiple_of(2) => 2,
+        // 4 台及以上并排展示 2 台（奇数台也保持双卡居中，不因 5 台就退回单卡）。
+        4.. => 2,
         _ => 1,
     }
 }
@@ -261,7 +262,7 @@ mod layout_tests {
 
     #[test]
     fn inset_tracks_the_arc_continuously_on_both_sides() {
-        for (n, offset) in [(7, 0.), (8, 0.5)] {
+        for (n, offset) in [(7, 0.5), (8, 0.5)] {
             for sign in [-1., 1.] {
                 for (arc, pixels) in [
                     (0., 0.),
@@ -452,21 +453,24 @@ mod layout_tests {
         let mut m = Motion::default();
         assert!(!m.can_play(3));
         assert!(m.can_play(4));
-        m.press(120., Some(0));
+        // 5 台时中间并排两张（0,1）；点侧面卡片 2 只选中，不改暂停。
+        m.press(120., Some(2));
         m.release(5, 0.);
-        m.press(120., Some(1));
-        m.release(5, 5.);
         m.tick(5, 800.);
         assert_eq!(m.pos, 1.);
-        m.press(140., Some(1));
-        m.drag(10.);
+        assert!(!m.paused);
+        // 拖动只归位，不改暂停。
+        m.press(140., Some(2));
+        m.drag(40.);
         m.release(5, 850.);
         m.tick(5, 2000.);
-        assert_eq!(m.pos, 2.);
-        assert!(m.paused);
-        m.press(120., Some(2));
+        assert!(!m.paused);
+        // 点中间并排卡片切换暂停。
+        let center = m.pos.round() as usize;
+        m.press(120., Some(center));
         m.release(5, 2200.);
-        assert!(m.can_play(5));
+        assert!(m.paused);
+        assert!(!m.can_play(5));
     }
 
     #[test]
@@ -482,7 +486,7 @@ mod layout_tests {
         m.release(6, 1000.);
         m.tick(6, 1800.);
         assert_eq!(m.pos, 0.);
-        m.step(2, 1, 1800.);
+        m.step(1, 1, 1800.);
         assert!(!m.moving());
     }
 }
@@ -494,6 +498,6 @@ mod tests {
     #[test]
     fn gallery_focus_counts_visible_cards_even_with_cached_readings() {
         let counts: Vec<_> = (0..=12).map(slots).collect();
-        assert_eq!(counts, [0, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+        assert_eq!(counts, [0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
     }
 }
