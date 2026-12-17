@@ -408,5 +408,13 @@ mod tests {
             assert_eq!(online(&device), want, "{state:?}");
         }
         assert!(!online(&DeviceStatus::default()));
+
+        // 钛度 THS318 2.4G 只有接收器在场、无回包：sleep 不代表耳机连接。
+        let mut taidu = DeviceStatus::new(BatteryState::Sleep, None);
+        taidu.profile = "taidu-ths318-usb".to_owned();
+        assert!(!online(&taidu), "presence-only profile is not online without data");
+        let mut taidu_ok = DeviceStatus::new(BatteryState::Ok, Some(50.0));
+        taidu_ok.profile = "taidu-ths318-usb".to_owned();
+        assert!(online(&taidu_ok), "a real reading still counts as online");
     }
 }

@@ -146,8 +146,18 @@ pub fn online_state(state: Option<BatteryState>) -> bool {
     matches!(state, Some(BatteryState::Ok | BatteryState::Sleep))
 }
 
+/// 只枚举到 USB 接收器、没有任何电量/连接回包的设备（如钛度 THS318 2.4G）：
+/// `sleep` 只代表接收器插着而不是耳机已连接，不能算在线。
+fn presence_only_link(status: &DeviceStatus) -> bool {
+    status.profile.eq_ignore_ascii_case("taidu-ths318-usb")
+}
+
 /// 设备状态版的在线判定。
 pub fn online(status: &DeviceStatus) -> bool {
+    if presence_only_link(status) {
+        // 只有真正读到回包（ok 且有读数）才证明耳机在线。
+        return status.state == Some(BatteryState::Ok) && status.level.is_some();
+    }
     online_state(status.state)
 }
 
