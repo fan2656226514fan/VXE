@@ -4510,7 +4510,7 @@ fn photo_summary_card(
             div().child(marquee_text(
                 model.to_owned(),
                 TextSpec::new(FONT_BODY, typ.model, FontWeight::NORMAL).scaled(metrics),
-                ink2,
+                ink,
                 px(metrics.s(typ.content_w)),
                 1.25,
                 marquee,
@@ -6372,7 +6372,7 @@ fn device_photo_typography(card_w: f32) -> PhotoTypography {
         content_w,
         brand: cq(6.4).clamp(17.0, 30.0),
         // Main-window overrides.
-        model: cq(3.6).clamp(13.0, 17.0),
+        model: cq(3.8).clamp(14.0, 18.0),
         pct: cq(3.3).clamp(12.0, 15.0),
         tag: cq(2.6).clamp(10.0, 11.5),
         meta_label: cq(2.6).clamp(10.0, 11.5),
@@ -6755,7 +6755,7 @@ fn photo_device_card(
                 .child(marquee_text(
                     model.to_owned(),
                     TextSpec::new(FONT_BODY, typ.model, FontWeight::NORMAL).scaled(metrics),
-                    ink2,
+                    ink,
                     px(metrics.s((typ.content_w - 72.0).max(60.0))),
                     1.25,
                     marquee,
@@ -9927,7 +9927,7 @@ mod tests {
             "devices cards never use the overview breakpoint"
         );
         close(card.brand, 17.0);
-        close(card.model, 13.0);
+        close(card.model, 14.0);
         close(card.pct, 12.0);
         close(card.meta_label, 10.0);
         close(card.meta_value, 11.5);
@@ -9938,7 +9938,7 @@ mod tests {
 
         let wide = device_photo_typography(500.0);
         close(wide.brand, (500.0 * 0.86 - 3.0) * 0.064);
-        close(wide.model, (500.0 * 0.86 - 3.0) * 0.036);
+        close(wide.model, (500.0 * 0.86 - 3.0) * 0.038);
         close(wide.chip, (500.0 * 0.86 - 3.0) * 0.025);
         assert!(wide.model > card.model);
         assert!(device_photo_typography(0.0).brand >= 17.0);

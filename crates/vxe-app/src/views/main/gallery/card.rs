@@ -94,11 +94,6 @@ pub(super) fn compose(
     };
     let dark = tokens.theme() == ThemeId::Dark;
     let ink = |light, color| if dark { rgba(color) } else { light };
-    let main = if dark {
-        Rgba([255; 4])
-    } else {
-        Rgba([0, 0, 0, 255])
-    };
     // Only committed labels apply; even an inspector preview shares the decoded source.
     let watermark = saved.map_or(icon.watermark(), |a| a.wm.as_str());
     let show_link = saved.is_none_or(|a| a.link);
@@ -121,16 +116,19 @@ pub(super) fn compose(
         None
     };
 
+    // 设备名称比其余文本略深；其余文本统一与“USB 供电中”同字号/同色。
+    let title_ink = ink(Rgba([28, 38, 56, 255]), tokens.ink2());
+    let body_ink = ink(Rgba([63, 77, 100, 255]), tokens.ink2());
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
     // 长标题不再压缩进 134px：改为全宽条带，由画廊在标题框内裁剪并水平滚动。
-    let title_w = glyphs(model, 11.5, 700, 4096.0, d).map(|mask| mask.width() as f32 / d);
+    let title_w = glyphs(model, 11.5, 500, 4096.0, d).map(|mask| mask.width() as f32 / d);
     let marquee = title_w.filter(|w| *w > 134.0);
     if marquee.is_none() {
-        face.text(model, (14.0, 25.0), 134.0, 11.5, 700, main);
+        face.text(model, (14.0, 25.0), 134.0, 11.5, 500, title_ink);
     }
     if fields.usb_powered {
         // No battery: replace the battery glyph + percent row with a USB power label.
-        face.text("USB 供电中", (14.0, 45.0), 134.0, 11.5, 500, main);
+        face.text("USB 供电中", (14.0, 45.0), 134.0, 10.5, 500, body_ink);
     } else {
         let outline = ink(Rgba([100, 110, 124, 235]), tokens.ink3());
         face.round_rect([14.0, 43.5, 19.0, 10.0], 2.6, outline, 1.0);
@@ -147,9 +145,9 @@ pub(super) fn compose(
             &logic::percent(fields.level.map(f64::from)),
             (38.0, 48.9),
             90.0,
-            12.5,
-            600,
-            main,
+            10.5,
+            500,
+            body_ink,
         );
     }
 
@@ -179,14 +177,14 @@ pub(super) fn compose(
     let x = right - chip_w;
     let mut label = Face::tile(chip_w, 18.0, d);
     label.round_rect([0.0, 0.0, chip_w, 18.0], 6.0, bg, 0.0);
-    label.text(chip.text, (6.0, 9.0), chip_w - 11.0, 10.5, 500, main);
+    label.text(chip.text, (6.0, 9.0), chip_w - 11.0, 10.5, 500, body_ink);
     let (chip, chip_origin) = label.trim(x, 211.0);
     let (link, link_origin) = if show_link {
-        // The two tiles can move independently. Leave room for both gutters and rounding.
-        let available = x - left - 2.0 * TRAVEL - 6.0;
+        // Only one side shifts at a time (link right / chip left), so reserve one travel inset.
+        let available = x - left - TRAVEL - 6.0;
         let mut label = Face::tile(available, 33.0, d);
-        label.text("连接方式", (0.0, 7.0), available, 10.5, 400, main);
-        label.text(&fields.link, (0.0, 22.8), available, 12.5, 500, main);
+        label.text("连接方式", (0.0, 7.0), available, 10.5, 500, body_ink);
+        label.text(&fields.link, (0.0, 22.8), available, 10.5, 500, body_ink);
         let (tile, origin) = label.trim(left, 196.0);
         (Some(tile), origin)
     } else {
@@ -198,11 +196,11 @@ pub(super) fn compose(
         let strip_w = ((text_w * 2.0 + TITLE_GAP + 1.0) * d).ceil().max(1.0) as u32;
         let strip_h = (TITLE_H * d).ceil().max(1.0) as u32;
         let mut image = RgbaImage::from_pixel(strip_w, strip_h, Rgba([0, 0, 0, 0]));
-        if let Some(mask) = glyphs(model, 11.5, 700, text_w + 1.0, d) {
+        if let Some(mask) = glyphs(model, 11.5, 500, text_w + 1.0, d) {
             let y = (strip_h as i32 - mask.height() as i32) / 2;
-            blit_mask(&mut image, &mask, 0, y, main);
+            blit_mask(&mut image, &mask, 0, y, title_ink);
             let second_x = ((text_w + TITLE_GAP) * d).round() as i32;
-            blit_mask(&mut image, &mask, second_x, y, main);
+            blit_mask(&mut image, &mask, second_x, y, title_ink);
         }
         TitleStrip {
             image,
@@ -651,15 +649,22 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
                 .map(|p| p[0].max(p[1]).max(p[2]))
                 .collect(),
         )?;
-        // 半号加粗：向右膨胀 1 设备像素（约 0.4–0.8 设计像素），让小标题更实、不发虚。
-        let mask = if weight < 700 {
+        // 半号加粗：按字重向右膨胀一部分设备像素，近似 MiLan Pro 的中间字重。
+        let strength: u16 = match weight {
+            600.. => 255,
+            500..=599 => 190,
+            400..=499 => 135,
+            _ => 0,
+        };
+        let mask = if strength > 0 {
             let (mw, mh) = mask.dimensions();
             let mut bold = GrayImage::new(mw, mh);
             for y in 0..mh {
                 let mut previous = 0u8;
                 for x in 0..mw {
                     let value = mask.get_pixel(x, y)[0];
-                    bold.put_pixel(x, y, image::Luma([value.max(previous)]));
+                    let bleed = (u16::from(previous) * strength / 255) as u8;
+                    bold.put_pixel(x, y, image::Luma([value.max(bleed)]));
                     previous = value;
                 }
             }
@@ -731,24 +736,37 @@ mod tests {
     }
 
     #[test]
-    fn card_text_is_black_or_white_in_both_themes() {
-        for (tokens, ink) in [(Tokens::light(), 0), (Tokens::dark(), 255)] {
+    fn card_text_uses_theme_ink_in_both_themes() {
+        for (tokens, light_theme) in [(Tokens::light(), true), (Tokens::dark(), false)] {
             let layers = sample(2., tokens);
-            let has_ink = |p: &Rgba<u8>| p[3] > 200 && p.0[..3] == [ink; 3];
+            let is_ink = |p: &Rgba<u8>| {
+                let rgb_ok = if light_theme {
+                    p.0[..3].iter().all(|&c| c < 170)
+                } else {
+                    p.0[..3].iter().all(|&c| c > 170)
+                };
+                p[3] > 200 && rgb_ok
+            };
             for (x, y, w, h) in [(52, 70, 200, 36), (106, 112, 90, 35)] {
                 let area = imageops::crop_imm(&layers.face, x, y, w, h).to_image();
-                assert!(area.pixels().any(has_ink), "{ink} at ({x},{y})");
+                assert!(area.pixels().any(is_ink), "text at ({x},{y})");
             }
             let link = layers.link.expect("connection label and value");
             for y in [0, link.height() / 2] {
                 let row =
                     imageops::crop_imm(&link, 0, y, link.width(), link.height() / 2).to_image();
-                assert!(row.pixels().any(has_ink), "connection row at {y}");
+                assert!(row.pixels().any(is_ink), "connection row at {y}");
             }
-            assert!(layers.chip.pixels().any(has_ink));
+            assert!(layers.chip.pixels().any(is_ink));
             assert!(
-                link.pixels()
-                    .any(|p| (1..255).contains(&p[3]) && p.0[..3] == [ink; 3]),
+                link.pixels().any(|p| {
+                    (1..255).contains(&p[3])
+                        && if light_theme {
+                            p.0[..3].iter().all(|&c| c < 170)
+                        } else {
+                            p.0[..3].iter().all(|&c| c > 170)
+                        }
+                }),
                 "straight alpha at glyph edges"
             );
         }
@@ -801,7 +819,7 @@ mod tests {
             assert!((lx + 2.0 / d - 14.0).abs() < 2.0 && (ly + 2.0 / d - 198.0).abs() < 3.0);
             assert!((cx + (chip.width() - 2) as f32 / d - 148.0).abs() <= 1.0);
             assert!((cy + 2.0 / d - 211.0).abs() <= 1.0);
-            assert!(lx + link.width() as f32 / d + 13.0 < cx - 13.0);
+            assert!(lx + link.width() as f32 / d + 13.0 < cx);
         }
     }
 
