@@ -17,7 +17,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Devices::Bluetooth::BluetoothCacheMode;
-use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
+use windows::Devices::Bluetooth::GenericAttributeProfile::{
+    GattCommunicationStatus, GattDeviceService,
+};
 use windows::Devices::Enumeration::DeviceInformation;
 use windows::Storage::Streams::DataReader;
 use windows::core::{GUID, HSTRING};
@@ -129,6 +131,100 @@ fn parse_level_status(bytes: &[u8]) -> (Option<u8>, bool) {
     (level, charging)
 }
 
+/// GameSir 私有信息服务 `0x8650` 与基础信息特征 `0x865F`（手柄蓝牙模式）。
+const GAMESIR_SERVICE: GUID = GUID::from_u128(0x00008650_0000_1000_8000_00805F9B34FB);
+const GAMESIR_INFO: GUID = GUID::from_u128(0x0000865F_0000_1000_8000_00805F9B34FB);
+
+/// 解析 GameSir 基础信息通知：19 字节（部分固件前置 `0xC9` 共 20 字节），
+/// `byte[18]` 是电量百分比，`0xFF` 表示正在充电。
+fn parse_gamesir_base_info(bytes: &[u8]) -> Option<(u8, bool)> {
+    let packet = if bytes.len() == 20 && bytes[0] == 0xC9 {
+        &bytes[1..]
+    } else {
+        bytes
+    };
+    if packet.len() != 19 {
+        return None;
+    }
+    match packet[18] {
+        0xFF => Some((100, true)),
+        0..=100 => Some((packet[18], false)),
+        _ => None,
+    }
+}
+
+/// 通过 GameSir 私有特征查询电量/充电位（`01 01` → 通知基础信息包）。
+///
+/// 标准 Battery Service（0x2A19）只有一个百分比，没有充电标志；手柄蓝牙模式
+/// 下只能靠这个私有通道拿到充电状态。设备未连接/不支持时安静返回 `None`。
+fn read_gamesir_vendor(service: &GattDeviceService) -> Option<(u8, bool)> {
+    use std::sync::{Arc, Mutex};
+
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue as Cccd,
+        GattValueChangedEventArgs,
+    };
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::Streams::DataWriter;
+    use windows::core::Ref;
+
+    let info = service
+        .GetAllCharacteristics()
+        .ok()?
+        .into_iter()
+        .find(|c| c.Uuid().ok() == Some(GAMESIR_INFO))?;
+    let slot: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&slot);
+    let handler = TypedEventHandler::new(
+        move |_sender: Ref<'_, GattCharacteristic>, args: Ref<'_, GattValueChangedEventArgs>| {
+            if let Ok(args) = args.ok()
+                && let Ok(buffer) = args.CharacteristicValue()
+                && let Some(bytes) = buffer_bytes(&buffer)
+                && let Ok(mut guard) = sink.lock()
+            {
+                *guard = Some(bytes);
+            }
+            Ok(())
+        },
+    );
+    let token = info.ValueChanged(&handler).ok()?;
+    let mut result = None;
+    if let Ok(op) = info.WriteClientCharacteristicConfigurationDescriptorAsync(Cccd::Notify)
+        && block_on(&op) == Some(GattCommunicationStatus::Success)
+        && let Ok(writer) = DataWriter::new()
+    {
+        let _ = writer.WriteBytes(&[0x01, 0x01]);
+        if let Ok(buffer) = writer.DetachBuffer()
+            && let Ok(op) = info.WriteValueWithResultAsync(&buffer)
+            && let Some(write) = block_on(&op)
+            && write.Status().ok() == Some(GattCommunicationStatus::Success)
+        {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let seen = slot.lock().ok().and_then(|guard| guard.clone());
+                if let Some(bytes) = seen {
+                    if let Some(parsed) = parse_gamesir_base_info(&bytes) {
+                        result = Some(parsed);
+                        break;
+                    }
+                    if let Ok(mut guard) = slot.lock() {
+                        *guard = None;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    if let Ok(op) = info.WriteClientCharacteristicConfigurationDescriptorAsync(Cccd::None) {
+        let _ = block_on(&op);
+    }
+    let _ = info.RemoveValueChanged(token);
+    result
+}
+
 /// 读一只 BLE 设备的电池电量/充电状态；没有电池服务或读失败返回 `None`。
 fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
     use windows::Devices::Bluetooth::BluetoothLEDevice;
@@ -143,11 +239,12 @@ fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
         .map(|name| name.to_string())
         .unwrap_or_default();
 
-    // 优先 Uncached 取当前值；部分耳机/手柄不支持 Uncached 时会返回空或错误，
-    // 退回 Cached（Windows 的 GATT 缓存通常由设备通知保持更新）。
-    for cache in [BluetoothCacheMode::Uncached, BluetoothCacheMode::Cached] {
+    // Cached 先读：Windows 的 GATT 缓存由设备通知保持更新，读取即时返回；
+    // 部分设备（如 Xbox 模式手柄）Uncached 每次会卡到 5s 超时，只在缓存读不到时
+    // 再退到 Uncached 直读。
+    for cache in [BluetoothCacheMode::Cached, BluetoothCacheMode::Uncached] {
         // 不用 GetGattServicesForUuidAsync：部分 Xbox 模式手柄/耳机在它上面返回空，
-        // 列全部服务后再按 Battery Service UUID 过滤。
+        // 列全部服务后再按 UUID 过滤。
         let Ok(services_op) = device.GetGattServicesWithCacheModeAsync(cache) else {
             continue;
         };
@@ -159,8 +256,16 @@ fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
         };
         let mut level: Option<u8> = None;
         let mut charging = false;
+        let mut vendor_service: Option<GattDeviceService> = None;
         for service in service_list.into_iter() {
-            if service.Uuid().ok() != Some(BATTERY_SERVICE) {
+            let Ok(uuid) = service.Uuid() else {
+                continue;
+            };
+            if uuid == GAMESIR_SERVICE {
+                vendor_service = Some(service);
+                continue;
+            }
+            if uuid != BATTERY_SERVICE {
                 continue;
             }
             let Ok(characteristics) = service.GetAllCharacteristics() else {
@@ -197,6 +302,16 @@ fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
                     }
                     charging |= status_charging;
                 }
+            }
+        }
+        if let Some(service) = vendor_service.as_ref()
+            && let Some((vendor_level, vendor_charging)) = read_gamesir_vendor(service)
+        {
+            if vendor_charging {
+                charging = true;
+                level = Some(vendor_level);
+            } else if level.is_none() {
+                level = Some(vendor_level);
             }
         }
         if let Some(level) = level {
@@ -298,29 +413,32 @@ fn candidate_ids() -> CandidateIds {
 }
 
 /// Read each discovered device once per polling round, keyed by its Bluetooth MAC.
+///
+/// 每个地址单独一个线程读取并立刻写缓存：慢设备（手机/未连接设备）的 GATT 超时
+/// 不会拖住手柄/耳机读数的可用时间。
 fn scan_once() {
-    let mut seen = std::collections::HashSet::new();
-    for (addr, _) in crate::bt::present_addrs() {
-        let Ok(address) = u64::from_str_radix(addr.trim(), 16) else {
-            continue;
-        };
-        if address == 0 {
-            continue;
+    let addresses: Vec<u64> = crate::bt::present_addrs()
+        .into_iter()
+        .filter_map(|(addr, _)| u64::from_str_radix(addr.trim(), 16).ok())
+        .filter(|address| *address != 0)
+        .collect();
+    std::thread::scope(|scope| {
+        for address in addresses {
+            scope.spawn(move || {
+                if let Some((address, level, charging, label)) = read_address(address) {
+                    lock_cache().insert(
+                        mac_of(address),
+                        Entry {
+                            level,
+                            charging,
+                            label,
+                            at: Instant::now(),
+                        },
+                    );
+                }
+            });
         }
-        if let Some((address, level, charging, label)) = read_address(address)
-            && seen.insert(address)
-        {
-            lock_cache().insert(
-                mac_of(address),
-                Entry {
-                    level,
-                    charging,
-                    label,
-                    at: Instant::now(),
-                },
-            );
-        }
-    }
+    });
 }
 
 /// 起后台轮询线程；重复调用是幂等的。
@@ -359,7 +477,7 @@ pub fn read_all() -> Vec<GattDevice> {
 mod tests {
     use super::{
         BATTERY_LEVEL, BATTERY_LEVEL_STATUS, BATTERY_SERVICE, CandidateIds, POLL_INTERVAL,
-        PROFILE_ID, STALE_AFTER, mac_of, parse_level_status,
+        PROFILE_ID, STALE_AFTER, mac_of, parse_gamesir_base_info, parse_level_status,
     };
     use std::time::Duration;
 
@@ -402,6 +520,23 @@ mod tests {
         assert_eq!(mac_of(0xAABBCCDDEEFF), "AABBCCDDEEFF");
         // 小地址也要补满 12 位，否则去重键会撞。
         assert_eq!(mac_of(0x1), "000000000001");
+    }
+
+    #[test]
+    fn gamesir_base_info_decodes_battery_and_charging() {
+        let mut packet = [0u8; 19];
+        packet[18] = 92;
+        assert_eq!(parse_gamesir_base_info(&packet), Some((92, false)));
+        packet[18] = 0xFF;
+        assert_eq!(parse_gamesir_base_info(&packet), Some((100, true)));
+        let mut prefixed = [0u8; 20];
+        prefixed[0] = 0xC9;
+        prefixed[19] = 0xFF;
+        assert_eq!(parse_gamesir_base_info(&prefixed), Some((100, true)));
+        assert_eq!(parse_gamesir_base_info(&packet[..18]), None);
+        let mut bad = [0u8; 19];
+        bad[18] = 0xFE;
+        assert_eq!(parse_gamesir_base_info(&bad), None);
     }
 
     #[test]

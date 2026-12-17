@@ -11876,6 +11876,11 @@ const COMMUNITY11_JSON: &str = r#"{
         "vid": "3537",
         "pid": "1041",
         "wired_pid": ""
+      },
+      {
+        "vid": "045E",
+        "pid": "028E",
+        "wired_pid": ""
       }
     ],
     "match": {
@@ -14116,8 +14121,8 @@ mod tests {
         );
         assert_eq!(
             builtin_profiles().0.len(),
-            193,
-            "外置协议不影响内置协议（193 = 98 原始 + 95 新增）"
+            194,
+            "外置协议不影响内置协议（194 = 98 原始 + 96 新增）"
         );
     }
 

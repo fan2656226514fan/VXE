@@ -51,6 +51,11 @@
         "vid": "3537",
         "pid": "1041",
         "wired_pid": ""
+      },
+      {
+        "vid": "045E",
+        "pid": "028E",
+        "wired_pid": ""
       }
     ],
     "products": [],

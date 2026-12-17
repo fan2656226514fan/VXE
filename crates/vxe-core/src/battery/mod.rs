@@ -133,8 +133,14 @@ pub struct ReadResult {
     pub charging: bool,
 }
 
+/// 蓝牙音频设备：走经典蓝牙音频电量属性（`{104EA319-…}, 2`）。
+///
+/// 只有 `bt-audio` 协议，或旧配置里没写协议、仅靠 `link = 蓝牙` 标记的音频设备
+/// 才走这条通道。GATT / BLE 广播等 BLE 设备也用 `蓝牙` 作为连接方式名，不能只看
+/// `link`，否则会被错当成蓝牙音频设备。
 pub fn is_audio(dev: &DeviceSpec) -> bool {
-    dev.profile.eq_ignore_ascii_case(AUDIO_PROFILE_ID) || dev.link == AUDIO_LINK
+    dev.profile.eq_ignore_ascii_case(AUDIO_PROFILE_ID)
+        || (dev.profile.is_empty() && dev.link == AUDIO_LINK)
 }
 
 pub fn describe(result: &ReadResult) -> (bool, String) {
@@ -211,7 +217,11 @@ mod tests {
         spec.profile = "vxe-v3-nk".to_string();
         assert!(!is_audio(&spec));
         spec.link = AUDIO_LINK.to_string();
-        assert!(is_audio(&spec));
+        assert!(!is_audio(&spec), "显式协议不是蓝牙音频时不按 link 认领");
+        spec.profile.clear();
+        assert!(is_audio(&spec), "旧配置无协议、link=蓝牙 时按蓝牙音频处理");
+        spec.profile = "gatt".to_string();
+        assert!(!is_audio(&spec), "GATT 设备也用 蓝牙 作为连接方式名");
     }
 
     #[test]
