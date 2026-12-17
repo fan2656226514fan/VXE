@@ -33,8 +33,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Background, Bounds, BoxShadow, ClickEvent, Context, Corners, Div, Entity,
     FontWeight, Hsla, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba, SharedString,
-    Subscription, Task, Window, canvas, div, img, linear_color_stop, linear_gradient, point, px,
-    size as gpui_size, solid_background, svg,
+    Subscription, Task, Transformation, Window, canvas, div, img, linear_color_stop,
+    linear_gradient, point, px, radians, size as gpui_size, solid_background, svg,
 };
 use image::RgbaImage;
 use serde_json::{Map, Value};
@@ -3028,7 +3028,7 @@ fn sidebar(
         });
     let quit = quit_parts.button(quit, metrics);
 
-    div()
+    let mut root = div()
         .relative()
         .flex_none()
         .w(px(metrics.s(width)))
@@ -3048,7 +3048,50 @@ fn sidebar(
         )
         .child(brand)
         .child(nav)
-        .child(quit)
+        .child(quit);
+    if !collapsed {
+        // Collapse handle centred on the sidebar's right border.
+        let state_collapse = state.clone();
+        let handle_ink: Hsla = tokens.ink2().into();
+        let handle_line: Hsla = tokens.color("card-line").into();
+        let handle_bg: Hsla = tokens.color("card-hi").into();
+        let accent: Hsla = tokens.accent().into();
+        let chevron = vxe_ui::icons::line_svg(LineIconName::Chevron, metrics.s(11.0));
+        root = root.child(
+            div()
+                .id("sidebar-collapse")
+                .occlude()
+                .cursor_pointer()
+                .absolute()
+                .top(px(metrics.s(CANVAS_H / 2.0 - 28.0)))
+                .right(px(metrics.s(-9.0)))
+                .w(px(metrics.s(18.0)))
+                .h(px(metrics.s(56.0)))
+                .rounded(px(metrics.s(9.0)))
+                .border_1()
+                .border_color(handle_line)
+                .bg(solid_background(handle_bg))
+                .shadow(vec![BoxShadow::new(
+                    px(0.0),
+                    px(metrics.s(1.0)),
+                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 }),
+                )
+                .blur_radius(px(metrics.s(4.0)))])
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |el| el.border_color(accent).bg(solid_background(accent.opacity(0.14))))
+                .on_click(move |_, _, cx| toggle_sidebar(&state_collapse, cx))
+                .child(
+                    svg()
+                        .data(chevron.as_bytes())
+                        .size(px(metrics.s(11.0)))
+                        .text_color(handle_ink)
+                        .with_transformation(Transformation::rotate(radians(std::f32::consts::PI))),
+                ),
+        );
+    }
+    root
 }
 
 // ---------------------------------------------------------------------------
