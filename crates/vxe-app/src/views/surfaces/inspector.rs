@@ -466,6 +466,7 @@ pub struct InspectorView {
     image_rx: Option<Receiver<Result<PreparedImage, String>>>,
     preview: Option<Arc<RenderImage>>,
     preview_key: String,
+    color_scroll: ScrollHandle,
     name_field: Entity<TextField>,
     wm_field: Entity<TextField>,
     scroll: ScrollHandle,
@@ -561,6 +562,7 @@ impl InspectorView {
             image_rx: None,
             preview: None,
             preview_key: String::new(),
+            color_scroll: ScrollHandle::new(),
             name_field,
             wm_field,
             scroll: ScrollHandle::new(),
@@ -1077,17 +1079,77 @@ impl Render for InspectorView {
                         style,
                     ));
                 }
+                let chips = div()
+                    .id("inspector-colors-scroll")
+                    .w_full()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.color_scroll)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(metrics.s(8.0)))
+                            .pr(px(metrics.s(2.0)))
+                            .child(chips),
+                    );
+                let thumb_scroll = self.color_scroll.clone();
+                let scrollbar = div().relative().w_full().h(px(metrics.s(6.0))).child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let max = f32::from(thumb_scroll.max_offset().x);
+                            let track_w = f32::from(bounds.size.width);
+                            if max <= 0.5 || track_w <= 1.0 {
+                                return;
+                            }
+                            let viewport = f32::from(thumb_scroll.bounds().size.width).max(1.0);
+                            let content = viewport + max;
+                            let offset = (-f32::from(thumb_scroll.offset().x)).clamp(0.0, max);
+                            let thumb_w =
+                                (viewport * viewport / content).clamp(20.0_f32.min(track_w), track_w);
+                            let x = (track_w - thumb_w) * (offset / max);
+                            let h = metrics.s(4.0);
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(bounds.origin.x, bounds.origin.y + px(metrics.s(1.0))),
+                                        size(px(track_w), px(h)),
+                                    ),
+                                    tokens.color("card-line"),
+                                )
+                                .corner_radii(px(h * 0.5)),
+                            );
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(
+                                            bounds.origin.x + px(x),
+                                            bounds.origin.y + px(metrics.s(1.0)),
+                                        ),
+                                        size(px(thumb_w), px(h)),
+                                    ),
+                                    tokens.color("thumb"),
+                                )
+                                .corner_radii(px(h * 0.5)),
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
                 Some(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(metrics.s(8.0)))
+                        .gap(px(metrics.s(6.0)))
                         .child(text_el(
                             "实物颜色",
                             TextSpec::new(FONT_BODY, 13.0, FontWeight::NORMAL),
                             ink2,
                         ))
-                        .child(chips),
+                        .child(chips)
+                        .child(scrollbar),
                 )
             });
             let image_body = div()

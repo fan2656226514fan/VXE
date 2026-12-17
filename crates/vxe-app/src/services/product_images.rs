@@ -77,6 +77,11 @@ const LEOBOG_HI75: Product = Product {
     key: "leobog-hi75",
     variants: &[
         Variant {
+            id: "astronaut",
+            name: "宇航员",
+            png: include_bytes!("../../../../src/assets/products/leobog_astronaut.png"),
+        },
+        Variant {
             id: "white",
             name: "白紫",
             png: include_bytes!("../../../../src/assets/products/leobog_white.png"),
@@ -103,6 +108,11 @@ const TAIDU_THS318: Product = Product {
     key: "taidu-ths318",
     variants: &[
         Variant {
+            id: "red",
+            name: "黑红",
+            png: include_bytes!("../../../../src/assets/products/taidu_red.png"),
+        },
+        Variant {
             id: "orange",
             name: "黑橙",
             png: include_bytes!("../../../../src/assets/products/taidu_orange.png"),
@@ -119,7 +129,7 @@ const TAIDU_THS318: Product = Product {
         },
         Variant {
             id: "cyan",
-            name: "青蓝",
+            name: "青绿",
             png: include_bytes!("../../../../src/assets/products/taidu_cyan.png"),
         },
     ],

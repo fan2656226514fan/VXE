@@ -291,6 +291,9 @@ pub struct MainView {
     drag_target: Option<String>,
     /// Device currently being dragged.
     drag_source: Option<String>,
+    /// 侧栏折叠/展开把手悬停动画进度（0..1）。
+    sidebar_handle_hover: f32,
+    sidebar_handle_target: bool,
     /// Device being renamed inline.
     rename_id: Option<String>,
     /// Shared single-line editor used by the inline rename fields.
@@ -560,6 +563,8 @@ impl MainView {
             photo_load_task: None,
             photo_replay: None,
             photo_editing: false,
+            sidebar_handle_hover: 0.0,
+            sidebar_handle_target: false,
             fold_display: false,
             fold_scale: false,
             fold_popup_alert: false,
@@ -1091,6 +1096,14 @@ impl MainView {
                         }
                         let mut active = view.refresh_anim.is_some()
                             || (!cx.reduce_motion() && view.photo_grid_hover.active(now));
+                        let target = if view.sidebar_handle_target { 1.0 } else { 0.0 };
+                        let diff = target - view.sidebar_handle_hover;
+                        if diff.abs() > 0.01 {
+                            view.sidebar_handle_hover += diff * 0.28;
+                            active = true;
+                        } else if view.sidebar_handle_hover != target {
+                            view.sidebar_handle_hover = target;
+                        }
                         if view.drag_source.is_some() && !cx.has_active_drag() {
                             view.drag_source = None;
                             view.drag_target = None;
@@ -2102,6 +2115,7 @@ impl Render for MainView {
             &state,
             &entity,
             self.sidebar_hovered,
+            self.sidebar_handle_hover,
             glider_index,
             Some(&rail_pillar),
             window.scale_factor(),
@@ -2846,6 +2860,7 @@ fn sidebar(
     state: &Entity<AppState>,
     view: &Entity<MainView>,
     sidebar_hovered: bool,
+    handle_hover: f32,
     glider_index: f32,
     _rail_pillar: Option<&std::sync::Arc<RenderImage>>,
     scale: f32,
@@ -3072,87 +3087,132 @@ fn sidebar(
                     view.sidebar_hovered = hovered;
                     cx.notify();
                 }
+                if !hovered && view.sidebar_handle_target {
+                    view.sidebar_handle_target = false;
+                    view.ensure_fx_ticker(cx);
+                }
             });
         });
+    let handle_t = handle_hover.clamp(0.0, 1.0);
     if !collapsed {
         // Collapse handle centred on the sidebar's right border.
         let state_collapse = state.clone();
+        let hover_view = view.clone();
+        let hover_exit = view.clone();
         let handle_ink: Hsla = tokens.ink2().into();
-        let handle_line: Hsla = tokens.color("card-line").into();
-        let handle_bg: Hsla = tokens.color("card-hi").into();
-        let accent: Hsla = tokens.accent().into();
+        let handle_line = tokens.color("card-line");
+        let handle_bg = tokens.color("card-hi");
+        let accent = tokens.accent();
+        let handle_border = lerp_color(handle_line, accent, handle_t);
+        let accent_fill = Rgba { r: accent.r, g: accent.g, b: accent.b, a: 0.14 };
+        let handle_fill = lerp_color(handle_bg, accent_fill, handle_t);
         let chevron = vxe_ui::icons::line_svg(LineIconName::Chevron, metrics.s(11.0));
+        let hw = 18.0 + 5.0 * handle_t;
+        let hh = 56.0 + 4.0 * handle_t;
         root = root.child(
             div()
                 .id("sidebar-collapse")
                 .occlude()
                 .cursor_pointer()
                 .absolute()
-                .top(px(metrics.s(CANVAS_H / 2.0 - 28.0)))
-                .right(px(metrics.s(-9.0)))
-                .w(px(metrics.s(18.0)))
-                .h(px(metrics.s(56.0)))
-                .rounded(px(metrics.s(9.0)))
+                .top(px(metrics.s(CANVAS_H / 2.0 - hh / 2.0)))
+                .right(px(metrics.s(-hw / 2.0)))
+                .w(px(metrics.s(hw)))
+                .h(px(metrics.s(hh)))
+                .rounded(px(metrics.s(hw / 2.0)))
                 .border_1()
-                .border_color(handle_line)
-                .bg(solid_background(handle_bg))
+                .border_color(handle_border)
+                .bg(solid_background(handle_fill))
                 .shadow(vec![BoxShadow::new(
                     px(0.0),
-                    px(metrics.s(1.0)),
-                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 }),
+                    px(metrics.s(1.0 + handle_t)),
+                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 + 0.08 * handle_t }),
                 )
-                .blur_radius(px(metrics.s(4.0)))])
+                .blur_radius(px(metrics.s(4.0 + 3.0 * handle_t)))])
                 .flex()
                 .items_center()
                 .justify_center()
-                .hover(move |el| el.border_color(accent).bg(solid_background(accent.opacity(0.14))))
-                .on_click(move |_, _, cx| toggle_sidebar(&state_collapse, cx))
+                .on_hover(move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    hover_view.update(cx, |view, cx| {
+                        if view.sidebar_handle_target != hovered {
+                            view.sidebar_handle_target = hovered;
+                            view.ensure_fx_ticker(cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_click(move |_, _, cx| {
+                    hover_exit.update(cx, |view, _| view.sidebar_handle_target = false);
+                    toggle_sidebar(&state_collapse, cx)
+                })
                 .child(
                     svg()
                         .data(chevron.as_bytes())
-                        .size(px(metrics.s(11.0)))
+                        .size(px(metrics.s(11.0 + 1.5 * handle_t)))
                         .text_color(handle_ink)
-                        .with_transformation(Transformation::rotate(radians(std::f32::consts::PI))),
+                        .with_transformation(Transformation::rotate(radians(std::f32::consts::PI)))
+                        .ml(px(metrics.s(-1.5 * handle_t))),
                 ),
         );
     }
     if collapsed && sidebar_hovered {
         // Hovering the collapsed sidebar reveals an open handle on its right border.
         let state_expand = state.clone();
+        let hover_view = view.clone();
+        let hover_exit = view.clone();
         let handle_ink: Hsla = tokens.ink2().into();
-        let handle_line: Hsla = tokens.color("card-line").into();
-        let handle_bg: Hsla = tokens.color("card-hi").into();
-        let accent: Hsla = tokens.accent().into();
+        let handle_line = tokens.color("card-line");
+        let handle_bg = tokens.color("card-hi");
+        let accent = tokens.accent();
+        let handle_border = lerp_color(handle_line, accent, handle_t);
+        let accent_fill = Rgba { r: accent.r, g: accent.g, b: accent.b, a: 0.14 };
+        let handle_fill = lerp_color(handle_bg, accent_fill, handle_t);
         let chevron = vxe_ui::icons::line_svg(LineIconName::Chevron, metrics.s(11.0));
+        let hw = 16.0 + 5.0 * handle_t;
+        let hh = 56.0 + 4.0 * handle_t;
         root = root.child(
             div()
                 .id("sidebar-open")
                 .cursor_pointer()
                 .absolute()
-                .top(px(metrics.s(CANVAS_H / 2.0 - 28.0)))
-                .right(px(metrics.s(0.0)))
-                .w(px(metrics.s(16.0)))
-                .h(px(metrics.s(56.0)))
-                .rounded(px(metrics.s(8.0)))
+                .top(px(metrics.s(CANVAS_H / 2.0 - hh / 2.0)))
+                .right(px(metrics.s(-1.0 + handle_t)))
+                .w(px(metrics.s(hw)))
+                .h(px(metrics.s(hh)))
+                .rounded(px(metrics.s(hw / 2.0)))
                 .border_1()
-                .border_color(handle_line)
-                .bg(solid_background(handle_bg))
+                .border_color(handle_border)
+                .bg(solid_background(handle_fill))
                 .shadow(vec![BoxShadow::new(
                     px(0.0),
-                    px(metrics.s(1.0)),
-                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 }),
+                    px(metrics.s(1.0 + handle_t)),
+                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 + 0.08 * handle_t }),
                 )
-                .blur_radius(px(metrics.s(4.0)))])
+                .blur_radius(px(metrics.s(4.0 + 3.0 * handle_t)))])
                 .flex()
                 .items_center()
                 .justify_center()
-                .hover(move |el| el.border_color(accent).bg(solid_background(accent.opacity(0.14))))
-                .on_click(move |_, _, cx| toggle_sidebar(&state_expand, cx))
+                .on_hover(move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    hover_view.update(cx, |view, cx| {
+                        if view.sidebar_handle_target != hovered {
+                            view.sidebar_handle_target = hovered;
+                            view.ensure_fx_ticker(cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_click(move |_, _, cx| {
+                    hover_exit.update(cx, |view, _| view.sidebar_handle_target = false);
+                    toggle_sidebar(&state_expand, cx)
+                })
                 .child(
                     svg()
                         .data(chevron.as_bytes())
-                        .size(px(metrics.s(11.0)))
-                        .text_color(handle_ink),
+                        .size(px(metrics.s(11.0 + 1.5 * handle_t)))
+                        .text_color(handle_ink)
+                        .ml(px(metrics.s(1.5 * handle_t))),
                 ),
         );
     }
@@ -6951,9 +7011,11 @@ fn inline_rename_editor(
     width: f32,
 ) -> Div {
     let cancel_view = view.clone();
+    let cancel_click = view.clone();
     div()
         .w(px(metrics.s(width.max(80.0))))
         .h(px(metrics.s(44.0)))
+        .relative()
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
                 let view = cancel_view.clone();
@@ -6961,6 +7023,49 @@ fn inline_rename_editor(
             }
         })
         .child(field.clone())
+        .child(
+            div()
+                .id("rename-cancel")
+                .occlude()
+                .absolute()
+                .right(px(metrics.s(5.0)))
+                .top(px(metrics.s(6.0)))
+                .size(px(metrics.s(28.0)))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(Hsla::from(Rgba {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.78,
+                }))
+                .hover(|el| {
+                    el.bg(Hsla::from(Rgba {
+                        r: 0.90,
+                        g: 0.92,
+                        b: 0.96,
+                        a: 0.96,
+                    }))
+                })
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let view = cancel_click.clone();
+                    view.update(cx, |view, cx| view.cancel_rename(window, cx));
+                })
+                .child(line_icon(
+                    LineIconName::Close,
+                    metrics.s(13.0),
+                    Hsla::from(Rgba {
+                        r: 0.30,
+                        g: 0.33,
+                        b: 0.40,
+                        a: 0.9,
+                    }),
+                )),
+        )
 }
 
 /// Forward a hover transition to the shared grace-delayed hover state.
