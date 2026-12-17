@@ -11792,10 +11792,10 @@ const COMMUNITY10_JSON: &str = r#"{
 const COMMUNITY11_JSON: &str = r#"{
   "bytech-wired-keyboard": {
     "schema_version": 1,
-    "label": "狼蛛 AULA / BY Tech 游戏键盘（USB 有线）",
+    "label": "LEOBOG Hi75 键盘（USB 有线）",
     "vendor": "狼蛛 AULA",
     "keywords": "AULA 狼蛛 F75 F87 Pro F99 BY Tech Gaming Keyboard USB 有线 键盘",
-    "notes": "258A:010C（BY Tech Gaming Keyboard，接口 1 / FF00:0001，feature 6 / 520B）：固件只提供灯光与按键配置，USB 有线模式没有电量查询（AULA F75/F87 Pro 逆向资料一致：有线只充电，电量由 2.4G 接收器 3554:FA09 上报）。这里只做在线/充电识别，电量显示 --；插 2.4G 接收器时改由 aula-f75-f87pro 读真实电量。",
+    "notes": "258A:010C（LEOBOG Hi75 81 键键盘，铭牌 DC5V 450mA，BY Tech Gaming Keyboard，接口 1 / FF00:0001，feature 6 / 520B）：固件只提供灯光与按键配置，USB 有线模式没有电量查询（同方案 AULA F75/F87 Pro 逆向资料一致：有线只充电，电量由 2.4G 接收器 3554:FA09 上报）。这里只做在线/充电识别，电量显示 --。",
     "known_ids": [
       {
         "vid": "258A",
