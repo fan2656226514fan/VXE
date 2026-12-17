@@ -230,7 +230,9 @@ impl Layer {
             const TITLE_SPEED: f32 = 22.0; // design px per second
             let cycle = (text_w + gap).max(1.0);
             let offset = if now > 0.0 {
-                (now as f32 / 1000.0 * TITLE_SPEED) % cycle
+                // `now` is epoch milliseconds (~1.8e12): convert only after the
+                // modulo, since f32 loses sub-minute precision at that magnitude.
+                ((now / 1000.0 * f64::from(TITLE_SPEED)) % f64::from(cycle)) as f32
             } else {
                 0.0
             };
@@ -373,8 +375,7 @@ impl Gallery {
         }
         self.motion.tick(n, now);
         // Picture-less cards ripple continuously (same clock as the photo orb).
-        let marquee = self.has_marquee();
-        if !reduced && (self.readings.iter().any(|r| r.source.is_none()) || marquee) {
+        if !reduced && self.readings.iter().any(|r| r.source.is_none()) {
             window.request_animation_frame();
         }
         if self.motion.moving() {
@@ -406,7 +407,7 @@ impl Gallery {
 }
 
 impl Gallery {
-    fn has_marquee(&self) -> bool {
+    pub(super) fn has_marquee(&self) -> bool {
         self.tiles
             .values()
             .any(|layers| layers.iter().any(|l| matches!(l.part, Part::Title { .. })))
@@ -546,9 +547,6 @@ impl Gallery {
         let now = if self.reduced { 0.0 } else { now_ms() };
         for pose in &poses {
             deck = deck.child(self.draw_card(*pose, &visible[pose.index], snap, m, now));
-        }
-        if !self.reduced && self.has_marquee() {
-            window.request_animation_frame();
         }
         if n == 0 {
             deck = deck.flex().items_center().justify_center().child(text_el(

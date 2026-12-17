@@ -333,6 +333,8 @@ pub struct MainView {
     summary_glider: Option<GliderClock>,
     /// Summary display index as of the previous render.
     last_summary_glider: Option<f32>,
+    /// Summary gallery currently shows at least one marquee (scrolling) title.
+    gallery_marquee: bool,
     /// `refreshing` as of the previous render (external refresh detection).
     refresh_seen: bool,
     /// The first render already happened (skip the startup read).
@@ -624,6 +626,7 @@ impl MainView {
             last_glider: None,
             summary_glider: None,
             last_summary_glider: None,
+            gallery_marquee: false,
             refresh_seen: false,
             painted: false,
             ready,
@@ -1146,6 +1149,9 @@ impl MainView {
                             } else {
                                 view.summary_glider = None;
                             }
+                        }
+                        if view.gallery_marquee {
+                            active = true;
                         }
                         if !view.flip_settles.is_empty() {
                             active = true;
@@ -2214,6 +2220,16 @@ impl Render for MainView {
                 PageStage::Done => body,
             }
         };
+        // Marquee titles in the summary gallery share the DWM-paced ticker: it
+        // re-renders every frame so `now` advances and the title scrolls.
+        self.gallery_marquee = gallery_active
+            && !reduce_motion
+            && !veil_hides_page
+            && window.is_visible()
+            && self.gallery.has_marquee();
+        if self.gallery_marquee {
+            self.ensure_fx_ticker(cx);
+        }
         let veil_layer = veil_frame
             .filter(|frame| frame.phase != VeilPhase::Idle)
             .map(|frame| {
