@@ -123,10 +123,10 @@ pub(super) fn compose(
 
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
     // 长标题不再压缩进 134px：改为全宽条带，由画廊在标题框内裁剪并水平滚动。
-    let title_w = glyphs(model, 11.5, 400, 4096.0, d).map(|mask| mask.width() as f32 / d);
+    let title_w = glyphs(model, 11.5, 700, 4096.0, d).map(|mask| mask.width() as f32 / d);
     let marquee = title_w.filter(|w| *w > 134.0);
     if marquee.is_none() {
-        face.text(model, (14.0, 25.0), 134.0, 11.5, 400, main);
+        face.text(model, (14.0, 25.0), 134.0, 11.5, 700, main);
     }
     if fields.usb_powered {
         // No battery: replace the battery glyph + percent row with a USB power label.
@@ -198,7 +198,7 @@ pub(super) fn compose(
         let strip_w = ((text_w * 2.0 + TITLE_GAP + 1.0) * d).ceil().max(1.0) as u32;
         let strip_h = (TITLE_H * d).ceil().max(1.0) as u32;
         let mut image = RgbaImage::from_pixel(strip_w, strip_h, Rgba([0, 0, 0, 0]));
-        if let Some(mask) = glyphs(model, 11.5, 400, text_w + 1.0, d) {
+        if let Some(mask) = glyphs(model, 11.5, 700, text_w + 1.0, d) {
             let y = (strip_h as i32 - mask.height() as i32) / 2;
             blit_mask(&mut image, &mask, 0, y, main);
             let second_x = ((text_w + TITLE_GAP) * d).round() as i32;
@@ -498,7 +498,9 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
     if text.is_empty() || width <= 0.0 {
         return None;
     }
-    let face = w!("MI Lan Pro VF");
+    // GDI only sees the base family of the registered static Mi Lanting face;
+    // weights are synthesised from the requested height/weight.
+    let face = w!("MI LANTING");
     let chars: Vec<char> = text.chars().take(256).collect();
     let limit = (width * d).round().max(1.0) as u32;
     let make_font = |px: i32| {
@@ -649,6 +651,22 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
                 .map(|p| p[0].max(p[1]).max(p[2]))
                 .collect(),
         )?;
+        // 半号加粗：向右膨胀 1 设备像素（约 0.4–0.8 设计像素），让小标题更实、不发虚。
+        let mask = if weight < 700 {
+            let (mw, mh) = mask.dimensions();
+            let mut bold = GrayImage::new(mw, mh);
+            for y in 0..mh {
+                let mut previous = 0u8;
+                for x in 0..mw {
+                    let value = mask.get_pixel(x, y)[0];
+                    bold.put_pixel(x, y, image::Luma([value.max(previous)]));
+                    previous = value;
+                }
+            }
+            bold
+        } else {
+            mask
+        };
         Some(if w > limit {
             imageops::resize(&mask, limit, h, imageops::FilterType::Triangle)
         } else {

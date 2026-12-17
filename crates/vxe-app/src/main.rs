@@ -313,6 +313,9 @@ fn hide_own_console() {}
 /// Bundled Mi Lan Pro VF (小米兰亭 Pro) — used by both GPUI text and GDI-baked
 /// card artwork.
 const BUNDLED_FONT: &[u8] = include_bytes!("../../../src/assets/fonts/MiLanPro.ttf");
+/// Static Mi Lanting Regular for GDI-baked gallery card text (GDI cannot select
+/// variable-font weights; classic Mi Lanting avoids the thin default instance).
+const BUNDLED_GDI_FONT: &[u8] = include_bytes!("../../../src/assets/fonts/MILT_RG.ttf");
 
 /// Register the bundled font with GPUI's DirectWrite text system and with GDI
 /// (in-memory font resource for `CreateFontW` in gallery card baking).
@@ -331,8 +334,8 @@ pub(crate) fn register_bundled_fonts(cx: &mut gpui::App) {
         // the process lifetime (we intentionally keep the resource loaded).
         let handle = unsafe {
             AddFontMemResourceEx(
-                BUNDLED_FONT.as_ptr().cast(),
-                BUNDLED_FONT.len() as u32,
+                BUNDLED_GDI_FONT.as_ptr().cast(),
+                BUNDLED_GDI_FONT.len() as u32,
                 None,
                 &mut count,
             )

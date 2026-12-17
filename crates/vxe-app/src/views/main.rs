@@ -3686,7 +3686,14 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
             Triggers::open(cx, "header-add");
         })
         .child(parts.part(line_icon(LineIconName::Plus, metrics.s(17.), fg)))
-        .child(add_label(&parts, metrics, 13., fg));
+        .child(add_label(
+            &parts,
+            metrics,
+            12.5,
+            FontWeight::BOLD,
+            1.0,
+            fg,
+        ));
     parts.button(button, metrics)
 }
 
@@ -4371,7 +4378,14 @@ fn add_pill(
             Triggers::open(cx, "hero-add");
         })
         .child(parts.part(line_icon(LineIconName::Plus, metrics.s(18.0), fg)))
-        .child(add_label(&parts, metrics, 18., fg));
+        .child(add_label(
+            &parts,
+            metrics,
+            18.,
+            FontWeight::SEMIBOLD,
+            1.25,
+            fg,
+        ));
     parts.button(button, metrics)
 }
 
@@ -4379,15 +4393,18 @@ fn add_label(
     parts: &vxe_ui::primitives::PressParts,
     metrics: Metrics,
     size: f32,
+    weight: FontWeight,
+    line_height_em: f32,
     color: Hsla,
 ) -> Div {
-    let spec = TextSpec::new(FONT_BODY, size, FontWeight::SEMIBOLD).scaled(metrics);
+    let spec = TextSpec::new(FONT_BODY, size, weight).scaled(metrics);
     div()
         .flex_none()
         .font_family(spec.family)
         .text_size(px(spec.size))
-        .line_height(px((spec.size * 1.25).round().max(1.)))
+        .line_height(px((spec.size * line_height_em).round().max(1.)))
         .font_weight(spec.weight)
+        .whitespace_nowrap()
         .text_color(color)
         .child(parts.part(SharedString::from("添加设备")))
 }
