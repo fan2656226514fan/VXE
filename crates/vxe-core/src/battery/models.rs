@@ -2155,11 +2155,14 @@ fn synthetic(profile: &Profile) -> Model {
     }
 }
 
+/// ATK HUB 3.x 全量鼠标型号目录（从 v3-hub.atkgear.com 的 HID 过滤表提取）。
+const ATK_HUB_MODELS_JSON: &str = include_str!("atk_models.json");
+
 /// 载入显式型号 + 协议表里没有显式条目的自动型号。
 pub fn load(profiles: &HashMap<String, Profile>) -> HashMap<String, Model> {
     let mut models = HashMap::new();
     let mut explicit: HashMap<String, Model> = HashMap::new();
-    for text in [MODELS_JSON, COMMUNITY_MODELS_JSON] {
+    for text in [MODELS_JSON, COMMUNITY_MODELS_JSON, ATK_HUB_MODELS_JSON] {
         if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(text) {
             explicit.extend(map);
         }
@@ -2392,6 +2395,37 @@ mod tests {
                 "{id} 应认领 {vid}:{pid}"
             );
         }
+    }
+
+    #[test]
+    fn atk_hub_catalog_loads() {
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profiles);
+        let x1 = models.get("atk-x1-ultimate").expect("缺少 ATK X1 Ultimate");
+        assert_eq!(x1.profile, "atk-f1-family");
+        for pid in ["101A", "101B", "103D", "11A7", "11D9"] {
+            assert!(
+                x1.known_ids.iter().any(|known| known.vid == "373B" && known.pid == pid),
+                "ATK X1 Ultimate 应认领 373B:{pid}"
+            );
+        }
+        assert!(models.contains_key("atk-x1-ultimate-2-0"));
+        assert!(models.contains_key("atk-f1-v3-ultimate-plus"));
+        let atk_count = models
+            .values()
+            .filter(|model| model.id.starts_with("atk-"))
+            .count();
+        assert!(atk_count >= 100, "ATK 型号数量不足: {atk_count}");
+        // HUB 精确 PID（103D）扫描时 X1 Ultimate 必须是候选之一。
+        let picked = pick("373B", "103D", "", None, "", &models);
+        assert!(
+            picked
+                .candidates
+                .iter()
+                .any(|model| model.id == "atk-x1-ultimate"),
+            "373B:103D 应扫到 ATK X1 Ultimate"
+        );
     }
 
     #[test]

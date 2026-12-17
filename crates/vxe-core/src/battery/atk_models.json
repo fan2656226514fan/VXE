@@ -1,0 +1,2122 @@
+{
+  "atk-a9": {
+    "label": "艾泰克 ATK A9 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1157",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9"
+    ],
+    "keywords": "A9 艾泰克 ATK"
+  },
+  "atk-a9-2-0-nk": {
+    "label": "艾泰克 ATK A9 2.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1223",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 2.0 NK"
+    ],
+    "keywords": "A9 2.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-3-0-nk": {
+    "label": "艾泰克 ATK A9 3.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1305",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "134E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 3.0 NK"
+    ],
+    "keywords": "A9 3.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-air": {
+    "label": "艾泰克 ATK A9 AIR 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "120A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1343",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 AIR"
+    ],
+    "keywords": "A9 Air 艾泰克 ATK"
+  },
+  "atk-a9-air-plus": {
+    "label": "艾泰克 ATK A9 AIR + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "127F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1288",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1293",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 AIR +"
+    ],
+    "keywords": "A9 Air + 艾泰克 ATK"
+  },
+  "atk-a9-mag": {
+    "label": "艾泰克 ATK A9 MAG 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1340",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 MAG"
+    ],
+    "keywords": "A9 MAG 艾泰克 ATK"
+  },
+  "atk-a9-mini": {
+    "label": "艾泰克 ATK A9 MINI 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1256",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "125A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1268",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 MINI"
+    ],
+    "keywords": "A9 Mini 艾泰克 ATK"
+  },
+  "atk-a9-mini-plus": {
+    "label": "艾泰克 ATK A9 MINI + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1251",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1269",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "128E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 MINI +"
+    ],
+    "keywords": "A9 Mini + 艾泰克 ATK"
+  },
+  "atk-a9-mini-sprigatito-edition": {
+    "label": "艾泰克 ATK A9 MINI SPRIGATITO EDITION 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "133B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 MINI SPRIGATITO EDITION"
+    ],
+    "keywords": "A9 Mini SPRIGATITO Edition 艾泰克 ATK"
+  },
+  "atk-a9-nb": {
+    "label": "艾泰克 ATK A9 NB 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1245",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 NB"
+    ],
+    "keywords": "A9 NB 艾泰克 ATK"
+  },
+  "atk-a9-nb-ultra": {
+    "label": "艾泰克 ATK A9 NB ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F3",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12D0",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 NB ULTRA"
+    ],
+    "keywords": "A9 NB ULTRA 艾泰克 ATK"
+  },
+  "atk-a9-nb-ultra-plus": {
+    "label": "艾泰克 ATK A9 NB ULTRA + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12AB",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 NB ULTRA +"
+    ],
+    "keywords": "A9 NB ULTRA + 艾泰克 ATK"
+  },
+  "atk-a9-nk": {
+    "label": "艾泰克 ATK A9 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1116",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 NK"
+    ],
+    "keywords": "A9 NK 艾泰克 ATK"
+  },
+  "atk-a9-plus-3-0-nk": {
+    "label": "艾泰克 ATK A9 PLUS 3.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1337",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "134F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 PLUS 3.0 NK"
+    ],
+    "keywords": "A9 Plus 3.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-plus-nk": {
+    "label": "艾泰克 ATK A9 PLUS NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1115",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1224",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1263",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1300",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 PLUS NK"
+    ],
+    "keywords": "A9 Plus NK 艾泰克 ATK"
+  },
+  "atk-a9-pro-max": {
+    "label": "艾泰克 ATK A9 PRO MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1117",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 PRO MAX"
+    ],
+    "keywords": "A9 Pro Max 艾泰克 ATK"
+  },
+  "atk-a9-pro-max-2-0-nk": {
+    "label": "艾泰克 ATK A9 PRO MAX 2.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11DB",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1264",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1301",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 PRO MAX 2.0 NK"
+    ],
+    "keywords": "A9 Pro Max 2.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-pro-max-3-0-nk": {
+    "label": "艾泰克 ATK A9 PRO MAX 3.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1338",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1350",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 PRO MAX 3.0 NK"
+    ],
+    "keywords": "A9 Pro Max 3.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-se-3-0-nk": {
+    "label": "艾泰克 ATK A9 SE 3.0 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "130F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "134D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 SE 3.0 NK"
+    ],
+    "keywords": "A9 SE 3.0 NK 艾泰克 ATK"
+  },
+  "atk-a9-se-nk": {
+    "label": "艾泰克 ATK A9 SE NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1135",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1222",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 SE NK"
+    ],
+    "keywords": "A9 SE NK 艾泰克 ATK"
+  },
+  "atk-a9-ultimate-3-0": {
+    "label": "艾泰克 ATK A9 ULTIMATE 3.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1211",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTIMATE 3.0"
+    ],
+    "keywords": "A9 Ultimate 3.0 艾泰克 ATK"
+  },
+  "atk-a9-ultimate-plus": {
+    "label": "艾泰克 ATK A9 ULTIMATE + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "127E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1287",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1292",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12F1",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTIMATE +"
+    ],
+    "keywords": "A9 Ultimate + 艾泰克 ATK"
+  },
+  "atk-a9-ultimate-silent": {
+    "label": "艾泰克 ATK A9 ULTIMATE SILENT 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12B3",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTIMATE SILENT"
+    ],
+    "keywords": "A9 Ultimate Silent 艾泰克 ATK"
+  },
+  "atk-a9-ultra": {
+    "label": "艾泰克 ATK A9 ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1119",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTRA"
+    ],
+    "keywords": "A9 Ultra 艾泰克 ATK"
+  },
+  "atk-a9-ultra-max-2-0": {
+    "label": "艾泰克 ATK A9 ULTRA MAX 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11DD",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "126F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "128F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTRA MAX 2.0"
+    ],
+    "keywords": "A9 ULTRA MAX 2.0 艾泰克 ATK"
+  },
+  "atk-a9-ultra-max-2-0-tri-mode": {
+    "label": "艾泰克 ATK A9 ULTRA MAX 2.0 TRI-MODE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F2",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1270",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 ULTRA MAX 2.0 TRI-MODE"
+    ],
+    "keywords": "A9 Ultra Max 2.0 Tri-Mode 艾泰克 ATK"
+  },
+  "atk-a9-wireless-charging": {
+    "label": "艾泰克 ATK A9 WIRELESS CHARGING 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12C6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 WIRELESS CHARGING"
+    ],
+    "keywords": "A9 Wireless Charging 艾泰克 ATK"
+  },
+  "atk-a9-x": {
+    "label": "艾泰克 ATK A9 X 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11A0",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK A9 X"
+    ],
+    "keywords": "A9 X 艾泰克 ATK"
+  },
+  "atk-arc-01-ultimate-plus": {
+    "label": "艾泰克 ATK ARC 01 ULTIMATE+ 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12F7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK ARC 01 ULTIMATE+"
+    ],
+    "keywords": "ARC 01 ULTIMATE+ 艾泰克 ATK"
+  },
+  "atk-duckbill-extreme": {
+    "label": "艾泰克 ATK DUCKBILL EXTREME 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1230",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK DUCKBILL EXTREME"
+    ],
+    "keywords": "Duckbill EXTREME 艾泰克 ATK"
+  },
+  "atk-duckbill-ultra": {
+    "label": "艾泰克 ATK DUCKBILL ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11A6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK DUCKBILL ULTRA"
+    ],
+    "keywords": "Duckbill Ultra 艾泰克 ATK"
+  },
+  "atk-f1-extreme": {
+    "label": "艾泰克 ATK F1 EXTREME 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1045",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 EXTREME"
+    ],
+    "keywords": "F1 EXTREME 艾泰克 ATK"
+  },
+  "atk-f1-extreme-2-0": {
+    "label": "艾泰克 ATK F1 EXTREME 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11E3",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 EXTREME 2.0"
+    ],
+    "keywords": "F1 EXTREME 2.0 艾泰克 ATK"
+  },
+  "atk-f1-leviatan": {
+    "label": "艾泰克 ATK F1 LEVIATAN 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "105B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 LEVIATAN"
+    ],
+    "keywords": "F1 LEVIATAN 艾泰克 ATK"
+  },
+  "atk-f1-leviatan-2-0": {
+    "label": "艾泰克 ATK F1 LEVIATAN 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F0",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 LEVIATAN 2.0"
+    ],
+    "keywords": "F1 LEVIATAN 2.0 艾泰克 ATK"
+  },
+  "atk-f1-pro": {
+    "label": "艾泰克 ATK F1 PRO 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1014",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 PRO"
+    ],
+    "keywords": "F1 PRO 艾泰克 ATK"
+  },
+  "atk-f1-ultimate-2-0": {
+    "label": "艾泰克 ATK F1 ULTIMATE 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11E4",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 ULTIMATE 2.0"
+    ],
+    "keywords": "F1 Ultimate 2.0 艾泰克 ATK"
+  },
+  "atk-f1-ultimate-2-0-plus": {
+    "label": "艾泰克 ATK F1 ULTIMATE 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "129C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 ULTIMATE 2.0 +"
+    ],
+    "keywords": "F1 Ultimate 2.0 + 艾泰克 ATK"
+  },
+  "atk-f1-ultra": {
+    "label": "艾泰克 ATK F1 ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "103C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 ULTRA"
+    ],
+    "keywords": "F1 Ultra 艾泰克 ATK"
+  },
+  "atk-f1-ultra-max-2-0": {
+    "label": "艾泰克 ATK F1 ULTRA MAX 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11ED",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "126E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 ULTRA MAX 2.0"
+    ],
+    "keywords": "F1 Ultra Max 2.0 艾泰克 ATK"
+  },
+  "atk-f1-v3-extreme-plus": {
+    "label": "艾泰克 ATK F1 V3 EXTREME + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "129B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 EXTREME +"
+    ],
+    "keywords": "F1 V3 EXTREME + 艾泰克 ATK"
+  },
+  "atk-f1-v3-leviatan-plus": {
+    "label": "艾泰克 ATK F1 V3 LEVIATAN + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "129D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 LEVIATAN +"
+    ],
+    "keywords": "F1 V3 LEVIATAN + 艾泰克 ATK"
+  },
+  "atk-f1-v3-pikachu-edition": {
+    "label": "艾泰克 ATK F1 V3 PIKACHU EDITION 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "132A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 PIKACHU EDITION"
+    ],
+    "keywords": "F1 V3 PIKACHU Edition 艾泰克 ATK"
+  },
+  "atk-f1-v3-ultimate": {
+    "label": "艾泰克 ATK F1 V3 ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12FA",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1344",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 ULTIMATE"
+    ],
+    "keywords": "F1 V3 ULTIMATE 艾泰克 ATK"
+  },
+  "atk-f1-v3-ultimate-plus": {
+    "label": "艾泰克 ATK F1 V3 ULTIMATE + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12A7",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12A8",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12A9",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1304",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1308",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1345",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 ULTIMATE +",
+      "ATK F1 V3 ULTIMATE+"
+    ],
+    "keywords": "F1 V3 ULTIMATE + 艾泰克 ATK"
+  },
+  "atk-f1-v3-ultra-max": {
+    "label": "艾泰克 ATK F1 V3 ULTRA MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1307",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK F1 V3 ULTRA MAX"
+    ],
+    "keywords": "F1 V3 ULTRA MAX 艾泰克 ATK"
+  },
+  "atk-fierce-x": {
+    "label": "艾泰克 ATK FIERCE X 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1030",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK FIERCE X"
+    ],
+    "keywords": "FIERCE X 艾泰克 ATK"
+  },
+  "atk-flux-9": {
+    "label": "艾泰克 ATK FLUX 9 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1372",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK FLUX 9"
+    ],
+    "keywords": "Flux 9 艾泰克 ATK"
+  },
+  "atk-flux-9-ex": {
+    "label": "艾泰克 ATK FLUX 9 EX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1387",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK FLUX 9 EX"
+    ],
+    "keywords": "Flux 9 EX 艾泰克 ATK"
+  },
+  "atk-ghost-extreme": {
+    "label": "艾泰克 ATK GHOST EXTREME 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "120D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK GHOST EXTREME"
+    ],
+    "keywords": "Ghost EXTREME 艾泰克 ATK"
+  },
+  "atk-ghost-extreme-plus": {
+    "label": "艾泰克 ATK GHOST EXTREME + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "128A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK GHOST EXTREME +"
+    ],
+    "keywords": "Ghost EXTREME + 艾泰克 ATK"
+  },
+  "atk-ghost-ultimate": {
+    "label": "艾泰克 ATK GHOST ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "120E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "123A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK GHOST ULTIMATE"
+    ],
+    "keywords": "Ghost Ultimate 艾泰克 ATK"
+  },
+  "atk-ghost-ultimate-plus": {
+    "label": "艾泰克 ATK GHOST ULTIMATE + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "128B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK GHOST ULTIMATE +"
+    ],
+    "keywords": "Ghost Ultimate + 艾泰克 ATK"
+  },
+  "atk-phantom-extreme": {
+    "label": "艾泰克 ATK PHANTOM EXTREME 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1266",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK PHANTOM EXTREME"
+    ],
+    "keywords": "PHANTOM EXTREME 艾泰克 ATK"
+  },
+  "atk-phantom-ultimate": {
+    "label": "艾泰克 ATK PHANTOM ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1296",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12CE",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1312",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "137E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK PHANTOM ULTIMATE"
+    ],
+    "keywords": "PHANTOM ULTIMATE 艾泰克 ATK"
+  },
+  "atk-u2": {
+    "label": "艾泰克 ATK U2 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11AA",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2"
+    ],
+    "keywords": "U2 艾泰克 ATK"
+  },
+  "atk-u2-mini": {
+    "label": "艾泰克 ATK U2 MINI 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1086",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 MINI"
+    ],
+    "keywords": "U2 MINI 艾泰克 ATK"
+  },
+  "atk-u2-mini-2-0": {
+    "label": "艾泰克 ATK U2 MINI 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 MINI 2.0"
+    ],
+    "keywords": "U2 Mini 2.0 艾泰克 ATK"
+  },
+  "atk-u2-mini-2-0-plus": {
+    "label": "艾泰克 ATK U2 MINI 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "128D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 MINI 2.0 +"
+    ],
+    "keywords": "U2 Mini 2.0 + 艾泰克 ATK"
+  },
+  "atk-u2-nk": {
+    "label": "艾泰克 ATK U2 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "110E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 NK"
+    ],
+    "keywords": "U2 NK 艾泰克 ATK"
+  },
+  "atk-u2-plus-nk": {
+    "label": "艾泰克 ATK U2 PLUS NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "110D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "126C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12E3",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 PLUS NK"
+    ],
+    "keywords": "U2 Plus NK 艾泰克 ATK"
+  },
+  "atk-u2-pro-max": {
+    "label": "艾泰克 ATK U2 PRO MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1158",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "126D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 PRO MAX"
+    ],
+    "keywords": "U2 Pro Max 艾泰克 ATK"
+  },
+  "atk-u2-se-nk": {
+    "label": "艾泰克 ATK U2 SE NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1149",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 SE NK"
+    ],
+    "keywords": "U2 SE NK 艾泰克 ATK"
+  },
+  "atk-u2-ultimate": {
+    "label": "艾泰克 ATK U2 ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1087",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 ULTIMATE"
+    ],
+    "keywords": "U2 Ultimate 艾泰克 ATK"
+  },
+  "atk-u2-ultimate-2-0": {
+    "label": "艾泰克 ATK U2 ULTIMATE 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F5",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 ULTIMATE 2.0"
+    ],
+    "keywords": "U2 Ultimate 2.0 艾泰克 ATK"
+  },
+  "atk-u2-ultimate-2-0-plus": {
+    "label": "艾泰克 ATK U2 ULTIMATE 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "128C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 ULTIMATE 2.0 +"
+    ],
+    "keywords": "U2 Ultimate 2.0 + 艾泰克 ATK"
+  },
+  "atk-u2-ultra": {
+    "label": "艾泰克 ATK U2 ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "10AC",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 ULTRA"
+    ],
+    "keywords": "U2 Ultra 艾泰克 ATK"
+  },
+  "atk-u2-ultra-max-2-0": {
+    "label": "艾泰克 ATK U2 ULTRA MAX 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11F7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK U2 ULTRA MAX 2.0"
+    ],
+    "keywords": "U2 Ultra Max 2.0 艾泰克 ATK"
+  },
+  "atk-x1-air-plus": {
+    "label": "艾泰克 ATK X1 AIR + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "127C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12A2",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12EC",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 AIR +",
+      "ATK X1 AIR+"
+    ],
+    "keywords": "X1 Air + 艾泰克 ATK"
+  },
+  "atk-x1-extreme": {
+    "label": "艾泰克 ATK X1 EXTREME 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "10E9",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 EXTREME"
+    ],
+    "keywords": "X1 EXTREME 艾泰克 ATK"
+  },
+  "atk-x1-extreme-2-0": {
+    "label": "艾泰克 ATK X1 EXTREME 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11E5",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 EXTREME 2.0"
+    ],
+    "keywords": "X1 EXTREME 2.0 艾泰克 ATK"
+  },
+  "atk-x1-extreme-2-0-plus": {
+    "label": "艾泰克 ATK X1 EXTREME 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1285",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 EXTREME 2.0 +"
+    ],
+    "keywords": "X1 EXTREME 2.0 + 艾泰克 ATK"
+  },
+  "atk-x1-extreme-gt": {
+    "label": "艾泰克 ATK X1 EXTREME GT 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "120B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 EXTREME GT"
+    ],
+    "keywords": "X1 EXTREME GT 艾泰克 ATK"
+  },
+  "atk-x1-lite": {
+    "label": "艾泰克 ATK X1 LITE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "113E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 LITE"
+    ],
+    "keywords": "X1 Lite 艾泰克 ATK"
+  },
+  "atk-x1-mag": {
+    "label": "艾泰克 ATK X1 MAG 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1341",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 MAG"
+    ],
+    "keywords": "X1 MAG 艾泰克 ATK"
+  },
+  "atk-x1-pro": {
+    "label": "艾泰克 ATK X1 PRO 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1016",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 PRO"
+    ],
+    "keywords": "X1 PRO 艾泰克 ATK"
+  },
+  "atk-x1-pro-max": {
+    "label": "艾泰克 ATK X1 PRO MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1017",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 PRO MAX"
+    ],
+    "keywords": "X1 PRO MAX 艾泰克 ATK"
+  },
+  "atk-x1-s-nk": {
+    "label": "艾泰克 ATK X1 S NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1106",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "131A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 S NK"
+    ],
+    "keywords": "X1 S NK 艾泰克 ATK"
+  },
+  "atk-x1-se-nearlink": {
+    "label": "艾泰克 ATK X1 SE NEARLINK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1299",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 SE NEARLINK"
+    ],
+    "keywords": "X1 SE Nearlink 艾泰克 ATK"
+  },
+  "atk-x1-se-nk": {
+    "label": "艾泰克 ATK X1 SE NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1107",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "130E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 SE NK"
+    ],
+    "keywords": "X1 SE NK 艾泰克 ATK"
+  },
+  "atk-x1-ultimate": {
+    "label": "艾泰克 ATK X1 ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "101A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "101B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "103D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "11A7",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "11D9",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTIMATE"
+    ],
+    "keywords": "X1 Ultimate 艾泰克 ATK"
+  },
+  "atk-x1-ultimate-2-0": {
+    "label": "艾泰克 ATK X1 ULTIMATE 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11E7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTIMATE 2.0"
+    ],
+    "keywords": "X1 Ultimate 2.0 艾泰克 ATK"
+  },
+  "atk-x1-ultimate-2-0-plus": {
+    "label": "艾泰克 ATK X1 ULTIMATE 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1286",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12D9",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTIMATE 2.0 +",
+      "ATK X1 ULTIMATE 2.0+"
+    ],
+    "keywords": "X1 Ultimate 2.0 + 艾泰克 ATK"
+  },
+  "atk-x1-ultimate-2-0-silent": {
+    "label": "艾泰克 ATK X1 ULTIMATE 2.0 SILENT 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12B4",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTIMATE 2.0 SILENT"
+    ],
+    "keywords": "X1 Ultimate 2.0 Silent 艾泰克 ATK"
+  },
+  "atk-x1-ultra": {
+    "label": "艾泰克 ATK X1 ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "102F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTRA"
+    ],
+    "keywords": "X1 Ultra 艾泰克 ATK"
+  },
+  "atk-x1-ultra-max-2-0": {
+    "label": "艾泰克 ATK X1 ULTRA MAX 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11EC",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "1274",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "12FF",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTRA MAX 2.0"
+    ],
+    "keywords": "X1 Ultra Max 2.0 艾泰克 ATK"
+  },
+  "atk-x1-ultra-max-2-0-plus-tri-mode": {
+    "label": "艾泰克 ATK X1 ULTRA MAX 2.0 + TRI-MODE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12DE",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 ULTRA MAX 2.0 + TRI-MODE"
+    ],
+    "keywords": "X1 Ultra Max 2.0 + Tri-Mode 艾泰克 ATK"
+  },
+  "atk-x1-v3-se-nk": {
+    "label": "艾泰克 ATK X1 V3 SE NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1376",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1 V3 SE NK"
+    ],
+    "keywords": "X1 V3 SE NK 艾泰克 ATK"
+  },
+  "atk-x1e": {
+    "label": "艾泰克 ATK X1E 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "113F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK X1E"
+    ],
+    "keywords": "X1E 艾泰克 ATK"
+  },
+  "atk-y9-nk": {
+    "label": "艾泰克 ATK Y9 NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "115C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 NK"
+    ],
+    "keywords": "Y9 NK 艾泰克 ATK"
+  },
+  "atk-y9-plus-nk": {
+    "label": "艾泰克 ATK Y9 PLUS NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "115B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 PLUS NK"
+    ],
+    "keywords": "Y9 Plus NK 艾泰克 ATK"
+  },
+  "atk-y9-pro-max": {
+    "label": "艾泰克 ATK Y9 PRO MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "10FD",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 PRO MAX"
+    ],
+    "keywords": "Y9 PRO MAX 艾泰克 ATK"
+  },
+  "atk-y9-se-nk": {
+    "label": "艾泰克 ATK Y9 SE NK 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "115D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 SE NK"
+    ],
+    "keywords": "Y9 SE NK 艾泰克 ATK"
+  },
+  "atk-y9-ultimate": {
+    "label": "艾泰克 ATK Y9 ULTIMATE 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11CF",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 ULTIMATE"
+    ],
+    "keywords": "Y9 Ultimate 艾泰克 ATK"
+  },
+  "atk-y9-ultimate-plus": {
+    "label": "艾泰克 ATK Y9 ULTIMATE + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12AF",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Y9 ULTIMATE +"
+    ],
+    "keywords": "Y9 Ultimate + 艾泰克 ATK"
+  },
+  "atk-z1-pro": {
+    "label": "艾泰克 ATK Z1 PRO 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1018",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Z1 PRO"
+    ],
+    "keywords": "Z1 PRO 艾泰克 ATK"
+  },
+  "atk-z1-pro-max": {
+    "label": "艾泰克 ATK Z1 PRO MAX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1019",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Z1 PRO MAX"
+    ],
+    "keywords": "Z1 PRO MAX 艾泰克 ATK"
+  },
+  "atk-z1-ultimate-2-0": {
+    "label": "艾泰克 ATK Z1 ULTIMATE 2.0 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1201",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Z1 ULTIMATE 2.0"
+    ],
+    "keywords": "Z1 Ultimate 2.0 艾泰克 ATK"
+  },
+  "atk-z1-ultimate-2-0-plus": {
+    "label": "艾泰克 ATK Z1 ULTIMATE 2.0 + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "12B0",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Z1 ULTIMATE 2.0 +"
+    ],
+    "keywords": "Z1 Ultimate 2.0 + 艾泰克 ATK"
+  },
+  "atk-z1-ultra": {
+    "label": "艾泰克 ATK Z1 ULTRA 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "104A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK Z1 ULTRA"
+    ],
+    "keywords": "Z1 Ultra 艾泰克 ATK"
+  },
+  "atk-zero-ex": {
+    "label": "艾泰克 ATK ZERO EX 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11CC",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK ZERO EX"
+    ],
+    "keywords": "ZERO EX 艾泰克 ATK"
+  },
+  "atk-zero-ex-plus": {
+    "label": "艾泰克 ATK ZERO EX + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1289",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK ZERO EX +"
+    ],
+    "keywords": "ZERO EX + 艾泰克 ATK"
+  },
+  "atk-zero-plus": {
+    "label": "艾泰克 ATK ZERO + 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "129E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK ZERO +"
+    ],
+    "keywords": "ZERO + 艾泰克 ATK"
+  },
+  "atk-zero-plus-gengar-edition": {
+    "label": "艾泰克 ATK ZERO + GENGAR EDITION 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "1331",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ATK ZERO + GENGAR EDITION"
+    ],
+    "keywords": "ZERO + GENGAR EDITION 艾泰克 ATK"
+  }
+}
