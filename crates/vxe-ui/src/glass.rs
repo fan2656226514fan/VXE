@@ -51,9 +51,9 @@ const CARD_BLUR_FALLBACK: f32 = 10.0;
 const CARD_SAT_FALLBACK: f32 = 1.6;
 
 /// Fallback `--win-bg` stops (dark theme), used only if token parsing fails.
-const DARK_WIN_BG: [[f32; 4]; 2] = [[28.0, 32.0, 42.0, 0.78], [16.0, 19.0, 26.0, 0.64]];
+const DARK_WIN_BG: [[f32; 4]; 2] = [[16.0, 19.0, 26.0, 0.92], [10.0, 12.0, 17.0, 0.84]];
 /// Fallback `--win-bg` stops (light theme), used only if token parsing fails.
-const LIGHT_WIN_BG: [[f32; 4]; 2] = [[255.0, 255.0, 255.0, 0.40], [255.0, 255.0, 255.0, 0.26]];
+const LIGHT_WIN_BG: [[f32; 4]; 2] = [[255.0, 255.0, 255.0, 0.56], [255.0, 255.0, 255.0, 0.42]];
 
 // ---------------------------------------------------------------------------
 // Parameters and results

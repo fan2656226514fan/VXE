@@ -712,9 +712,9 @@ impl Gallery {
             .items_center()
             .child(gallery.child(dots))
             .child({
-                let style=TextSpec::new(FONT_BODY,13.,FontWeight::NORMAL).scaled(m);
+                let style=TextSpec::new(FONT_BODY,11.5,FontWeight::NORMAL).scaled(m);
                 let color:Hsla=tokens.ink3().into();
-                div().absolute().bottom(p(6.)).left(p(0.)).right(p(0.)).flex().items_center().justify_between()
+                div().absolute().bottom(p(8.)).left(p(0.)).right(p(0.)).flex().items_center().justify_between()
                     .child(text_el(footer,style,color))
                     .when(self.motion.paused && n>=4, |row|row.child(
                         div().flex().items_center().gap(p(5.)).child(

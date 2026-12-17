@@ -111,14 +111,14 @@ pub(super) fn compose(
 
     let brand = saved.map_or(fields.brand.as_str(), |a| a.brand.as_str());
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
-    face.text(brand, (14.0, 25.2), 134.0, 21.0, 750, main);
-    face.text(model, (14.0, 48.1), 134.0, 13.0, 400, main);
-    let outline = ink(Rgba([121, 130, 146, 255]), tokens.ink3());
-    face.round_rect([14.0, 66.7, 21.0, 11.0], 3.0, outline, 1.1);
-    face.round_rect([35.0, 69.7, 2.0, 5.0], 0.9, outline, 0.0);
+    face.text(brand, (14.0, 25.0), 134.0, 17.0, 400, main);
+    face.text(model, (14.0, 45.5), 134.0, 11.5, 400, main);
+    let outline = ink(Rgba([100, 110, 124, 235]), tokens.ink3());
+    face.round_rect([14.0, 64.0, 19.0, 10.0], 2.6, outline, 1.0);
+    face.round_rect([33.0, 66.8, 1.8, 4.4], 0.8, outline, 0.0);
     if let Some(level) = fields.level.filter(|v| *v > 0.0) {
         face.round_rect(
-            [16.4, 69.1, 16.2 * level.min(100.0) / 100.0, 6.2],
+            [16.1, 66.2, 14.8 * level.min(100.0) / 100.0, 5.6],
             1.0,
             tone,
             0.0,
@@ -126,10 +126,10 @@ pub(super) fn compose(
     }
     face.text(
         &logic::percent(fields.level.map(f64::from)),
-        (41.0, 72.2),
+        (38.0, 69.4),
         90.0,
-        14.0,
-        700,
+        12.5,
+        600,
         main,
     );
 
@@ -150,18 +150,18 @@ pub(super) fn compose(
     } else {
         Rgba([229, 233, 241, 255])
     };
-    let chip_w = chip.text.chars().count() as f32 * 11.5 + 12.0;
+    let chip_w = chip.text.chars().count() as f32 * 10.5 + 12.0;
     let x = right - chip_w;
-    let mut label = Face::tile(chip_w, 19.0, d);
-    label.round_rect([0.0, 0.0, chip_w, 19.0], 8.0, bg, 0.0);
-    label.text(chip.text, (6.0, 9.5), chip_w - 12.0, 11.5, 400, main);
+    let mut label = Face::tile(chip_w, 18.0, d);
+    label.round_rect([0.0, 0.0, chip_w, 18.0], 6.0, bg, 0.0);
+    label.text(chip.text, (6.0, 9.0), chip_w - 12.0, 10.5, 500, main);
     let (chip, chip_origin) = label.trim(x, 211.0);
     let (link, link_origin) = if show_link {
         // The two tiles can move independently. Leave room for both gutters and rounding.
         let available = x - left - 2.0 * TRAVEL - 6.0;
         let mut label = Face::tile(available, 33.0, d);
-        label.text("连接方式", (0.0, 8.0), available, 12.0, 400, main);
-        label.text(&fields.link, (0.0, 24.9), available, 14.0, 700, main);
+        label.text("连接方式", (0.0, 7.0), available, 10.5, 400, main);
+        label.text(&fields.link, (0.0, 22.8), available, 12.5, 500, main);
         let (tile, origin) = label.trim(left, 196.0);
         (Some(tile), origin)
     } else {
@@ -183,11 +183,11 @@ pub(super) fn compose(
 /// gallery paints it three times per frame with the live ring scale/opacity.
 fn ripple_tile(tone: Rgba<u8>, tokens: &'static Tokens, d: f32, fields: &CardDisplay) -> RgbaImage {
     let k = if fields.level.is_none() {
-        0.45
+        0.14
     } else if fields.low {
-        0.68
+        0.26
     } else {
-        0.52
+        0.18
     };
     let line = rgba(tokens.color("card-line"));
     let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - k) + f32::from(b) * k).round() as u8;
@@ -243,9 +243,9 @@ impl Face {
             .clamp(0.0, 1.0);
             let shade = |base: f32, delta: f32| (base - f * delta).round() as u8;
             if dark {
-                Rgba([shade(44.0, 11.0), shade(51.0, 11.0), shade(65.0, 12.0), 255])
+                Rgba([shade(34.0, 8.0), shade(39.0, 8.0), shade(50.0, 9.0), 255])
             } else {
-                Rgba([shade(255.0, 8.0), shade(255.0, 6.0), shade(255.0, 3.0), 255])
+                Rgba([shade(253.0, 4.0), shade(253.0, 3.0), shade(254.0, 2.0), 255])
             }
         });
         Self { image, d }
@@ -272,11 +272,11 @@ impl Face {
     }
 
     fn finish(mut self, dark: bool) -> RgbaImage {
-        let border = Rgba([255, 255, 255, if dark { 42 } else { 235 }]);
+        let border = if dark { Rgba([255, 255, 255, 26]) } else { Rgba([15, 23, 42, 26]) };
         for (i, j, pixel) in self.image.enumerate_pixels_mut() {
             let x = (i as f32 + 0.5) / self.d - PAD - W / 2.0;
             let y = (j as f32 + 0.5) / self.d - PAD - H / 2.0;
-            let edge = distance(x, y, W, H, 17.0);
+            let edge = distance(x, y, W, H, 14.0);
             if edge < -1.5 - 0.5 / self.d {
                 continue;
             }
@@ -290,9 +290,9 @@ impl Face {
             let falloff = (0.5 - gap / 43.0).clamp(0.0, 1.0);
             let fade = ((PAD - edge - 1.0 / self.d) / 6.0).clamp(0.0, 1.0);
             let mut shadow = if dark {
-                Rgba([0, 0, 0, 110])
+                Rgba([0, 0, 0, 80])
             } else {
-                Rgba([21, 35, 61, 68])
+                Rgba([15, 23, 42, 44])
             };
             shadow[3] = (f32::from(shadow[3]) * falloff * falloff * (3.0 - 2.0 * falloff) * fade)
                 .round() as u8;
@@ -346,7 +346,7 @@ impl Face {
                 let (x, y) = (x - 54.0, y - 54.0);
                 let edge = distance(x, y, 86.0, 86.0, 30.96);
                 if edge <= 0.0 {
-                    paint(pixel, tone, 0.14 * (1.0 - (x * x + y * y).sqrt() / 60.81));
+                    paint(pixel, tone, 0.07 * (1.0 - (x * x + y * y).sqrt() / 60.81));
                 }
             });
         }
@@ -585,8 +585,8 @@ mod tests {
             let image = sample(2.0, tokens).face;
             assert_eq!(image.dimensions(), (372, 534));
             let tone = Rgba([195, 106, 5, 255]);
-            assert_eq!(image[(64, 168)], tone, "battery fill");
-            assert_ne!(image[(86, 168)], tone, "unfilled battery");
+            assert_eq!(image[(66, 162)], tone, "battery fill");
+            assert_ne!(image[(82, 162)], tone, "unfilled battery");
             assert_eq!(image[(186, 304)], tone, "lightning bolt");
         }
     }

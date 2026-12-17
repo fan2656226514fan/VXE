@@ -30,14 +30,14 @@ use crate::metrics::Metrics;
 use crate::tokens::Tokens;
 
 /// Body family (first entry of `--font-body`).
-pub const FONT_BODY: &str = "Microsoft YaHei";
+pub const FONT_BODY: &str = "Microsoft YaHei UI";
 /// Numeric family (first entry of `--font-num`).
 pub const FONT_NUM: &str = "Segoe UI";
 /// Monospace family (`Cascadia Code`; the card ident row falls back to Consolas
 /// / Segoe UI on machines without it).
 pub const FONT_MONO: &str = "Cascadia Code";
 /// First fallback family.
-pub const FONT_FALLBACK: &str = "Segoe UI";
+pub const FONT_FALLBACK: &str = "Microsoft YaHei";
 /// Generic CSS fallback at the end of both stacks.
 pub const FONT_SANS_SERIF: &str = "sans-serif";
 

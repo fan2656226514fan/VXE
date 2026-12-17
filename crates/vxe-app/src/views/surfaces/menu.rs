@@ -121,7 +121,7 @@ impl Render for MenuView {
                     div()
                         .font_family(FONT_BODY)
                         .text_size(px(metrics.s(14.0)))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(label),
                 )
                 .press_feedback()
@@ -158,7 +158,7 @@ impl Render for MenuView {
                         div()
                             .font_family(FONT_BODY)
                             .text_size(px(metrics.s(13.0)))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(ink)
                             .child("VXE"),
                     )

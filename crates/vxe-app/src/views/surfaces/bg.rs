@@ -961,7 +961,7 @@ impl Render for BgEditorView {
                     .min_w(px(0.0))
                     .child(text_el(
                         "自定义背景",
-                        TextSpec::new(FONT_BODY, 18.0, FontWeight::BOLD),
+                        TextSpec::new(FONT_BODY, 18.0, FontWeight::MEDIUM),
                         ink,
                     ))
                     .child(div().mt(px(metrics.s(3.0))).child(text_el(
@@ -1005,7 +1005,7 @@ impl Render for BgEditorView {
             .flex_col()
             .child(text_el(
                 "背景图片",
-                TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
                 ink,
             ))
             .child(
@@ -1153,7 +1153,7 @@ impl Render for BgEditorView {
             .flex_col()
             .child(div().pb(px(metrics.s(2.0))).child(text_el(
                 "画面",
-                TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
                 ink,
             )))
             .child(stepper_row(
@@ -1245,7 +1245,7 @@ impl Render for BgEditorView {
                     .gap(px(metrics.s(7.0)))
                     .child(text_el(
                         "旋转",
-                        TextSpec::new(FONT_BODY, 14.0, FontWeight::BOLD),
+                        TextSpec::new(FONT_BODY, 14.0, FontWeight::MEDIUM),
                         ink,
                     ))
                     .child(div().flex().justify_center().child(segmented(

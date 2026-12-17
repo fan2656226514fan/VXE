@@ -911,7 +911,7 @@ impl Render for InspectorView {
                     .min_w(px(0.0))
                     .child(text_el(
                         "卡片设置",
-                        TextSpec::new(FONT_BODY, 21.0, FontWeight::BOLD),
+                        TextSpec::new(FONT_BODY, 21.0, FontWeight::MEDIUM),
                         ink,
                     ))
                     .child(div().mt(px(metrics.s(4.0))).truncate().child(text_el(
@@ -1189,7 +1189,7 @@ impl Render for InspectorView {
                         .gap(px(metrics.s(4.0)))
                         .child(text_el(
                             "竖排文字",
-                            TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+                            TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
                             ink,
                         ))
                         .child(self.wm_field.clone()),
@@ -1457,7 +1457,7 @@ fn section(
         .gap(px(metrics.s(8.0)))
         .child(div().line_height(px(metrics.s(20.0))).child(text_el(
             title,
-            TextSpec::new(FONT_BODY, 17.0, FontWeight::BOLD),
+            TextSpec::new(FONT_BODY, 17.0, FontWeight::MEDIUM),
             ink,
         )))
         .child(body)
@@ -1481,7 +1481,7 @@ fn compact_row(
         .h(px(metrics.s(32.0)))
         .child(text_el(
             label,
-            TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+            TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
             tokens.ink().into(),
         ))
         .child(control)
@@ -1532,12 +1532,12 @@ fn slider_row(
                 .justify_between()
                 .child(text_el(
                     label,
-                    TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
                     ink,
                 ))
                 .child(text_el(
                     value_text,
-                    TextSpec::new(FONT_NUM, 15.0, FontWeight::BOLD),
+                    TextSpec::new(FONT_NUM, 15.0, FontWeight::MEDIUM),
                     ink,
                 )),
         )
@@ -1698,7 +1698,7 @@ fn band_color_row(
                 .items_center()
                 .child(text_el(
                     label,
-                    TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 15.0, FontWeight::MEDIUM),
                     tokens.ink().into(),
                 )),
         )

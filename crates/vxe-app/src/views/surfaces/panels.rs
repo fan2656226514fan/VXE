@@ -518,7 +518,7 @@ fn preview_card(
                 })
                 .child(txt(
                     "还没有添加设备",
-                    TextSpec::new(FONT_BODY, 11.25, FontWeight::BOLD).scaled(metrics),
+                    TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                     ink,
                 ))
                 .child(txt(
@@ -576,7 +576,7 @@ fn preview_card(
                         .left_0()
                         .child(txt(
                             "VXE",
-                            TextSpec::new(FONT_BODY, 13.5, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_BODY, 13.5, FontWeight::MEDIUM).scaled(metrics),
                             ink,
                         ))
                         .child(div().mt(px(metrics.s(6.0))).child(txt(
@@ -682,12 +682,12 @@ fn preview_card(
                         .gap(px(metrics.s(3.0)))
                         .child(txt(
                             summary.avg.to_string(),
-                            TextSpec::new(FONT_NUM, 24.0, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 24.0, FontWeight::MEDIUM).scaled(metrics),
                             ink,
                         ))
                         .child(txt(
                             "%",
-                            TextSpec::new(FONT_NUM, 11.25, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 11.25, FontWeight::MEDIUM).scaled(metrics),
                             hero_color,
                         )),
                 )
@@ -740,7 +740,7 @@ fn preview_card(
                 .justify_between()
                 .child(txt(
                     "设备",
-                    TextSpec::new(FONT_BODY, 11.25, FontWeight::BOLD).scaled(metrics),
+                    TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                     ink,
                 ))
                 .child(
@@ -753,7 +753,7 @@ fn preview_card(
                         .on_click(|_, _, _| crate::state::send_global_action(AppAction::OpenAdd))
                         .child(txt(
                             "+ 添加",
-                            TextSpec::new(FONT_BODY, 11.25, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                             accent,
                         ))
                         .press_feedback(),
@@ -831,7 +831,7 @@ fn hero_stat_row(
         )))
         .child(txt(
             value,
-            TextSpec::new(FONT_NUM, 11.25, FontWeight::BOLD).scaled(metrics),
+            TextSpec::new(FONT_NUM, 11.25, FontWeight::MEDIUM).scaled(metrics),
             value_color,
         ))
 }
@@ -951,7 +951,7 @@ fn preview_row(
                 .child(
                     txt(
                         name,
-                        TextSpec::new(FONT_BODY, 11.25, FontWeight::BOLD).scaled(metrics),
+                        TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                         ink,
                     )
                     .w_full()
@@ -981,12 +981,12 @@ fn preview_row(
                 })
                 .child(txt(
                     level_text(display.level),
-                    TextSpec::new(FONT_NUM, 15.75, FontWeight::BOLD).scaled(metrics),
+                    TextSpec::new(FONT_NUM, 15.75, FontWeight::MEDIUM).scaled(metrics),
                     num_color,
                 ))
                 .child(txt(
                     "%",
-                    TextSpec::new(FONT_BODY, 9.0, FontWeight::BOLD).scaled(metrics),
+                    TextSpec::new(FONT_BODY, 9.0, FontWeight::MEDIUM).scaled(metrics),
                     pct_color,
                 )),
         )
@@ -1114,7 +1114,7 @@ fn hover_row(
                 .child(
                     txt(
                         name,
-                        TextSpec::new(FONT_BODY, 11.05, FontWeight::BOLD).scaled(metrics),
+                        TextSpec::new(FONT_BODY, 11.05, FontWeight::MEDIUM).scaled(metrics),
                         ink,
                     )
                     .flex_none()
@@ -1142,7 +1142,7 @@ fn hover_row(
                         })
                         .child(txt(
                             percent_text(display.level),
-                            TextSpec::new(FONT_NUM, 11.05, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 11.05, FontWeight::MEDIUM).scaled(metrics),
                             level_color,
                         )),
                 ),
@@ -1214,7 +1214,7 @@ fn action_button(
     });
     base.child(txt(
         label,
-        TextSpec::new(FONT_BODY, 11.25, FontWeight::BOLD).scaled(metrics),
+        TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
         fg,
     ))
 }

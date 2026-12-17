@@ -549,7 +549,7 @@ pub fn list_row(
                 .min_w_0()
                 .truncate()
                 .text_size(px(name_size))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(ink)
                 .child(name),
         )
@@ -579,7 +579,7 @@ pub fn list_row(
                 .flex_none()
                 .text_size(px(percent_size))
                 .font_family(crate::text::FONT_NUM)
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if dim { ink3 } else { ink })
                 .child(percent_text(level)),
         );
@@ -998,7 +998,7 @@ impl Default for RingGaugeSpec {
             start_deg: 150.0,
             sweep_deg: 240.0,
             show_text: false,
-            font: TextSpec::num().with_weight(FontWeight::BOLD),
+            font: TextSpec::num().with_weight(FontWeight::MEDIUM),
         }
     }
 }
@@ -2156,7 +2156,7 @@ mod tests {
         );
         approx(glass_card_radius(Metrics::main(1.0), -4.0), 0.0);
         approx(glass_card_radius(Metrics::main(1.0), f32::NAN), 0.0);
-        approx(Theme::dark().tokens.r_card(), 16.0);
+        approx(Theme::dark().tokens.r_card(), 14.0);
     }
 
     #[test]

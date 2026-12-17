@@ -6,46 +6,46 @@
 
 :root {
   /* ===== 墨色 / 文字 ===== */
-  --ink: #f4f6f9;
-  --ink-2: #c6ccd7;
-  --ink-3: #adb4c0;
-  --ink-4: #8b93a1;
+  --ink: #f3f5f9;
+  --ink-2: #b4bcc8;
+  --ink-3: #7f8795;
+  --ink-4: #6c7380;
   --icon-muted: var(--ink-3);
   --txt: var(--ink);
   --muted: var(--ink-3);
 
-  --accent: #4f97ee;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(79, 151, 238, 20%);
-  --focus: #6aa6f5;
-  --focus-shadow: 0 0 0 3px rgba(106, 166, 245, 20%), inset 0 1px 0 rgba(255, 255, 255, 18%);
+  --accent: #5b9dff;
+  --accent-fg: #0b1220;
+  --accent-soft: rgba(91, 157, 255, 14%);
+  --focus: #5b9dff;
+  --focus-shadow: 0 0 0 3px rgba(91, 157, 255, 18%), inset 0 1px 0 rgba(255, 255, 255, 8%);
   --focus-ring: var(--focus-shadow);
 
   /* ===== 语义色（深空科技 B） ===== */
   --green: #4ade80;
   --green-text: #6ee7a8;
-  --red: #ff6b6b;
-  --red-text: #ff9b9b;
-  --amber: #ffb020;
-  --amber-text: #ffd07a;
+  --red: #f87171;
+  --red-text: #fca5a5;
+  --amber: #fbbf24;
+  --amber-text: #fcd34d;
   --batt-good: #4ade80;
-  --batt-mid: #4c8dff;
-  --batt-low: #ff6b6b;
-  --batt-faint: #7c8492;
+  --batt-mid: #6aa8ff;
+  --batt-low: #f87171;
+  --batt-faint: #8b93a1;
   --good: var(--batt-good);
   --mid: var(--batt-mid);
   --low: var(--batt-low);
   --sleep: var(--amber);
   --ink-good: var(--green-text);
-  --ink-mid: #8db9f5;
+  --ink-mid: #9cc2ff;
   --ink-low: var(--red-text);
   --ink-sleep: var(--amber-text);
 
   /* ===== 六色强调板（深空科技 B） ===== */
-  --acc-blue: #4c8dff;
+  --acc-blue: #5b9dff;
   --acc-cyan: #2dd4bf;
-  --acc-violet: #9d7cff;
-  --acc-amber: #ffb020;
+  --acc-violet: #a78bfa;
+  --acc-amber: #fbbf24;
   --acc-green: #4ade80;
   --pal-blue: var(--acc-blue);
   --pal-red: var(--red);
@@ -54,131 +54,131 @@
   --pal-amber: var(--acc-amber);
   --pal-cyan: var(--acc-cyan);
 
-  --ring-track: rgba(255, 255, 255, 14%);
-  --bar-track: rgba(255, 255, 255, 14%);
-  --bar-mix: #232833;
+  --ring-track: rgba(255, 255, 255, 10%);
+  --bar-track: rgba(255, 255, 255, 9%);
+  --bar-mix: #1a1f28;
   --track: var(--bar-track);
-  --line: rgba(255, 255, 255, 12%);
-  --gray: #9a9aa2;
+  --line: rgba(255, 255, 255, 10%);
+  --gray: #9299a6;
   --faint: var(--batt-faint);
 
   /* ===== 圆角阶梯 ===== */
-  --r-window: 24px;
-  --r-panel: 20px;
-  --r-card: 16px;
-  --r-row: 16px;
-  --r-tile: 14px;
-  --r-ctrl: 12px;
+  --r-window: 20px;
+  --r-panel: 16px;
+  --r-card: 14px;
+  --r-row: 12px;
+  --r-tile: 10px;
+  --r-ctrl: 10px;
   --r-chip: 999px;
-  --r-pop: 14px;
+  --r-pop: 12px;
   --r-pill: 999px;
   --seg-radius: var(--r-ctrl);
 
   /* ===== 窗口（壁纸 + 渐变叠层） ===== */
-  --win-bg: linear-gradient(180deg, rgba(28, 32, 42, 78%), rgba(16, 19, 26, 64%));
+  --win-bg: linear-gradient(180deg, rgba(16, 19, 26, 92%), rgba(10, 12, 17, 84%));
   --win-bg-size: auto;
   --win-bg-position: center;
   --win-bg-repeat: no-repeat;
-  --win-line: rgba(255, 255, 255, 18%);
+  --win-line: rgba(255, 255, 255, 12%);
   /* 外层大投影会画进窗口圆角与视口方角的缺口（四角灰影），只留发丝线与内描边 */
   --win-shadow: 0 0 0 1px rgba(255, 255, 255, 6%),
     inset 0 1px 0 rgba(255, 255, 255, 14%), inset 0 0 0 1px var(--win-line);
   --window-stroke: var(--win-line);
   --main-stroke: var(--win-line);
-  --window-rim: inset 0 0 0 1.5px var(--window-stroke), inset 0 1px 0 rgba(255, 255, 255, 14%);
+  --window-rim: inset 0 0 0 1.5px var(--window-stroke), inset 0 1px 0 rgba(255, 255, 255, 8%);
 
-  --sidebar-bg: linear-gradient(180deg, rgba(255, 255, 255, 6%), rgba(255, 255, 255, 1%));
-  --sidebar-line: inset -1px 0 0 rgba(255, 255, 255, 9%);
-  --veil-bg: linear-gradient(180deg, rgba(255, 255, 255, 7%), rgba(255, 255, 255, 3%));
-  --veil-shadow: inset 0 1px 0 rgba(255, 255, 255, 10%);
+  --sidebar-bg: linear-gradient(180deg, rgba(255, 255, 255, 4%), rgba(255, 255, 255, 1%));
+  --sidebar-line: inset -1px 0 0 rgba(255, 255, 255, 7%);
+  --veil-bg: linear-gradient(180deg, rgba(255, 255, 255, 5%), rgba(255, 255, 255, 2%));
+  --veil-shadow: inset 0 1px 0 rgba(255, 255, 255, 6%);
 
   /* ===== 玻璃卡面 ===== */
-  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 13%), rgba(255, 255, 255, 7%));
+  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 8%), rgba(255, 255, 255, 4%));
   --card-blur: 10px;
-  --card-sat: 160%;
-  --card-line: rgba(255, 255, 255, 16%);
-  --card-line-hover: rgba(255, 255, 255, 24%);
-  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 14%);
-  --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 20%);
+  --card-sat: 120%;
+  --card-line: rgba(255, 255, 255, 10%);
+  --card-line-hover: rgba(255, 255, 255, 18%);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 8%);
+  --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 14%);
   --lift: -1px;
 
-  --card: rgba(255, 255, 255, 10%);
-  --card-hi: rgba(255, 255, 255, 16%);
-  --card-soft: rgba(255, 255, 255, 7%);
-  --card-top: rgba(255, 255, 255, 13%);
-  --card-bottom: rgba(255, 255, 255, 7%);
+  --card: rgba(255, 255, 255, 7%);
+  --card-hi: rgba(255, 255, 255, 12%);
+  --card-soft: rgba(255, 255, 255, 5%);
+  --card-top: rgba(255, 255, 255, 8%);
+  --card-bottom: rgba(255, 255, 255, 4%);
   --surface-stroke: var(--card-line);
   --surface-stroke-strong: var(--card-line-hover);
   --surface-hover: var(--card-hi);
-  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 14%);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 8%);
   --shadow-card: var(--card-shadow);
   --shadow-raised: var(--card-shadow-hover);
-  --shadow-float: 0 24px 50px rgba(0, 0, 0, 45%);
+  --shadow-float: 0 18px 40px rgba(0, 0, 0, 45%);
 
   /* ===== 实物照片卡片（3.1 新 UI） ===== */
-  --pcard-bg: linear-gradient(180deg, rgba(255, 255, 255, 14%), rgba(255, 255, 255, 8%));
-  --pcard-wm: rgba(255, 255, 255, 13%);
-  --pcard-glow: rgba(120, 160, 220, 20%);
-  --card-img-shadow: drop-shadow(0 10px 12px rgba(0, 0, 0, 38%));
+  --pcard-bg: linear-gradient(180deg, rgba(255, 255, 255, 9%), rgba(255, 255, 255, 5%));
+  --pcard-wm: rgba(255, 255, 255, 5%);
+  --pcard-glow: rgba(120, 150, 200, 12%);
+  --card-img-shadow: drop-shadow(0 8px 10px rgba(0, 0, 0, 32%));
 
   /* ===== 控件 ===== */
-  --ctrl-bg: linear-gradient(180deg, rgba(255, 255, 255, 16%), rgba(255, 255, 255, 9%));
-  --ctrl-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 24%), rgba(255, 255, 255, 14%));
-  --ctrl-line: rgba(255, 255, 255, 20%);
-  --ctrl-line-hover: rgba(255, 255, 255, 30%);
-  --ctrl-shadow: inset 0 1px 0 rgba(255, 255, 255, 14%);
-  --ctrl-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 20%);
+  --ctrl-bg: linear-gradient(180deg, rgba(255, 255, 255, 10%), rgba(255, 255, 255, 6%));
+  --ctrl-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 15%), rgba(255, 255, 255, 9%));
+  --ctrl-line: rgba(255, 255, 255, 12%);
+  --ctrl-line-hover: rgba(255, 255, 255, 22%);
+  --ctrl-shadow: inset 0 1px 0 rgba(255, 255, 255, 8%);
+  --ctrl-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 12%);
   --card-btn: var(--ctrl-bg);
-  --stepper-hover: rgba(255, 255, 255, 12%);
+  --stepper-hover: rgba(255, 255, 255, 9%);
 
   --cta-bg: var(--ctrl-bg);
   --cta-fg: var(--ink);
   --cta-line: var(--ctrl-line);
   --cta-shadow: var(--ctrl-shadow);
-  --cta-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 26%);
+  --cta-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 14%);
 
-  --seg-bg: rgba(255, 255, 255, 6%);
-  --seg-line: rgba(255, 255, 255, 10%);
-  --seg-shadow: inset 0 1px 2px rgba(0, 0, 0, 35%);
-  --seg-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 22%), rgba(255, 255, 255, 13%));
-  --seg-on-line: rgba(255, 255, 255, 26%);
-  --seg-on-shadow: 0 2px 6px rgba(0, 0, 0, 28%), inset 0 1px 0 rgba(255, 255, 255, 20%);
+  --seg-bg: rgba(255, 255, 255, 5%);
+  --seg-line: rgba(255, 255, 255, 8%);
+  --seg-shadow: inset 0 1px 2px rgba(0, 0, 0, 22%);
+  --seg-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 14%), rgba(255, 255, 255, 9%));
+  --seg-on-line: rgba(255, 255, 255, 14%);
+  --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, 22%), inset 0 1px 0 rgba(255, 255, 255, 12%);
 
-  --toggle-track: rgba(255, 255, 255, 14%);
-  --toggle-line: rgba(255, 255, 255, 16%);
-  --toggle-knob: #f4f6f9;
+  --toggle-track: rgba(255, 255, 255, 12%);
+  --toggle-line: rgba(255, 255, 255, 14%);
+  --toggle-knob: #f3f5f9;
   --switch-bg: var(--card);
   --switch-fg: var(--ink);
 
   /* ===== 侧栏导航光轨 ===== */
-  --nav-line: rgba(255, 255, 255, 14%);
-  --nav-glow: rgba(79, 151, 238, 16%);
-  --rail-core: color-mix(in srgb, var(--accent) 45%, #fff);
-  --rail-hot: color-mix(in srgb, var(--accent) 50%, #fff);
-  --nav-hover: rgba(255, 255, 255, 7%);
-  --nav-hover-line: rgba(255, 255, 255, 10%);
-  --nav-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 20%), rgba(255, 255, 255, 11%));
-  --nav-on-line: rgba(255, 255, 255, 24%);
-  --nav-on-shadow: 0 6px 16px rgba(0, 0, 0, 26%), inset 0 1px 0 rgba(255, 255, 255, 18%);
+  --nav-line: rgba(255, 255, 255, 8%);
+  --nav-glow: rgba(91, 157, 255, 8%);
+  --rail-core: color-mix(in srgb, var(--accent) 78%, #fff);
+  --rail-hot: color-mix(in srgb, var(--accent) 70%, #fff);
+  --nav-hover: rgba(255, 255, 255, 6%);
+  --nav-hover-line: rgba(255, 255, 255, 8%);
+  --nav-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 12%), rgba(255, 255, 255, 7%));
+  --nav-on-line: rgba(255, 255, 255, 12%);
+  --nav-on-shadow: 0 1px 2px rgba(0, 0, 0, 20%), inset 0 1px 0 rgba(255, 255, 255, 10%);
 
   /* ===== 小部件 / 杂项 ===== */
-  --danger-bg: rgba(240, 138, 138, 18%);
-  --danger-line: rgba(240, 138, 138, 30%);
-  --live-bg: rgba(60, 201, 138, 16%);
-  --thumb: rgba(255, 255, 255, 28%);
-  --dot-ring: 0 0 0 3px rgba(20, 24, 32, 92%);
+  --danger-bg: rgba(248, 113, 113, 14%);
+  --danger-line: rgba(248, 113, 113, 24%);
+  --live-bg: rgba(74, 222, 128, 12%);
+  --thumb: rgba(255, 255, 255, 22%);
+  --dot-ring: 0 0 0 3px rgba(16, 19, 26, 92%);
   --chip-bg-mix: rgba(255, 255, 255, 6%);
-  --chip-text-mix: #f4f6f9;
+  --chip-text-mix: #f3f5f9;
   --chip-text-weight: 55%;
-  --brand-shadow: 0 8px 18px rgba(0, 0, 0, 45%);
-  --sel: rgba(79, 151, 238, 30%);
-  --desk-solid: #0c1018;
+  --brand-shadow: 0 4px 10px rgba(0, 0, 0, 38%);
+  --sel: rgba(91, 157, 255, 26%);
+  --desk-solid: #0f1218;
   /* 壁纸平移后露出的填充色（深色主题黑） */
-  --wallpaper-fill: #000000;
+  --wallpaper-fill: #0f1218;
   --bg: var(--desk-solid);
   --bg-lift: var(--desk-solid);
   /* 下拉/浮层实色底：比 desk 略提亮的冷调，与玻璃卡面视觉协调 */
-  --menu-solid: #18202c;
+  --menu-solid: #161b24;
 
   /* ===== 动效 ===== */
   --speed: 180ms;
@@ -194,8 +194,8 @@
   --dur-page-exit: 140ms;
 
   /* ===== 字体 ===== */
-  --font-body: "Microsoft YaHei", "Segoe UI", sans-serif;
-  --font-num: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-body: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-num: "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --fs-title: 30px;
   --fs-h2: 20px;
   --fs-label: 18px;
@@ -212,85 +212,85 @@
   color-scheme: light;
 
   /* ===== 墨色 / 文字 ===== */
-  --ink: #16181d;
-  --ink-2: #3c414c;
-  --ink-3: #646a77;
-  --ink-4: #6e7482;
+  --ink: #171a21;
+  --ink-2: #4a5160;
+  --ink-3: #6b7382;
+  --ink-4: #7b8392;
   --icon-muted: var(--ink-3);
 
-  --accent: #2f80e4;
+  --accent: #2563eb;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(47, 128, 228, 14%);
-  --focus: #2f80e4;
-  --focus-shadow: 0 0 0 3px rgba(47, 128, 228, 16%), inset 0 1px 0 rgba(255, 255, 255, 70%);
+  --accent-soft: rgba(37, 99, 235, 12%);
+  --focus: #2563eb;
+  --focus-shadow: 0 0 0 3px rgba(37, 99, 235, 16%), inset 0 1px 0 rgba(255, 255, 255, 70%);
 
   /* ===== 语义色（深空科技 B） ===== */
-  --green: #4ade80;
-  --green-text: #1a9e57;
-  --red: #ff6b6b;
-  --red-text: #d34f4f;
-  --amber: #ffb020;
-  --amber-text: #b07a10;
-  --batt-good: #4ade80;
-  --batt-mid: #4c8dff;
-  --batt-low: #ff6b6b;
-  --batt-faint: #a5abb6;
+  --green: #22c55e;
+  --green-text: #15803d;
+  --red: #ef4444;
+  --red-text: #c53030;
+  --amber: #f59e0b;
+  --amber-text: #a16207;
+  --batt-good: #22c55e;
+  --batt-mid: #2563eb;
+  --batt-low: #e5484d;
+  --batt-faint: #98a1b1;
   --ink-good: var(--green-text);
-  --ink-mid: #2e6fe0;
+  --ink-mid: #1d4ed8;
   --ink-low: var(--red-text);
   --ink-sleep: var(--amber-text);
 
   /* ===== 六色强调板（深空科技 B） ===== */
-  --acc-blue: #4c8dff;
-  --acc-cyan: #2dd4bf;
-  --acc-violet: #9d7cff;
-  --acc-amber: #ffb020;
-  --acc-green: #4ade80;
+  --acc-blue: #2563eb;
+  --acc-cyan: #0d9488;
+  --acc-violet: #7c5cfc;
+  --acc-amber: #d97706;
+  --acc-green: #16a34a;
 
-  --ring-track: rgba(150, 158, 175, 30%);
-  --bar-track: rgba(140, 150, 170, 28%);
+  --ring-track: rgba(100, 116, 139, 20%);
+  --bar-track: rgba(100, 116, 139, 16%);
   --bar-mix: #ffffff;
 
   /* ===== 窗口 ===== */
-  --win-bg: linear-gradient(180deg, rgba(255, 255, 255, 40%), rgba(255, 255, 255, 26%));
-  --win-line: rgba(255, 255, 255, 64%);
+  --win-bg: linear-gradient(180deg, rgba(255, 255, 255, 56%), rgba(255, 255, 255, 42%));
+  --win-line: rgba(255, 255, 255, 72%);
   --win-shadow: 0 0 0 1px rgba(35, 45, 65, 7%),
     inset 0 1px 0 rgba(255, 255, 255, 72%), inset 0 0 0 1px var(--win-line);
 
-  --sidebar-bg: linear-gradient(180deg, rgba(252, 252, 254, 42%), rgba(252, 252, 254, 10%));
-  --sidebar-line: inset -1px 0 0 rgba(120, 120, 130, 10%);
-  --veil-bg: linear-gradient(180deg, rgba(252, 252, 254, 52%), rgba(252, 252, 254, 34%));
-  --veil-shadow: inset 0 1px 0 rgba(255, 255, 255, 60%);
+  --sidebar-bg: linear-gradient(180deg, rgba(255, 255, 255, 50%), rgba(255, 255, 255, 28%));
+  --sidebar-line: inset -1px 0 0 rgba(15, 23, 42, 8%);
+  --veil-bg: linear-gradient(180deg, rgba(255, 255, 255, 72%), rgba(255, 255, 255, 56%));
+  --veil-shadow: inset 0 1px 0 rgba(255, 255, 255, 70%);
 
   /* ===== 玻璃卡面 ===== */
-  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 54%), rgba(255, 255, 255, 46%));
-  --card-line: rgba(255, 255, 255, 70%);
-  --card-line-hover: rgba(255, 255, 255, 95%);
-  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 72%);
-  --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 85%);
+  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 80%), rgba(255, 255, 255, 66%));
+  --card-line: rgba(15, 23, 42, 10%);
+  --card-line-hover: rgba(15, 23, 42, 20%);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 82%);
+  --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 95%);
 
-  --card: rgba(255, 255, 255, 50%);
-  --card-hi: rgba(255, 255, 255, 80%);
-  --card-soft: rgba(255, 255, 255, 34%);
-  --card-top: rgba(255, 255, 255, 54%);
-  --card-bottom: rgba(255, 255, 255, 46%);
-  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 72%);
-  --shadow-float: 0 24px 50px rgba(20, 20, 45, 18%);
+  --card: rgba(255, 255, 255, 68%);
+  --card-hi: rgba(255, 255, 255, 90%);
+  --card-soft: rgba(255, 255, 255, 46%);
+  --card-top: rgba(255, 255, 255, 82%);
+  --card-bottom: rgba(255, 255, 255, 68%);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 82%);
+  --shadow-float: 0 18px 40px rgba(15, 23, 42, 16%);
 
   /* ===== 实物照片卡片（3.1 新 UI） ===== */
-  --pcard-bg: linear-gradient(180deg, rgba(255, 255, 255, 86%), rgba(255, 255, 255, 70%));
-  --pcard-wm: rgba(24, 24, 27, 10%);
-  --pcard-glow: rgba(120, 145, 190, 16%);
-  --card-img-shadow: drop-shadow(0 10px 12px rgba(30, 35, 50, 15%));
+  --pcard-bg: linear-gradient(180deg, rgba(255, 255, 255, 94%), rgba(255, 255, 255, 82%));
+  --pcard-wm: rgba(15, 23, 42, 5%);
+  --pcard-glow: rgba(100, 116, 139, 12%);
+  --card-img-shadow: drop-shadow(0 8px 10px rgba(15, 23, 42, 12%));
 
   /* ===== 控件 ===== */
-  --ctrl-bg: linear-gradient(180deg, rgba(255, 255, 255, 64%), rgba(255, 255, 255, 52%));
-  --ctrl-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 86%), rgba(255, 255, 255, 72%));
-  --ctrl-line: rgba(255, 255, 255, 78%);
-  --ctrl-line-hover: rgba(255, 255, 255, 98%);
-  --ctrl-shadow: inset 0 1px 0 rgba(255, 255, 255, 70%);
-  --ctrl-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 85%);
-  --stepper-hover: rgba(255, 255, 255, 82%);
+  --ctrl-bg: linear-gradient(180deg, rgba(255, 255, 255, 84%), rgba(255, 255, 255, 68%));
+  --ctrl-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 96%), rgba(255, 255, 255, 84%));
+  --ctrl-line: rgba(15, 23, 42, 12%);
+  --ctrl-line-hover: rgba(15, 23, 42, 22%);
+  --ctrl-shadow: inset 0 1px 0 rgba(255, 255, 255, 85%);
+  --ctrl-shadow-hover: inset 0 1px 0 #fff;
+  --stepper-hover: rgba(15, 23, 42, 6%);
 
   --cta-bg: var(--ctrl-bg);
   --cta-fg: var(--ink);
@@ -298,45 +298,45 @@
   --cta-shadow: var(--ctrl-shadow);
   --cta-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 18%);
 
-  --seg-bg: rgba(150, 158, 175, 16%);
-  --seg-line: rgba(255, 255, 255, 55%);
-  --seg-shadow: inset 0 1px 2px rgba(25, 28, 44, 6%);
-  --seg-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 92%), rgba(255, 255, 255, 72%));
-  --seg-on-line: rgba(255, 255, 255, 95%);
-  --seg-on-shadow: 0 2px 6px rgba(25, 28, 44, 8%), inset 0 1px 0 #fff;
+  --seg-bg: rgba(15, 23, 42, 5%);
+  --seg-line: rgba(15, 23, 42, 8%);
+  --seg-shadow: inset 0 1px 2px rgba(15, 23, 42, 5%);
+  --seg-on-bg: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 88%));
+  --seg-on-line: rgba(15, 23, 42, 8%);
+  --seg-on-shadow: 0 1px 2px rgba(15, 23, 42, 10%), inset 0 1px 0 #fff;
 
-  --toggle-track: rgba(140, 150, 170, 30%);
-  --toggle-line: rgba(255, 255, 255, 60%);
+  --toggle-track: rgba(100, 116, 139, 26%);
+  --toggle-line: rgba(15, 23, 42, 10%);
   --toggle-knob: #ffffff;
   --switch-bg: var(--card);
   --switch-fg: var(--ink);
 
   /* ===== 侧栏导航光轨 ===== */
-  --nav-line: rgba(120, 120, 130, 18%);
-  --nav-glow: rgba(47, 128, 228, 10%);
-  --rail-core: color-mix(in srgb, var(--accent) 80%, #fff);
-  --rail-hot: color-mix(in srgb, var(--accent) 72%, #fff);
-  --nav-hover: rgba(255, 255, 255, 34%);
-  --nav-hover-line: rgba(255, 255, 255, 50%);
-  --nav-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 72%), rgba(255, 255, 255, 46%));
-  --nav-on-line: rgba(255, 255, 255, 92%);
-  --nav-on-shadow: 0 6px 16px rgba(25, 28, 44, 7%), inset 0 1px 0 rgba(255, 255, 255, 88%);
+  --nav-line: rgba(15, 23, 42, 7%);
+  --nav-glow: rgba(37, 99, 235, 5%);
+  --rail-core: color-mix(in srgb, var(--accent) 78%, #fff);
+  --rail-hot: color-mix(in srgb, var(--accent) 70%, #fff);
+  --nav-hover: rgba(15, 23, 42, 5%);
+  --nav-hover-line: rgba(15, 23, 42, 8%);
+  --nav-on-bg: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 82%));
+  --nav-on-line: rgba(15, 23, 42, 8%);
+  --nav-on-shadow: 0 1px 2px rgba(15, 23, 42, 8%), inset 0 1px 0 #fff;
 
   /* ===== 小部件 / 杂项 ===== */
-  --danger-bg: rgba(211, 112, 112, 18%);
-  --danger-line: rgba(211, 112, 112, 34%);
-  --live-bg: rgba(34, 160, 107, 14%);
-  --thumb: rgba(60, 65, 76, 30%);
-  --dot-ring: 0 0 0 3px rgba(255, 255, 255, 65%);
-  --chip-bg-mix: rgba(255, 255, 255, 42%);
-  --chip-text-mix: #16181d;
-  --brand-shadow: 0 5px 12px rgba(20, 20, 45, 16%);
-  --sel: rgba(47, 128, 228, 20%);
-  --desk-solid: #d9e1ec;
+  --danger-bg: rgba(220, 68, 68, 12%);
+  --danger-line: rgba(220, 68, 68, 22%);
+  --live-bg: rgba(22, 163, 74, 10%);
+  --thumb: rgba(15, 23, 42, 22%);
+  --dot-ring: 0 0 0 3px rgba(255, 255, 255, 76%);
+  --chip-bg-mix: rgba(255, 255, 255, 58%);
+  --chip-text-mix: #171a21;
+  --brand-shadow: 0 4px 10px rgba(15, 23, 42, 12%);
+  --sel: rgba(37, 99, 235, 16%);
+  --desk-solid: #e9edf2;
   /* 壁纸平移后露出的填充色（浅色主题白） */
   --wallpaper-fill: #ffffff;
   --bg: var(--desk-solid);
   --bg-lift: var(--desk-solid);
   /* 下拉/浮层实色底：与浅色玻璃卡面同族的柔白蓝 */
-  --menu-solid: #f2f6fb;
+  --menu-solid: #ffffff;
 }

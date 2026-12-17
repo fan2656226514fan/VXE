@@ -66,36 +66,36 @@ use super::press::PressParts;
 // -------------------------------------------------------------------------
 
 /// Toggle switch track width.
-pub const TOGGLE_WIDTH: f32 = 40.0;
+pub const TOGGLE_WIDTH: f32 = 36.0;
 /// Toggle switch track height.
-pub const TOGGLE_HEIGHT: f32 = 22.0;
+pub const TOGGLE_HEIGHT: f32 = 20.0;
 /// Toggle knob diameter (16 px inside the 40×22 track).
-pub const TOGGLE_KNOB: f32 = 16.0;
+pub const TOGGLE_KNOB: f32 = 14.0;
 /// Toggle border width.
 pub const TOGGLE_BORDER: f32 = 1.0;
 /// Inset of the knob from the track padding box.
 pub const TOGGLE_INSET: f32 = 2.0;
 
 /// Segmented control width.
-pub const SEGMENTED_WIDTH: f32 = 300.0;
+pub const SEGMENTED_WIDTH: f32 = 248.0;
 /// Segmented control height.
-pub const SEGMENTED_HEIGHT: f32 = 40.0;
+pub const SEGMENTED_HEIGHT: f32 = 34.0;
 /// Segmented control inner padding.
 pub const SEGMENTED_PADDING: f32 = 3.0;
 /// Segmented control expander cell.
-pub const SEGMENTED_EXPANDER: f32 = 16.0;
+pub const SEGMENTED_EXPANDER: f32 = 14.0;
 
 /// Stepper control width.
-pub const STEPPER_WIDTH: f32 = 150.0;
+pub const STEPPER_WIDTH: f32 = 128.0;
 /// Stepper control height.
-pub const STEPPER_HEIGHT: f32 = 44.0;
+pub const STEPPER_HEIGHT: f32 = 34.0;
 /// Stepper +/- button diameter.
-pub const STEPPER_BUTTON: f32 = 32.0;
+pub const STEPPER_BUTTON: f32 = 26.0;
 
 /// Default icon button side.
 pub const ICON_BUTTON_SIZE: u16 = 44;
 /// Text field height.
-pub const TEXT_FIELD_HEIGHT: f32 = 44.0;
+pub const TEXT_FIELD_HEIGHT: f32 = 34.0;
 
 /// Interactive transition duration in milliseconds (`--speed`, 180 ms).
 pub const CONTROL_TRANSITION_MS: f32 = 180.0;
@@ -243,29 +243,29 @@ pub struct ButtonMetrics {
 pub fn button_metrics(size: ButtonSize) -> ButtonMetrics {
     match size {
         ButtonSize::Sm => ButtonMetrics {
-            height: 34.0,
-            padding_x: 16.0,
-            font_size: 13.0,
-            icon_size: 13.0,
-            min_width: Some(108.0),
+            height: 32.0,
+            padding_x: 14.0,
+            font_size: 12.5,
+            icon_size: 12.0,
+            min_width: Some(96.0),
         },
         ButtonSize::SettingsSm => ButtonMetrics {
-            min_width: Some(128.0),
-            font_size: 15.0,
+            min_width: Some(104.0),
+            font_size: 12.5,
             ..button_metrics(ButtonSize::Sm)
         },
         ButtonSize::Md => ButtonMetrics {
-            height: 40.0,
-            padding_x: 18.0,
-            font_size: 15.0,
-            icon_size: 16.0,
+            height: 36.0,
+            padding_x: 16.0,
+            font_size: 13.5,
+            icon_size: 14.0,
             min_width: None,
         },
         ButtonSize::Lg => ButtonMetrics {
-            height: 44.0,
-            padding_x: 22.0,
-            font_size: 18.0,
-            icon_size: 18.0,
+            height: 40.0,
+            padding_x: 20.0,
+            font_size: 14.5,
+            icon_size: 16.0,
             min_width: None,
         },
     }
@@ -446,7 +446,7 @@ fn pill_button_inner(
         .gap(style.px(6.0))
         .h(style.px(metrics.height))
         .px(style.px(metrics.padding_x))
-        .rounded_full()
+        .rounded(style.px(style.tokens().r_ctrl()))
         .border_1()
         .border_color(base.border)
         .bg(base.background)
@@ -455,7 +455,7 @@ fn pill_button_inner(
         .font(font(FONT_BODY))
         .text_size(px(style.font_size(metrics.font_size)))
         .line_height(px(style.font_size(metrics.font_size)))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap();
     button = button
         .when_some(metrics.min_width, |el, min_width| {
@@ -798,9 +798,9 @@ pub fn segmented_with_progress(
                 .rounded(style.px(item_radius))
                 .border_1()
                 .font(font(FONT_BODY))
-                .text_size(px(style.font_size(17.0)))
-                .line_height(px(style.font_size(17.0)))
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(style.font_size(13.5)))
+                .line_height(px(style.font_size(13.5)))
+                .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::MEDIUM })
                 .whitespace_nowrap()
                 .cursor_pointer();
 
@@ -1527,9 +1527,9 @@ fn stepper_value(style: ControlStyle) -> gpui::Div {
         .min_w(px(0.0))
         .text_color(style.tokens().ink())
         .font(font(FONT_BODY))
-        .text_size(px(style.font_size(17.0)))
-        .line_height(px(style.font_size(17.0) * 1.35))
-        .font_weight(FontWeight::BOLD)
+        .text_size(px(style.font_size(14.0)))
+        .line_height(px(style.font_size(14.0) * 1.3))
+        .font_weight(FontWeight::MEDIUM)
         .text_center()
 }
 
@@ -1550,7 +1550,7 @@ fn stepper_button(
         .size(style.px(STEPPER_BUTTON))
         .rounded_full()
         .text_color(tokens.ink())
-        .child(parts.part(icons::line_icon(icon, style.metrics.s(13.0), tokens.ink())))
+        .child(parts.part(icons::line_icon(icon, style.metrics.s(11.0), tokens.ink())))
         .id(id);
     if enabled {
         let button = button
@@ -1704,7 +1704,7 @@ pub fn state_chip(
         .font(font(FONT_BODY))
         .text_size(px(style.font_size(15.0)))
         .line_height(px(style.font_size(15.0)))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(resolved)
         .whitespace_nowrap();
     if charging {
@@ -1750,16 +1750,16 @@ pub fn hint_color(tokens: &Tokens, tone: HintTone) -> Rgba {
 /// Fold header height (40 px sub, 64 px row).
 pub fn fold_head_height(size: RowSize) -> f32 {
     match size {
-        RowSize::Row => 64.0,
-        RowSize::Sub => 40.0,
+        RowSize::Row => 48.0,
+        RowSize::Sub => 38.0,
     }
 }
 
 /// Fold body left padding (34 px row, 32 px sub).
 pub fn fold_body_padding(size: RowSize) -> f32 {
     match size {
-        RowSize::Row => 34.0,
-        RowSize::Sub => 32.0,
+        RowSize::Row => 26.0,
+        RowSize::Sub => 26.0,
     }
 }
 
@@ -1812,18 +1812,18 @@ pub fn fold_section_with_progress(
     let tokens = style.tokens();
     let head_height = fold_head_height(size);
     let title_size = match size {
-        RowSize::Row => 18.0,
-        RowSize::Sub => 15.0,
+        RowSize::Row => 14.5,
+        RowSize::Sub => 13.5,
     };
     let icon_size = match size {
-        RowSize::Row => 20.0,
-        RowSize::Sub => 18.0,
+        RowSize::Row => 16.0,
+        RowSize::Sub => 15.0,
     };
     let body_padding = fold_body_padding(size);
     let hint_text = if expanded { "收起" } else { "展开设置" };
     let hint_size = match size {
-        RowSize::Row => 13.0,
-        RowSize::Sub => 12.5,
+        RowSize::Row => 12.0,
+        RowSize::Sub => 11.5,
     };
     let progress = if menu_progress.is_finite() {
         menu_progress.clamp(0.0, 1.0)
@@ -1843,7 +1843,7 @@ pub fn fold_section_with_progress(
         .font(font(FONT_BODY))
         .text_size(px(style.font_size(title_size)))
         .line_height(px(style.font_size(title_size)))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .child(settings_menu_icon(
             style.px(icon_size),
             tokens.ink(),
@@ -1911,8 +1911,8 @@ impl HoverHooks {
 /// Setting row height (64 px row, 48 px sub).
 pub fn setting_row_height(size: RowSize) -> f32 {
     match size {
-        RowSize::Row => 64.0,
-        RowSize::Sub => 48.0,
+        RowSize::Row => 58.0,
+        RowSize::Sub => 44.0,
     }
 }
 
@@ -1932,17 +1932,16 @@ pub fn setting_row(
     let tokens = style.tokens();
     let height = setting_row_height(size);
     let (label_size, hint_size, gap) = match size {
-        RowSize::Row => (18.0, 15.0, 16.0),
-        // `.row--sub .row__label` 17 px / hint 14 px.
-        RowSize::Sub => (17.0, 14.0, 12.0),
+        RowSize::Row => (15.5, 12.5, 12.0),
+        RowSize::Sub => (14.0, 12.0, 10.0),
     };
 
     let text_block = div()
         .flex()
         .flex_col()
         .gap(style.px(match size {
-            RowSize::Row => 8.0,
-            RowSize::Sub => 6.0,
+            RowSize::Row => 4.0,
+            RowSize::Sub => 3.0,
         }))
         .min_w(px(0.0))
         .child(
@@ -1950,8 +1949,8 @@ pub fn setting_row(
                 .text_color(tokens.ink())
                 .font(font(FONT_BODY))
                 .text_size(px(style.font_size(label_size)))
-                .line_height(px(style.font_size(label_size)))
-                .font_weight(FontWeight::BOLD)
+                .line_height(px(style.font_size(label_size) * 1.2))
+                .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .child(label.into()),
         )
@@ -1962,7 +1961,7 @@ pub fn setting_row(
                     .text_color(hint_color(tokens, hint_tone))
                     .font(font(FONT_BODY))
                     .text_size(px(style.font_size(hint_size)))
-                    .line_height(px(style.font_size(hint_size)))
+                    .line_height(px(style.font_size(hint_size) * 1.3))
                     .child(SharedString::from(hint)),
             )
         });
@@ -2584,19 +2583,19 @@ mod tests {
         let sm = button_metrics(ButtonSize::Sm);
         assert_eq!(
             (sm.height, sm.padding_x, sm.font_size, sm.icon_size),
-            (34.0, 16.0, 13.0, 13.0)
+            (32.0, 14.0, 12.5, 12.0)
         );
-        assert_eq!(sm.min_width, Some(108.0));
+        assert_eq!(sm.min_width, Some(96.0));
         let md = button_metrics(ButtonSize::Md);
         assert_eq!(
             (md.height, md.padding_x, md.font_size, md.icon_size),
-            (40.0, 18.0, 15.0, 16.0)
+            (36.0, 16.0, 13.5, 14.0)
         );
         assert_eq!(md.min_width, None);
         let lg = button_metrics(ButtonSize::Lg);
         assert_eq!(
             (lg.height, lg.padding_x, lg.font_size, lg.icon_size),
-            (44.0, 22.0, 18.0, 18.0)
+            (40.0, 20.0, 14.5, 16.0)
         );
         assert_eq!(lg.min_width, None);
     }
@@ -2606,9 +2605,9 @@ mod tests {
         let settings = button_metrics(ButtonSize::SettingsSm);
         assert_eq!(
             (settings.min_width, settings.height, settings.font_size),
-            (Some(128.0), 34.0, 15.0)
+            (Some(104.0), 32.0, 12.5)
         );
-        assert_eq!(button_metrics(ButtonSize::Sm).min_width, Some(108.0));
+        assert_eq!(button_metrics(ButtonSize::Sm).min_width, Some(96.0));
     }
 
     #[test]
@@ -2672,14 +2671,14 @@ mod tests {
         let dark_style = dark();
         let dark_gradient = token_gradient(dark_style.tokens(), "ctrl-bg").expect("ctrl-bg");
         assert_eq!(dark_gradient.angle, 180.0);
-        assert!((dark_gradient.from.a - 0.16).abs() < 1e-6);
-        assert!((dark_gradient.to.a - 0.09).abs() < 1e-6);
+        assert!((dark_gradient.from.a - 0.10).abs() < 1e-6);
+        assert!((dark_gradient.to.a - 0.06).abs() < 1e-6);
         assert_eq!(dark_gradient.from.r, 1.0);
 
         let light_style = ControlStyle::light();
         let light_gradient = token_gradient(light_style.tokens(), "ctrl-bg").expect("ctrl-bg");
-        assert!((light_gradient.from.a - 0.64).abs() < 1e-6);
-        assert!((light_gradient.to.a - 0.52).abs() < 1e-6);
+        assert!((light_gradient.from.a - 0.84).abs() < 1e-6);
+        assert!((light_gradient.to.a - 0.68).abs() < 1e-6);
         assert_ne!(dark_gradient, light_gradient);
 
         let seg = token_gradient(dark_style.tokens(), "seg-on-bg").expect("seg-on-bg");
@@ -2691,8 +2690,8 @@ mod tests {
     #[test]
     fn photo_card_and_header_tokens_keep_their_alpha_in_both_themes() {
         for (style, top, bottom, shadow) in [
-            (ControlStyle::dark(), 0.14, 0.08, 0.14),
-            (ControlStyle::light(), 0.86, 0.70, 0.72),
+            (ControlStyle::dark(), 0.09, 0.05, 0.08),
+            (ControlStyle::light(), 0.94, 0.82, 0.82),
         ] {
             let tokens = style.tokens();
             let photo = token_gradient(tokens, "pcard-bg").expect("photo card gradient");
@@ -2721,7 +2720,7 @@ mod tests {
         let seg_on = parse_shadow_token(tokens, "seg-on-shadow");
         assert_eq!(seg_on.len(), 2);
         assert!(!seg_on[0].inset);
-        assert_eq!((seg_on[0].x, seg_on[0].y, seg_on[0].blur), (0.0, 2.0, 6.0));
+        assert_eq!((seg_on[0].x, seg_on[0].y, seg_on[0].blur), (0.0, 1.0, 2.0));
         assert!(seg_on[1].inset);
 
         let focus = parse_shadow_token(tokens, "focus-shadow");
@@ -2771,11 +2770,11 @@ mod tests {
     fn toggle_geometry_matches_the_40_by_22_track() {
         assert_eq!(
             (TOGGLE_WIDTH, TOGGLE_HEIGHT, TOGGLE_KNOB),
-            (40.0, 22.0, 16.0)
+            (36.0, 20.0, 14.0)
         );
         assert_eq!(toggle_knob_offset(false), 2.0);
-        assert_eq!(toggle_knob_offset(true), 20.0);
-        assert_eq!(toggle_knob_offset(true) - toggle_knob_offset(false), 18.0);
+        assert_eq!(toggle_knob_offset(true), 18.0);
+        assert_eq!(toggle_knob_offset(true) - toggle_knob_offset(false), 16.0);
         assert_eq!(
             TOGGLE_KNOB + 2.0 * (TOGGLE_BORDER + TOGGLE_INSET),
             TOGGLE_HEIGHT
@@ -2854,7 +2853,7 @@ mod tests {
         assert_eq!(segmented_expand_progress(None, "x"), 0.0);
 
         let tokens = dark().tokens();
-        assert_eq!(segmented_item_radius(tokens.r_ctrl()), 9.0);
+        assert_eq!(segmented_item_radius(tokens.r_ctrl()), 7.0);
         assert_eq!(segmented_item_radius(2.0), 0.0);
     }
 
@@ -2905,12 +2904,12 @@ mod tests {
     fn fold_progress_heights_and_body_padding() {
         assert_eq!(fold_menu_progress(false), 0.0);
         assert_eq!(fold_menu_progress(true), 1.0);
-        assert_eq!(fold_head_height(RowSize::Row), 64.0);
-        assert_eq!(fold_head_height(RowSize::Sub), 40.0);
-        assert_eq!(fold_body_padding(RowSize::Row), 34.0);
-        assert_eq!(fold_body_padding(RowSize::Sub), 32.0);
-        assert_eq!(setting_row_height(RowSize::Row), 64.0);
-        assert_eq!(setting_row_height(RowSize::Sub), 48.0);
+        assert_eq!(fold_head_height(RowSize::Row), 48.0);
+        assert_eq!(fold_head_height(RowSize::Sub), 38.0);
+        assert_eq!(fold_body_padding(RowSize::Row), 26.0);
+        assert_eq!(fold_body_padding(RowSize::Sub), 26.0);
+        assert_eq!(setting_row_height(RowSize::Row), 58.0);
+        assert_eq!(setting_row_height(RowSize::Sub), 44.0);
     }
 
     #[test]
@@ -2932,7 +2931,7 @@ mod tests {
         assert_eq!(icon_button_icon_size(44.0), 18.0);
         assert_eq!(icon_button_icon_size(24.0), 12.0);
         assert_eq!(icon_button_icon_size(56.0), 23.0);
-        assert_eq!(dark().tokens().r_ctrl(), 12.0);
+        assert_eq!(dark().tokens().r_ctrl(), 10.0);
         assert_eq!(dark().tokens().length("r-pill"), 999.0);
     }
 

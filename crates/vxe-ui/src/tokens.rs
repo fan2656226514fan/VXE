@@ -1099,18 +1099,18 @@ mod tests {
     #[test]
     fn key_values_parse_as_typed() {
         let dark = Tokens::dark();
-        assert_color(dark.accent(), hex(0x4f, 0x97, 0xee, 0xff));
+        assert_color(dark.accent(), hex(0x5b, 0x9d, 0xff, 0xff));
         assert_ne!(dark.accent(), Tokens::light().accent());
-        assert_color(dark.accent_fg(), hex(0xff, 0xff, 0xff, 0xff));
-        assert_color(dark.ink(), hex(0xf4, 0xf6, 0xf9, 0xff));
+        assert_color(dark.accent_fg(), hex(0x0b, 0x12, 0x20, 0xff));
+        assert_color(dark.ink(), hex(0xf3, 0xf5, 0xf9, 0xff));
         assert_close(dark.card_blur(), 10.0);
-        assert_close(dark.card_sat(), 160.0);
-        assert_close(dark.r_window(), 24.0);
-        assert_close(dark.r_panel(), 20.0);
-        assert_close(dark.r_card(), 16.0);
-        assert_close(dark.r_row(), 16.0);
-        assert_close(dark.r_tile(), 14.0);
-        assert_close(dark.r_ctrl(), 12.0);
+        assert_close(dark.card_sat(), 120.0);
+        assert_close(dark.r_window(), 20.0);
+        assert_close(dark.r_panel(), 16.0);
+        assert_close(dark.r_card(), 14.0);
+        assert_close(dark.r_row(), 12.0);
+        assert_close(dark.r_tile(), 10.0);
+        assert_close(dark.r_ctrl(), 10.0);
         assert_close(dark.speed(), 180.0);
         assert_eq!(dark.ease(), [0.22, 1.0, 0.36, 1.0]);
         assert_eq!(dark.ease_in_out(), [0.65, 0.0, 0.35, 1.0]);
@@ -1150,12 +1150,12 @@ mod tests {
     #[test]
     fn color_mix_in_srgb() {
         let dark = Tokens::dark();
-        // --rail-core: color-mix(in srgb, #4f97ee 45%, #fff)
+        // --rail-core: color-mix(in srgb, var(--accent) 78%, #fff)
         let accent = dark.accent();
         let expected = (
-            accent.r * 0.45 + 0.55,
-            accent.g * 0.45 + 0.55,
-            accent.b * 0.45 + 0.55,
+            accent.r * 0.78 + 0.22,
+            accent.g * 0.78 + 0.22,
+            accent.b * 0.78 + 0.22,
             1.0,
         );
         let rail = dark.color("rail-core");
@@ -1174,22 +1174,22 @@ mod tests {
     fn light_overrides_apply_over_dark_base() {
         let dark = Tokens::dark();
         let light = Tokens::light();
-        assert_color(light.accent(), hex(0x2f, 0x80, 0xe4, 0xff));
+        assert_color(light.accent(), hex(0x25, 0x63, 0xeb, 0xff));
         assert_ne!(light.ink(), dark.ink());
-        assert_color(light.ink(), hex(0x16, 0x18, 0x1d, 0xff));
+        assert_color(light.ink(), hex(0x17, 0x1a, 0x21, 0xff));
         // Not overridden in .theme-light: inherited from the dark block.
         assert_close(light.card_blur(), 10.0);
-        assert_close(light.r_window(), 24.0);
+        assert_close(light.r_window(), 20.0);
         // --focus-ring aliases --focus-shadow, which the light block overrides.
         let ring = light.raw("focus-ring").unwrap();
-        assert!(ring.contains("rgb(47, 128, 228") || ring.contains("rgba(47, 128, 228"));
-        assert!(dark.raw("focus-ring").unwrap().contains("106, 166, 245"));
+        assert!(ring.contains("rgb(37, 99, 235") || ring.contains("rgba(37, 99, 235"));
+        assert!(dark.raw("focus-ring").unwrap().contains("91, 157, 255"));
         // --win-shadow embeds var(--win-line), resolved against light.
         assert!(
             light
                 .raw("win-shadow")
                 .unwrap()
-                .contains("rgba(255, 255, 255, 64%)")
+                .contains("rgba(255, 255, 255, 72%)")
         );
     }
 
@@ -1200,10 +1200,10 @@ mod tests {
         assert!(body.contains("Microsoft YaHei"));
         assert!(body.contains("Segoe UI"));
         assert!(body.contains("sans-serif"));
-        assert_eq!(dark.font_primary("font-body"), "Microsoft YaHei");
-        assert_eq!(dark.font_fallback("font-body"), Some("Segoe UI"));
+        assert_eq!(dark.font_primary("font-body"), "Microsoft YaHei UI");
+        assert_eq!(dark.font_fallback("font-body"), Some("Microsoft YaHei"));
         assert_eq!(dark.font_primary("font-num"), "Segoe UI");
-        assert_eq!(dark.font_fallback("font-num"), Some("Microsoft YaHei"));
+        assert_eq!(dark.font_fallback("font-num"), Some("Microsoft YaHei UI"));
         assert!(matches!(
             dark.get("font-num"),
             Some(TokenValue::FontFamily(_))

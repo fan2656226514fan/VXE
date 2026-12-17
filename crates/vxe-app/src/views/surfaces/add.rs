@@ -1921,7 +1921,7 @@ impl Render for AddView {
                     .left(px(metrics.s(ADD_PAD_X)))
                     .child(text_el(
                         self.mode.header(),
-                        TextSpec::new(FONT_BODY, 17.85, FontWeight::BOLD),
+                        TextSpec::new(FONT_BODY, 17.85, FontWeight::MEDIUM),
                         ink,
                     )),
             )
@@ -1972,7 +1972,7 @@ impl Render for AddView {
             .text_color(rescan_color)
             .font_family(FONT_BODY)
             .text_size(px(11.05))
-            .font_weight(FontWeight::BOLD)
+            .font_weight(FontWeight::MEDIUM)
             .when(busy, |el| el.opacity(0.5))
             .when(!busy, |el| {
                 el.cursor_pointer().on_click(move |_, _, cx| {
@@ -1996,7 +1996,7 @@ impl Render for AddView {
             .left(px(metrics.s(ADD_PAD_X)))
             .child(text_el(
                 "本机设备",
-                TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                 ink,
             ));
 
@@ -2030,7 +2030,7 @@ impl Render for AddView {
                 .px(px(metrics.s(15.3)))
                 .child(text_el(
                     title,
-                    TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                     ink,
                 ))
                 .child(
@@ -2165,7 +2165,7 @@ impl Render for AddView {
             .left(px(metrics.s(ADD_PAD_X)))
             .child(text_el(
                 kind.selector_label(),
-                TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                 ink,
             ));
 
@@ -2181,7 +2181,7 @@ impl Render for AddView {
                 .text_color(accent)
                 .font_family(FONT_BODY)
                 .text_size(px(11.05))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .hover(move |el| el.text_color(ink))
                 .on_click(move |_, _, cx| {
                     toggle_entity.update(cx, |view, cx| {
@@ -2220,7 +2220,7 @@ impl Render for AddView {
                     .text_color(unknown_color)
                     .font_family(FONT_BODY)
                     .text_size(px(11.05))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .when(!self.probing_unknown, |el| {
                         el.cursor_pointer().on_click(move |_, _, cx| {
                             unknown_entity.update(cx, |view, cx| view.run_probe_unknown(cx));
@@ -2254,7 +2254,7 @@ impl Render for AddView {
             )
             .child(div().max_w(px(metrics.s(130.0))).truncate().child(text_el(
                 probe_text,
-                TextSpec::new(FONT_BODY, 11.9, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 11.9, FontWeight::MEDIUM),
                 probe_color,
             )));
 
@@ -2314,7 +2314,7 @@ impl Render for AddView {
             })
             .child(div().flex_1().min_w(px(0.0)).truncate().child(text_el(
                 current_label.to_owned(),
-                TextSpec::new(FONT_BODY, 13.0, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 13.0, FontWeight::MEDIUM),
                 ink,
             )))
             .child(menu_icon(metrics.s(15.3), ink3, menu_progress))
@@ -2361,7 +2361,7 @@ impl Render for AddView {
             .left(px(metrics.s(ADD_PAD_X)))
             .child(text_el(
                 "名称",
-                TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                 ink,
             ));
         let reset_link = self.existing_id(cx).is_some().then(|| {
@@ -2375,7 +2375,7 @@ impl Render for AddView {
                 .text_color(accent)
                 .font_family(FONT_BODY)
                 .text_size(px(11.05))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .hover(move |el| el.text_color(ink))
                 .on_click(move |_, window, cx| {
                     reset_entity.update(cx, |view, cx| view.reset_recognized(window, cx));
@@ -2579,7 +2579,7 @@ impl Render for AddView {
                         })
                         .child(text_el(
                             choice.label.clone(),
-                            TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                            TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                             if selected_value.is_empty() {
                                 accent
                             } else {
@@ -2626,7 +2626,7 @@ impl Render for AddView {
                         ))
                         .child(div().flex_1().min_w(px(0.0)).truncate().child(text_el(
                             group.vendor.clone(),
-                            TextSpec::new(FONT_BODY, 11.475, FontWeight::BOLD),
+                            TextSpec::new(FONT_BODY, 11.475, FontWeight::MEDIUM),
                             ink3,
                         )))
                         .child(text_el(
@@ -2666,7 +2666,7 @@ impl Render for AddView {
                             })
                             .child(div().flex_1().min_w(px(0.0)).truncate().child(text_el(
                                 choice.label.clone(),
-                                TextSpec::new(FONT_BODY, 12.75, FontWeight::SEMIBOLD),
+                                TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                                 if active { accent } else { ink },
                             )))
                             .press_feedback()
@@ -2922,7 +2922,7 @@ fn device_row_element(
                 // 裁剪盒上下各扩 2 px，避免紧行高 + overflow hidden 裁掉 CJK 字形下缘（如「耳机」的「耳」）。
                 .child(div().truncate().py(px(2.0)).my(px(-2.0)).child(text_el(
                     row.label.clone(),
-                    TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                     ink,
                 )))
                 .child(div().truncate().py(px(2.0)).my(px(-2.0)).child(text_el(
@@ -2944,7 +2944,7 @@ fn device_row_element(
                 .items_center()
                 .child(text_el(
                     row.link.clone(),
-                    TextSpec::new(FONT_BODY, 10.2, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 10.2, FontWeight::MEDIUM),
                     ink2,
                 )),
         )
@@ -2956,7 +2956,7 @@ fn device_row_element(
                 .justify_end()
                 .child(text_el(
                     row.state.clone(),
-                    TextSpec::new(FONT_BODY, 11.9, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 11.9, FontWeight::MEDIUM),
                     state_color,
                 )),
         )
@@ -2993,7 +2993,7 @@ fn field_row(
                 .items_center()
                 .child(text_el(
                     label,
-                    TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
+                    TextSpec::new(FONT_BODY, 12.75, FontWeight::MEDIUM),
                     ink,
                 )),
         )

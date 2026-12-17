@@ -37,7 +37,7 @@ const GPU_IDLE: Duration = Duration::from_secs(5);
 
 /// 内置壁纸：编译期嵌入，单 exe 自包含。
 /// 自定义背景（`background.dat`）优先；「恢复默认」移除该文件后回落到这张。
-const WALLPAPER_JPEG: &[u8] = include_bytes!("../../../src/assets/wallpaper.jpg");
+const WALLPAPER_JPEG: &[u8] = include_bytes!("../../../src/assets/wallpaper.png");
 
 /// Share the full-resolution built-in wallpaper across live views on the UI thread.
 ///

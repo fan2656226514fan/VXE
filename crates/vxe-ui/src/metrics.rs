@@ -19,7 +19,7 @@ pub const MAIN_LOGICAL_HEIGHT: f32 = 720.0;
 /// Main-window design → native zoom at 100% (`1040 × 0.8 = 832`).
 pub const MAIN_ZOOM: f32 = 0.8;
 /// Main window corner radius before scaling.
-pub const MAIN_CORNER_RADIUS: f32 = 24.0;
+pub const MAIN_CORNER_RADIUS: f32 = 20.0;
 
 /// Per-surface scaling state.
 #[derive(Clone, Copy, Debug, PartialEq)]

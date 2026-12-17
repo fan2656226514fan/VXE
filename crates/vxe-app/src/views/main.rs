@@ -85,7 +85,7 @@ const SIDEBAR_MIN_W: f32 = 60.0;
 /// Sidebar nav top offset in design pixels.
 const NAV_TOP: f32 = 126.0;
 /// One nav row height in design pixels.
-const NAV_ROW_H: f32 = 54.0;
+const NAV_ROW_H: f32 = 44.0;
 /// Header height in design pixels.
 const HEADER_H: f32 = 88.0;
 /// Hero card height in design pixels (816 × 116).
@@ -2833,32 +2833,32 @@ fn sidebar(
     tokens: &'static Tokens,
     state: &Entity<AppState>,
     glider_index: f32,
-    rail_pillar: Option<&std::sync::Arc<RenderImage>>,
+    _rail_pillar: Option<&std::sync::Arc<RenderImage>>,
     scale: f32,
 ) -> Div {
     let collapsed = snap.collapsed;
     let width = snap.sidebar_w;
     let ink: Hsla = tokens.ink().into();
     let ink2: Hsla = tokens.ink2().into();
+    let ink3: Hsla = tokens.ink3().into();
     let accent: Hsla = tokens.accent().into();
-    let ctrl_line = tokens.color("ctrl-line");
     let state_brand = state.clone();
     let state_nav = state.clone();
 
-    // Brand block: 54 px tray artwork and a single `VXE` mark.
-    let icon_px = metrics.s(if collapsed { 32.4 } else { 54.0 });
+    // Brand block: compact tray artwork and a quiet wordmark.
+    let icon_px = metrics.s(if collapsed { 28.0 } else { 36.0 });
     let icon = assets::app_icon_at(snap.theme, true, icon_px, scale);
     let icon_px = (icon_px * scale).round() / scale;
     let mut brand = div()
         .id("sidebar-brand")
         .absolute()
-        .top(px(metrics.s(10.0)))
+        .top(px(metrics.s(14.0)))
         .left_0()
         .w(px(metrics.s(width)))
-        .h(px(metrics.s(120.0)))
+        .h(px(metrics.s(60.0)))
         .flex()
         .items_center()
-        .gap(px(metrics.s(10.8)))
+        .gap(px(metrics.s(10.0)))
         .child(
             div()
                 .id("sidebar-logo")
@@ -2866,7 +2866,7 @@ fn sidebar(
                 .cursor_pointer()
                 .on_click(move |_, _, cx| toggle_sidebar(&state_brand, cx))
                 .flex_none()
-                .size(px(metrics.s(54.0)))
+                .size(px(metrics.s(36.0)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2880,165 +2880,48 @@ fn sidebar(
                 }),
         );
     if collapsed {
-        brand = brand.justify_center().pb(px(metrics.s(8.0)));
+        brand = brand.justify_center();
     } else {
-        brand = brand.pl(px(metrics.s(30.0))).pb(px(metrics.s(8.0))).child(
+        brand = brand.pl(px(metrics.s(24.0))).child(
             div()
                 .relative()
-                .top(px(metrics.s(-3.0)))
+                .top(px(metrics.s(-1.0)))
                 .child(tracked_text(
                     "VXE",
-                    TextSpec::new(FONT_BODY, 18.0, FontWeight::EXTRA_BOLD).scaled(metrics),
+                    TextSpec::new(FONT_BODY, 15.0, FontWeight::SEMIBOLD).scaled(metrics),
                     TRACK_LOGO,
                     ink,
                 )),
         );
     }
 
+    let nav_top = 96.0;
+    let nav_left = if collapsed { 0.0 } else { 12.0 };
+    let nav_w = if collapsed { 60.0 } else { width - 24.0 };
+    let style = ControlStyle::new(Theme::from_id(snap.theme), metrics);
+
+    // Active plate follows the glider clock (keeps the rail overshoot feel).
+    let plate_inset = 4.0;
     let mut nav = div()
         .absolute()
-        .top(px(metrics.s(NAV_TOP)))
-        .left(px(metrics.s(if collapsed { 0.0 } else { 24.0 })))
-        .w(px(metrics.s(if collapsed { 60.0 } else { 152.0 })))
+        .top(px(metrics.s(nav_top)))
+        .left(px(metrics.s(nav_left)))
+        .w(px(metrics.s(nav_w)))
         .flex()
-        .flex_col();
-
-    // Left-edge light rail + glider: 1 px rail/core with vertical fades, accent glow on the
-    // core, a 9 px light pillar (150 % row height; the CSS 12 px blur is
-    // approximated with layered gradients) and the 210 px horizontal bloom.
-    // Items paint above all of it; the glider itself is decorative only.
-    let rail_x = if collapsed { 0.0 } else { -24.0 };
-    let glider_top = glider_index * NAV_ROW_H;
-    let transparent = |color: Hsla| -> Hsla {
-        let mut color = color;
-        color.a = 0.0;
-        color
-    };
-    // Three-stop vertical gradient (transparent → color → transparent) at
-    // `fade_ratio`; 0.5 collapses to two halves.
-    let vertical_gradient = {
-        move |x: f32,
-              y: f32,
-              w: f32,
-              h: f32,
-              color: Hsla,
-              fade_ratio: f32,
-              out: &mut Vec<AnyElement>| {
-            let clear = transparent(color);
-            let fade_h = h * fade_ratio;
-            let mid_h = (h - fade_h * 2.0).max(0.0);
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(metrics.s(x)))
-                    .top(px(metrics.s(y)))
-                    .w(px(metrics.s(w)))
-                    .h(px(metrics.s(fade_h)))
-                    .bg(linear_gradient(
-                        0.0,
-                        linear_color_stop(clear, 0.0),
-                        linear_color_stop(color, 1.0),
-                    ))
-                    .into_any_element(),
-            );
-            if mid_h > 0.01 {
-                out.push(
-                    div()
-                        .absolute()
-                        .left(px(metrics.s(x)))
-                        .top(px(metrics.s(y + fade_h)))
-                        .w(px(metrics.s(w)))
-                        .h(px(metrics.s(mid_h)))
-                        .bg(solid_background(color))
-                        .into_any_element(),
-                );
-            }
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(metrics.s(x)))
-                    .top(px(metrics.s(y + h - fade_h)))
-                    .w(px(metrics.s(w)))
-                    .h(px(metrics.s(fade_h)))
-                    .bg(linear_gradient(
-                        0.0,
-                        linear_color_stop(color, 0.0),
-                        linear_color_stop(clear, 1.0),
-                    ))
-                    .into_any_element(),
-            );
-        }
-    };
-
-    let mut rail: Vec<AnyElement> = Vec::new();
-    let nav_glow: Hsla = tokens.color("nav-glow").into();
-    vertical_gradient(
-        rail_x,
-        0.0,
-        1.0,
-        NAV_ROW_H * 3.0,
-        tokens.color("nav-line").into(),
-        0.5,
-        &mut rail,
-    );
-    // ::after — 210 px horizontal bloom fading right (56 px on the rail).
-    rail.push(
-        div()
-            .absolute()
-            .left(px(metrics.s(rail_x)))
-            .top(px(metrics.s(glider_top)))
-            .w(px(metrics.s(if collapsed { 56.0 } else { 210.0 })))
-            .h(px(metrics.s(NAV_ROW_H)))
-            .bg(linear_gradient(
-                90.0,
-                linear_color_stop(nav_glow, 0.0),
-                linear_color_stop(nav_glow.opacity(0.0), 1.0),
-            ))
-            .into_any_element(),
-    );
-    // ::before — 9 px light pillar, 150 % row height, blurred in CSS; GPUI has no
-    // element filter. Paint it as 1 px columns with a smooth cumulative alpha
-    // profile (A(d) = 0.20·exp(−(d/16)^1.25) − A(64)) instead of nested 4 px
-    // layers, which showed a staircase along the rail.
-    let pillar_top = glider_top - 21.0;
-    let pillar_h = 96.0;
-    if let Some(pillar) = rail_pillar {
-        rail.push(
-            img(ImageSource::Render(pillar.clone()))
+        .flex_col()
+        .child(
+            div()
                 .absolute()
-                .left(px(metrics.s(rail_x)))
-                .top(px(metrics.s(pillar_top)))
-                .w(px(metrics.s(64.0)))
-                .h(px(metrics.s(pillar_h)))
-                .object_fit(ObjectFit::Fill)
-                .into_any_element(),
+                .left(px(metrics.s(if collapsed { 10.0 } else { 0.0 })))
+                .top(px(metrics.s(glider_index * NAV_ROW_H + plate_inset)))
+                .w(px(metrics.s(if collapsed { 40.0 } else { nav_w })))
+                .h(px(metrics.s(NAV_ROW_H - plate_inset * 2.0)))
+                .rounded(px(metrics.s(10.0)))
+                .border_1()
+                .border_color(tokens.color("nav-on-line"))
+                .bg(gradient_bg(tokens, "nav-on-bg", tokens.color("card-hi")))
+                .shadow(style.shadows("nav-on-shadow")),
         );
-    }
-    // Core 1 px segment + its 0 0 10px 1px accent glow.
-    vertical_gradient(
-        rail_x,
-        glider_top,
-        1.0,
-        NAV_ROW_H,
-        tokens.color("rail-core").into(),
-        0.5,
-        &mut rail,
-    );
-    rail.push(
-        div()
-            .absolute()
-            .left(px(metrics.s(rail_x)))
-            .top(px(metrics.s(glider_top)))
-            .w(px(metrics.s(1.0)))
-            .h(px(metrics.s(NAV_ROW_H)))
-            .shadow(vec![
-                BoxShadow::new(px(0.0), px(0.0), accent.opacity(0.55))
-                    .blur_radius(px(metrics.s(10.0)))
-                    .spread_radius(px(metrics.s(1.0))),
-            ])
-            .into_any_element(),
-    );
-    nav = nav.children(rail);
 
     let pages = [
         (MainPage::Summary, LineIconName::Gauge),
@@ -3051,7 +2934,6 @@ fn sidebar(
         .map(|(index, (page, icon))| {
             let active = snap.page == page;
             let color: Hsla = if active { accent } else { ink2 };
-            // The accent color stays on the active item while hovering.
             let hover_color: Hsla = if active { accent } else { ink };
             #[allow(clippy::type_complexity)]
             let click: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = {
@@ -3067,34 +2949,41 @@ fn sidebar(
                     let tint: Hsla = lerp_color(color.into(), hover_color.into(), progress).into();
                     let click = click.clone();
                     let mut children: Vec<AnyElement> =
-                        vec![line_icon(icon, metrics.s(30.0), tint).into_any_element()];
+                        vec![line_icon(icon, metrics.s(19.0), tint).into_any_element()];
                     if !collapsed {
                         children.push(
                             text_el(
                                 page.label(),
-                                TextSpec::new(FONT_BODY, 18.0, FontWeight::BOLD).scaled(metrics),
+                                TextSpec::new(
+                                    FONT_BODY,
+                                    15.0,
+                                    if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    },
+                                )
+                                .scaled(metrics),
                                 tint,
                             )
                             .into_any_element(),
                         );
                     }
-                    let mut item = div()
+                    let item = div()
                         .id(gpui::ElementId::named_usize("sidebar-nav", index))
+                        .relative()
                         .flex_none()
                         .h(px(metrics.s(NAV_ROW_H)))
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(metrics.s(13.0)))
+                        .gap(px(metrics.s(12.0)))
                         .text_color(tint)
                         .cursor_pointer()
                         .on_click(move |event, window, cx| (click)(event, window, cx))
+                        .when(collapsed, |el| el.justify_center())
+                        .when(!collapsed, |el| el.pl(px(metrics.s(16.0))))
                         .children(children);
-                    if collapsed {
-                        item = item.justify_center();
-                    } else {
-                        item = item.pl(px(metrics.s(16.0)));
-                    }
                     item
                 },
             );
@@ -3104,45 +2993,38 @@ fn sidebar(
     nav = nav.children(items);
 
     let quit_parts = vxe_ui::primitives::PressParts::default();
+    let quit_hover_bg: Hsla = tokens.color("nav-hover").into();
     let quit = div()
         .id("sidebar-quit")
         .absolute()
-        .top(px(metrics.s(662.0)))
-        .left(px(metrics.s(if collapsed { 8.0 } else { 14.0 })))
-        .w(px(metrics.s(if collapsed { 44.0 } else { 152.0 })))
-        .h(px(metrics.s(42.0)))
-        .rounded(px(metrics.s(12.0)))
-        .border_1()
-        .border_color(ctrl_line)
+        .top(px(metrics.s(CANVAS_H - 54.0)))
+        .left(px(metrics.s(if collapsed { 10.0 } else { 12.0 })))
+        .w(px(metrics.s(if collapsed { 40.0 } else { width - 24.0 })))
+        .h(px(metrics.s(38.0)))
+        .rounded(px(metrics.s(10.0)))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(metrics.s(10.0)))
-        .text_color(ink2)
+        .gap(px(metrics.s(8.0)))
+        .text_color(ink3)
         .cursor_pointer()
-        .child(quit_parts.part(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(metrics.s(12.0)))
-                .bg(gradient_bg(tokens, "ctrl-bg", tokens.color("card"))),
-        ))
-        .on_click(|_, _, _| {
-            crate::state::send_global_action(crate::state::AppAction::Quit);
-        })
-        .child(quit_parts.part(line_icon(LineIconName::Power, metrics.s(20.0), ink2)))
+        .hover(move |el| el.bg(solid_background(quit_hover_bg)))
+        .child(quit_parts.part(line_icon(LineIconName::Power, metrics.s(16.0), ink3)))
         .when(!collapsed, |el| {
-            let spec = TextSpec::new(FONT_BODY, 18.0, FontWeight::BOLD).scaled(metrics);
+            let spec = TextSpec::new(FONT_BODY, 14.0, FontWeight::MEDIUM).scaled(metrics);
             el.child(
                 div()
                     .flex_none()
                     .font_family(spec.family)
                     .text_size(px(spec.size))
-                    .line_height(px((spec.size * 1.25).round().max(1.0)))
+                    .line_height(px((spec.size * 1.3).round().max(1.0)))
                     .font_weight(spec.weight)
-                    .text_color(ink2)
+                    .text_color(ink3)
                     .child(quit_parts.part(SharedString::from("退出应用"))),
             )
+        })
+        .on_click(|_, _, _| {
+            crate::state::send_global_action(crate::state::AppAction::Quit);
         });
     let quit = quit_parts.button(quit, metrics);
 
@@ -3151,17 +3033,17 @@ fn sidebar(
         .flex_none()
         .w(px(metrics.s(width)))
         .h_full()
-        .rounded_tl(px(metrics.s(24.0)))
-        .rounded_bl(px(metrics.s(24.0)))
+        .rounded_tl(px(metrics.s(vxe_ui::metrics::MAIN_CORNER_RADIUS)))
+        .rounded_bl(px(metrics.s(vxe_ui::metrics::MAIN_CORNER_RADIUS)))
         .bg(gradient_bg(tokens, "sidebar-bg", tokens.color("card")))
-        .shadow(ControlStyle::new(Theme::from_id(snap.theme), metrics).shadows("sidebar-line"))
+        .shadow(style.shadows("sidebar-line"))
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(metrics.s(70.0)))
+                .h(px(metrics.s(60.0)))
                 .on_mouse_down(gpui::MouseButton::Left, crate::shell::drag_caption),
         )
         .child(brand)
@@ -3187,7 +3069,7 @@ fn header(
     spin_deg: f32,
 ) -> Div {
     let ink: Hsla = tokens.ink().into();
-    let ink2: Hsla = tokens.ink2().into();
+    let ink3: Hsla = tokens.ink3().into();
     let display = if snap.page == MainPage::Devices {
         &snap.display_devices
     } else {
@@ -3202,10 +3084,8 @@ fn header(
     };
     let subtitle = match snap.page {
         MainPage::Summary => format!("{} · {} 台设备", date_line_today(), present),
-        MainPage::Devices => {
-            format!("{present} 台设备{offline_hint} · 网格按钮可编辑卡片，右侧可选每行张数")
-        }
-        MainPage::Settings => "刷新频率、颜色阈值与启动项".to_owned(),
+        MainPage::Devices => format!("{present} 台设备{offline_hint}"),
+        MainPage::Settings => "刷新、提醒与主题设置".to_owned(),
     };
     let show_add = snap.page != MainPage::Settings;
     let show_cols = shows_photo_columns_toggle(snap.page);
@@ -3219,11 +3099,11 @@ fn header(
     let actions = div()
         .occlude()
         .absolute()
-        .top(style.px(20.0))
+        .top(style.px(18.0))
         .right_0()
         .flex()
         .items_center()
-        .gap(style.px(4.0))
+        .gap(style.px(6.0))
         .when(show_add, move |el| {
             el.child(Triggers::wrap("header-add", cta_button(style)))
         })
@@ -3237,7 +3117,7 @@ fn header(
                 })
                 .child(icon_button_with_glyph(
                     "header-theme",
-                    44,
+                    34,
                     PillButtonVariant::Switch,
                     false,
                     move |color| {
@@ -3258,11 +3138,11 @@ fn header(
                 })
                 .child(icon_button_with_glyph(
                     "header-refresh",
-                    44,
+                    34,
                     PillButtonVariant::Caption,
                     false,
                     move |color| {
-                        caption_refresh_icon(metrics.s(18.0), metrics.s(2.0), color, spin_deg)
+                        caption_refresh_icon(metrics.s(15.0), metrics.s(1.8), color, spin_deg)
                             .into_any_element()
                     },
                     move |_, _, cx| {
@@ -3274,14 +3154,14 @@ fn header(
         )
         .child(icon_button_with_glyph(
             "header-minimize",
-            44,
+            34,
             PillButtonVariant::Caption,
             false,
             move |color| {
                 div()
                     .flex_none()
-                    .w(style.px(18.0))
-                    .h(style.px(2.5))
+                    .w(style.px(14.0))
+                    .h(style.px(2.0))
                     .rounded_full()
                     .bg(color)
                     .into_any_element()
@@ -3294,11 +3174,11 @@ fn header(
         ))
         .child(icon_button_with_glyph(
             "header-close",
-            44,
+            34,
             PillButtonVariant::CaptionClose,
             false,
             move |color| {
-                line_icon_with_stroke(LineIconName::Close, metrics.s(18.0), metrics.s(3.2), color)
+                line_icon_with_stroke(LineIconName::Close, metrics.s(15.0), metrics.s(2.4), color)
                     .into_any_element()
             },
             |_, _window, _| {
@@ -3317,30 +3197,30 @@ fn header(
         .child(
             div()
                 .absolute()
-                .top(style.px(29.0))
-                .h(style.px(34.0))
+                .top(style.px(24.0))
+                .h(style.px(28.0))
                 .flex()
                 .items_center()
                 .child(tracked_text(
                     snap.page.label(),
-                    TextSpec::new(FONT_BODY, 32.0, FontWeight::BOLD).scaled(metrics),
-                    -0.015,
+                    TextSpec::new(FONT_BODY, 23.0, FontWeight::MEDIUM).scaled(metrics),
+                    -0.01,
                     ink,
                 )),
         )
         .child(
             div()
                 .absolute()
-                .top(style.px(64.0))
-                .h(style.px(20.0))
+                .top(style.px(53.0))
+                .h(style.px(18.0))
                 .w_full()
                 .flex()
                 .items_center()
                 .child(
                     text_el(
                         subtitle,
-                        TextSpec::new(FONT_BODY, 17.0, FontWeight::NORMAL).scaled(metrics),
-                        ink2,
+                        TextSpec::new(FONT_BODY, 12.5, FontWeight::NORMAL).scaled(metrics),
+                        ink3,
                     )
                     .truncate(),
                 ),
@@ -3349,8 +3229,8 @@ fn header(
             el.child(
                 div()
                     .absolute()
-                    .left(style.px(76.0))
-                    .top(style.px(29.0))
+                    .left(style.px(78.0))
+                    .top(style.px(24.0))
                     .child(photo_grid_button(
                         snap.photo_editing,
                         grid_scales,
@@ -3363,7 +3243,7 @@ fn header(
                     .occlude()
                     .absolute()
                     .left(style.px(120.0))
-                    .top(style.px(31.0))
+                    .top(style.px(25.0))
                     .child(photo_columns_toggle(snap.photo_cols, style, &cols_state)),
             )
         })
@@ -3422,7 +3302,7 @@ fn photo_grid_button(
                         .opacity(progress),
                 )
             })
-            .child(photo_grid_icon(style.metrics.s(22.0), scales, color))
+            .child(photo_grid_icon(style.metrics.s(16.0), scales, color))
             .on_click(move |_, _, cx| {
                 view.update(cx, |view, cx| {
                     view.photo_editing = !view.photo_editing;
@@ -3472,18 +3352,16 @@ pub(super) fn capsule_label(tokens: &Tokens, capsule: crate::fluid::Capsule, hei
             };
             let fg: Hsla = tokens.color("cta-fg").into();
             let header = capsule == Header;
-            row.gap(px(m.s(12.)))
-                .when(header, |el| el.pb(px(m.s(2.))))
+            row.gap(px(m.s(6.)))
                 .child(if header {
-                    line_icon_with_stroke(LineIconName::Plus, m.s(18.), m.s(2.), fg)
+                    line_icon_with_stroke(LineIconName::Plus, m.s(14.), m.s(1.8), fg)
                         .into_any_element()
                 } else {
-                    line_icon(LineIconName::Plus, m.s(18.), fg).into_any_element()
+                    line_icon(LineIconName::Plus, m.s(14.), fg).into_any_element()
                 })
                 .child(text_el(
                     "添加设备",
-                    TextSpec::new(FONT_BODY, if header { 20. } else { 18. }, FontWeight::BOLD)
-                        .scaled(m),
+                    TextSpec::new(FONT_BODY, 13., FontWeight::SEMIBOLD).scaled(m),
                     fg,
                 ))
         }
@@ -3515,7 +3393,7 @@ pub(super) fn capsule_label(tokens: &Tokens, capsule: crate::fluid::Capsule, hei
             row.gap(px(m.s(6.)))
                 .text_size(px(m.font(font)))
                 .line_height(px(m.font(font)))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
                 .when_some(icon, |el, icon| el.child(line_icon(icon, m.s(13.), ink)))
                 .child(label)
@@ -3534,12 +3412,10 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .gap(style.px(12.0))
-        .w(style.px(142.0))
-        .h(style.px(44.0))
-        .mr(style.px(4.0))
-        .pb(style.px(2.0))
-        .rounded_full()
+        .gap(style.px(6.0))
+        .w(style.px(112.0))
+        .h(style.px(34.0))
+        .rounded(style.px(10.0))
         .border(style.px(1.0))
         .border_color(style.color("cta-line"))
         .bg(style.background("cta-bg", "card-hi"))
@@ -3550,11 +3426,11 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
         })
         .child(parts.part(line_icon_with_stroke(
             LineIconName::Plus,
-            metrics.s(18.),
-            metrics.s(2.),
+            metrics.s(14.),
+            metrics.s(1.8),
             fg,
         )))
-        .child(add_label(&parts, metrics, 20., fg));
+        .child(add_label(&parts, metrics, 13., fg));
     parts.button(button, metrics)
 }
 
@@ -3586,8 +3462,8 @@ fn photo_columns_toggle(
             div()
                 .id(gpui::ElementId::named_usize("header-cols", value as usize))
                 .flex_none()
-                .h(px(metrics.s(24.0)))
-                .px(px(metrics.s(9.0)))
+                .h(px(metrics.s(22.0)))
+                .px(px(metrics.s(8.0)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3625,9 +3501,9 @@ fn photo_columns_toggle(
                     });
                 })
                 .font_family(FONT_BODY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(metrics.font(14.0)))
-                .line_height(px(metrics.font(14.0)))
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(metrics.font(12.5)))
+                .line_height(px(metrics.font(12.5)))
                 .whitespace_nowrap()
                 .child(label)
                 .press_feedback()
@@ -3638,9 +3514,9 @@ fn photo_columns_toggle(
         .flex()
         .items_center()
         .gap(style.px(2.0))
-        .h(style.px(30.0))
+        .h(style.px(26.0))
         .p(style.px(2.0))
-        .rounded(style.px(9.0))
+        .rounded(style.px(8.0))
         .border(style.px(1.0))
         .border_color(style.color("ctrl-line"))
         .bg(style.background("ctrl-bg", "card-hi"))
@@ -3944,12 +3820,12 @@ fn summary_hero(
                         .gap(px(metrics.s(3.0)))
                         .child(text_el(
                             figures.avg_text(),
-                            TextSpec::new(FONT_NUM, 30.0, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 30.0, FontWeight::SEMIBOLD).scaled(metrics),
                             ink,
                         ))
                         .child(text_el(
                             "%",
-                            TextSpec::new(FONT_NUM, 14.0, FontWeight::BOLD).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 14.0, FontWeight::SEMIBOLD).scaled(metrics),
                             hero_color,
                         )),
                 )
@@ -4028,7 +3904,7 @@ fn hero_stat_row(
         )))
         .child(div().ml(px(metrics.s(8.0))).child(text_el(
             value,
-            TextSpec::new(FONT_BODY, 16.0, FontWeight::BOLD).scaled(metrics),
+            TextSpec::new(FONT_BODY, 16.0, FontWeight::SEMIBOLD).scaled(metrics),
             ink,
         )))
 }
@@ -4048,7 +3924,7 @@ fn summary_section_head(
         .items_center()
         .child(text_el(
             title,
-            TextSpec::new(FONT_BODY, 15.0, FontWeight::BOLD).scaled(metrics),
+            TextSpec::new(FONT_BODY, 15.0, FontWeight::SEMIBOLD).scaled(metrics),
             ink,
         ))
         .child(div().ml_auto().child(text_el(
@@ -4138,7 +4014,7 @@ fn add_label(
     size: f32,
     color: Hsla,
 ) -> Div {
-    let spec = TextSpec::new(FONT_BODY, size, FontWeight::BOLD).scaled(metrics);
+    let spec = TextSpec::new(FONT_BODY, size, FontWeight::SEMIBOLD).scaled(metrics);
     div()
         .flex_none()
         .font_family(spec.family)
@@ -4250,11 +4126,11 @@ fn photo_summary_card(
             styled_text(
                 brand.to_owned(),
                 typ.brand,
-                FontWeight::EXTRA_BOLD,
+                FontWeight::MEDIUM,
                 ink,
                 metrics,
                 FONT_BODY,
-                1.05,
+                1.15,
             )
             .truncate(),
         )
@@ -4282,7 +4158,7 @@ fn photo_summary_card(
                 .child(styled_text(
                     pct_text.clone(),
                     typ.pct,
-                    FontWeight::BOLD,
+                    FontWeight::SEMIBOLD,
                     if fields.low {
                         tokens.color("ink-low").into()
                     } else {
@@ -5176,11 +5052,11 @@ fn photo_meta_link_row(
         .child(styled_text(
             "连接方式",
             typ.meta_label,
-            FontWeight::SEMIBOLD,
+            FontWeight::NORMAL,
             ink3,
             metrics,
             FONT_BODY,
-            1.1,
+            1.15,
         ))
         .child(
             div()
@@ -5201,11 +5077,11 @@ fn photo_meta_link_row(
                     styled_text(
                         value.to_owned(),
                         typ.meta_value,
-                        FontWeight::BOLD,
+                        FontWeight::SEMIBOLD,
                         ink,
                         metrics,
                         FONT_BODY,
-                        1.15,
+                        1.2,
                     )
                     .flex_1()
                     .min_w(px(0.0))
@@ -5231,21 +5107,21 @@ fn photo_meta_row(
         .child(styled_text(
             label,
             typ.meta_label,
-            FontWeight::SEMIBOLD,
+            FontWeight::NORMAL,
             ink3,
             metrics,
             FONT_BODY,
-            1.1,
+            1.15,
         ))
         .child(
             styled_text(
                 value.to_owned(),
                 typ.meta_value,
-                FontWeight::BOLD,
+                FontWeight::SEMIBOLD,
                 ink,
                 metrics,
                 family,
-                1.15,
+                1.2,
             )
             .truncate(),
         )
@@ -5263,9 +5139,9 @@ fn photo_chip(
     };
     div()
         .flex_none()
-        .rounded_full()
-        .px(px(metrics.s(typ.content_w * 0.024)))
-        .py(px(metrics.s(typ.content_w * 0.01)))
+        .rounded(px(metrics.s(6.0)))
+        .px(px(metrics.s(typ.content_w * 0.018)))
+        .py(px(metrics.s(typ.content_w * 0.008)))
         .bg(bg)
         .child(styled_text(
             chip.text,
@@ -5318,7 +5194,7 @@ fn photo_empty_tile(
                 .child(styled_text(
                     "待添加",
                     typ.brand,
-                    FontWeight::EXTRA_BOLD,
+                    FontWeight::SEMIBOLD,
                     ink,
                     metrics,
                     FONT_BODY,
@@ -5379,7 +5255,7 @@ fn vertical_watermark(text: &str, size_design: f32, metrics: Metrics, color: Hsl
         col = col.child(styled_text(
             ch.to_string(),
             size_design,
-            FontWeight::EXTRA_BOLD,
+            FontWeight::SEMIBOLD,
             color,
             metrics,
             FONT_BODY,
@@ -5766,7 +5642,7 @@ impl PhotoGhost {
                     .child(styled_text(
                         self.brand.clone(),
                         typ.brand,
-                        FontWeight::EXTRA_BOLD,
+                        FontWeight::SEMIBOLD,
                         self.ink,
                         m,
                         FONT_BODY,
@@ -5797,7 +5673,7 @@ impl PhotoGhost {
                             .child(styled_text(
                                 self.pct.clone(),
                                 typ.pct,
-                                FontWeight::BOLD,
+                                FontWeight::SEMIBOLD,
                                 if self.low {
                                     self.tokens.color("ink-low").into()
                                 } else {
@@ -6062,21 +5938,21 @@ fn device_photo_typography(card_w: f32) -> PhotoTypography {
     PhotoTypography {
         compact: false,
         content_w,
-        brand: cq(8.6).clamp(20.0, 44.0),
+        brand: cq(6.4).clamp(17.0, 30.0),
         // Main-window overrides.
-        model: cq(4.1).clamp(13.0, 22.0),
-        pct: cq(3.8).clamp(13.0, 18.0),
-        tag: cq(2.9).clamp(11.0, 14.0),
-        meta_label: cq(3.25).clamp(12.0, 15.0),
-        meta_value: cq(4.0).clamp(14.0, 18.0),
-        chip: cq(2.8).clamp(10.0, 14.0),
-        pad_top: w * 0.066,
-        pad_x: w * 0.07,
-        pad_bottom: w * 0.062,
-        gap_model: cq(0.9),
-        gap_label: cq(0.7),
-        gap_meta: cq(2.2),
-        gap_batt: cq(1.6),
+        model: cq(3.3).clamp(11.0, 15.0),
+        pct: cq(3.3).clamp(12.0, 15.0),
+        tag: cq(2.6).clamp(10.0, 11.5),
+        meta_label: cq(2.6).clamp(10.0, 11.5),
+        meta_value: cq(3.1).clamp(11.5, 13.5),
+        chip: cq(2.5).clamp(9.5, 11.5),
+        pad_top: w * 0.052,
+        pad_x: w * 0.06,
+        pad_bottom: w * 0.048,
+        gap_model: cq(0.5),
+        gap_label: cq(0.4),
+        gap_meta: cq(1.25),
+        gap_batt: cq(1.0),
     }
 }
 
@@ -6423,11 +6299,11 @@ fn photo_device_card(
             styled_text(
                 brand.to_owned(),
                 typ.brand,
-                FontWeight::EXTRA_BOLD,
+                FontWeight::MEDIUM,
                 ink,
                 metrics,
                 FONT_BODY,
-                1.05,
+                1.15,
             )
             .truncate(),
         );
@@ -6480,7 +6356,7 @@ fn photo_device_card(
             .child(styled_text(
                 pct_text,
                 typ.pct,
-                FontWeight::BOLD,
+                FontWeight::SEMIBOLD,
                 if fields.low {
                     tokens.color("ink-low").into()
                 } else {
@@ -6602,7 +6478,7 @@ fn photo_device_card(
             })
             .child(text_el(
                 "再点一次",
-                TextSpec::new(FONT_BODY, 11.0, FontWeight::BOLD).scaled(metrics),
+                TextSpec::new(FONT_BODY, 11.0, FontWeight::SEMIBOLD).scaled(metrics),
                 Hsla::from(Rgba {
                     r: 1.0,
                     g: 1.0,
@@ -6946,33 +6822,44 @@ fn photo_add_tile(
     card_w: f32,
     card_h: f32,
 ) -> impl IntoElement {
-    let ink: Hsla = tokens.ink().into();
+    let ink2: Hsla = tokens.ink2().into();
     let ink3: Hsla = tokens.ink3().into();
     div()
         .id("devices-add")
         .flex_none()
         .w(px(metrics.s(card_w)))
         .h(px(metrics.s(card_h)))
-        .rounded(px(metrics.s(20.0)))
+        .rounded(px(metrics.s(16.0)))
         .border_1()
         .border_dashed()
-        .border_color(tokens.color("card-line"))
-        .bg(tokens.color("card"))
+        .border_color(tokens.color("card-line-hover"))
+        .bg(solid_background(tokens.color("card-soft")))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(metrics.s(10.0)))
+        .gap(px(metrics.s(8.0)))
         .cursor_pointer()
-        .hover(move |el| el.border_color(tokens.color("card-line-hover")))
+        .hover(move |el| el.border_color(tokens.color("ink-3")).bg(solid_background(tokens.color("card"))))
         .on_click(|_, _, _| {
             crate::state::send_global_action(crate::state::AppAction::OpenAdd);
         })
-        .child(line_icon(LineIconName::Plus, metrics.s(26.0), ink3))
+        .child(
+            div()
+                .size(px(metrics.s(36.0)))
+                .rounded_full()
+                .border_1()
+                .border_color(tokens.color("card-line"))
+                .bg(solid_background(tokens.color("card-hi")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(line_icon(LineIconName::Plus, metrics.s(16.0), ink3)),
+        )
         .child(text_el(
             "添加设备",
-            TextSpec::new(FONT_BODY, 13.0, FontWeight::BOLD).scaled(metrics),
-            ink,
+            TextSpec::new(FONT_BODY, 12.5, FontWeight::MEDIUM).scaled(metrics),
+            ink2,
         ))
         .press_feedback()
 }
@@ -7018,7 +6905,7 @@ fn photo_empty_devices_tile(
                 .child(styled_text(
                     "待添加",
                     typ.brand,
-                    FontWeight::EXTRA_BOLD,
+                    FontWeight::SEMIBOLD,
                     ink,
                     metrics,
                     FONT_BODY,
@@ -7092,7 +6979,7 @@ fn photo_hidden_empty(
                 .items_start()
                 .child(text_el(
                     "没有已连接的设备",
-                    TextSpec::new(FONT_BODY, 16.0, FontWeight::BOLD).scaled(metrics),
+                    TextSpec::new(FONT_BODY, 16.0, FontWeight::SEMIBOLD).scaled(metrics),
                     ink,
                 ))
                 .child(div().mt(px(metrics.s(14.0))).child(text_el(
@@ -7112,8 +6999,8 @@ fn photo_hidden_empty(
 // Settings page
 // ---------------------------------------------------------------------------
 
-const SETTINGS_TITLE_TOP: f32 = 22.0;
-const SETTINGS_TITLE_GAP: f32 = 12.0;
+const SETTINGS_TITLE_TOP: f32 = 18.0;
+const SETTINGS_TITLE_GAP: f32 = 8.0;
 const SETTINGS_CONFIG_H: f32 = 90.0;
 const SETTINGS_CONFIG_MT: f32 = 12.0;
 
@@ -7140,7 +7027,7 @@ fn settings_title(
     hint: Option<&'static str>,
     first: bool,
 ) -> Div {
-    let ink: Hsla = tokens.ink().into();
+    let ink2: Hsla = tokens.ink2().into();
     let ink3: Hsla = tokens.ink3().into();
     let mut title = div()
         .flex_none()
@@ -7148,13 +7035,13 @@ fn settings_title(
         .flex()
         .items_center()
         .justify_between()
-        .pt(px(metrics.s(3.5)))
+        .pt(px(metrics.s(2.0)))
         .mb(px(metrics.s(SETTINGS_TITLE_GAP)))
-        .child(settings_text(text, 20.0, FontWeight::BOLD, ink, metrics));
+        .child(settings_text(text, 13.5, FontWeight::MEDIUM, ink2, metrics));
     if let Some(hint) = hint {
-        title = title.child(div().h(px(metrics.font(14.0))).child(settings_text(
+        title = title.child(div().h(px(metrics.font(11.5))).child(settings_text(
             hint,
-            13.0,
+            11.5,
             FontWeight::NORMAL,
             ink3,
             metrics,
@@ -7179,13 +7066,13 @@ fn settings_card(
         metrics,
         textures,
         window_size,
-        16.0,
+        14.0,
         div()
             .w_full()
-            .pt(px(metrics.s(18.0)))
+            .pt(px(metrics.s(8.0)))
             .pr(px(metrics.s(16.0)))
-            .pb(px(metrics.s(18.0)))
-            .pl(px(metrics.s(24.0)))
+            .pb(px(metrics.s(8.0)))
+            .pl(px(metrics.s(18.0)))
             .flex()
             .flex_col()
             .child(body),
@@ -7332,7 +7219,7 @@ fn settings_page(
         settings_row(
             "settings-row-ui-style",
             "界面风格",
-            Some("焦点画廊仅改变总览页，设备页保留原有风格"),
+            Some("总览页的展示样式"),
             HintTone::Muted,
             RowSize::Row,
             ui_style,
@@ -7345,7 +7232,7 @@ fn settings_page(
         settings_row(
             "settings-row-theme-mode",
             "颜色模式",
-            Some("浅色 / 深色的切换方式：手动 / 跟随 Windows / 按时间"),
+            Some("手动、跟随系统或按时间切换"),
             HintTone::Muted,
             RowSize::Row,
             theme_mode,
@@ -7509,7 +7396,7 @@ fn settings_page(
                 .child(settings_text(
                     "保存",
                     14.0,
-                    FontWeight::BOLD,
+                    FontWeight::SEMIBOLD,
                     accent_fg,
                     metrics,
                 ))
@@ -7629,7 +7516,7 @@ fn settings_page(
     let background_row = settings_row(
         "settings-row-background",
         "界面背景",
-        Some("各窗口共用；缩放、偏移、磨砂、暗化与旋转在弹窗里调整"),
+        Some("各窗口共用，可缩放、偏移、磨砂与旋转"),
         HintTone::Muted,
         RowSize::Row,
         Triggers::wrap(
@@ -7995,7 +7882,7 @@ fn settings_page(
                 .child(settings_text(
                     pos_label,
                     15.0,
-                    FontWeight::BOLD,
+                    FontWeight::SEMIBOLD,
                     ink,
                     metrics,
                 )),
@@ -8315,7 +8202,7 @@ fn settings_page(
                     })
                     .child(text_el(
                         label.clone(),
-                        TextSpec::new(FONT_BODY, 13.0, FontWeight::BOLD).scaled(metrics),
+                        TextSpec::new(FONT_BODY, 13.0, FontWeight::SEMIBOLD).scaled(metrics),
                         ink,
                     ))
                     .press_feedback();
@@ -8494,7 +8381,7 @@ fn settings_page(
                     .child(settings_text(
                         "配置目录",
                         18.0,
-                        FontWeight::BOLD,
+                        FontWeight::SEMIBOLD,
                         ink,
                         metrics,
                     ))
@@ -8597,7 +8484,7 @@ fn settings_page(
         .child(settings_text(
             record_label,
             13.0,
-            FontWeight::BOLD,
+            FontWeight::SEMIBOLD,
             if hotkey_recording { accent } else { ink },
             metrics,
         ));
@@ -9490,22 +9377,22 @@ mod tests {
             !card.compact,
             "devices cards never use the overview breakpoint"
         );
-        close(card.brand, 20.0);
-        close(card.model, 13.0);
-        close(card.pct, 13.0);
-        close(card.meta_label, 12.0);
-        close(card.meta_value, 14.0);
-        close(card.chip, 10.0);
-        close(card.pad_top, 262.4 * 0.066);
-        close(card.pad_x, 262.4 * 0.07);
-        close(card.pad_bottom, 262.4 * 0.062);
+        close(card.brand, 17.0);
+        close(card.model, 11.0);
+        close(card.pct, 12.0);
+        close(card.meta_label, 10.0);
+        close(card.meta_value, 11.5);
+        close(card.chip, 9.5);
+        close(card.pad_top, 262.4 * 0.052);
+        close(card.pad_x, 262.4 * 0.06);
+        close(card.pad_bottom, 262.4 * 0.048);
 
         let wide = device_photo_typography(500.0);
-        close(wide.brand, (500.0 * 0.86 - 3.0) * 0.086);
-        close(wide.model, (500.0 * 0.86 - 3.0) * 0.041);
-        close(wide.chip, (500.0 * 0.86 - 3.0) * 0.028);
+        close(wide.brand, (500.0 * 0.86 - 3.0) * 0.064);
+        close(wide.model, (500.0 * 0.86 - 3.0) * 0.033);
+        close(wide.chip, (500.0 * 0.86 - 3.0) * 0.025);
         assert!(wide.model > card.model);
-        assert!(device_photo_typography(0.0).brand >= 20.0);
+        assert!(device_photo_typography(0.0).brand >= 17.0);
     }
 
     #[test]

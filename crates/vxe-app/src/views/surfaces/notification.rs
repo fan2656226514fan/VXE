@@ -242,7 +242,7 @@ pub fn follow_left(final_left: f32, follow: f32) -> f32 {
 pub fn pill_text_width(title: &str, subtitle: &str) -> f32 {
     let title_width = tracked_text_width(
         title,
-        TextSpec::new(FONT_BODY, TITLE_SIZE, FontWeight::BOLD),
+        TextSpec::new(FONT_BODY, TITLE_SIZE, FontWeight::MEDIUM),
         0.0,
     );
     let subtitle_width = tracked_text_width(
@@ -812,7 +812,7 @@ impl Render for NotificationView {
                                         .font_family(FONT_BODY)
                                         .text_size(px(metrics.font(TITLE_SIZE * scale)))
                                         .line_height(px(metrics.font(TITLE_LINE * scale)))
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(title_ink.opacity(text_alpha))
                                         .truncate()
                                         .child(title),
