@@ -153,11 +153,16 @@ pub(super) fn compose(
     } else {
         Rgba([229, 233, 241, 255])
     };
-    let chip_w = chip.text.chars().count() as f32 * 10.5 + 12.0;
+    // 用真实字形宽度定胶囊宽度：按字符数估算会把 "USB 供电" 这类中英混排算宽约 30px，
+    // 挤掉左侧"连接方式"的可用宽度。
+    let chip_text_w = glyphs(chip.text, 10.5, 500, 200.0, d)
+        .map(|mask| mask.width() as f32 / d)
+        .unwrap_or_else(|| chip.text.chars().count() as f32 * 10.5);
+    let chip_w = (chip_text_w + 12.0).ceil();
     let x = right - chip_w;
     let mut label = Face::tile(chip_w, 18.0, d);
     label.round_rect([0.0, 0.0, chip_w, 18.0], 6.0, bg, 0.0);
-    label.text(chip.text, (6.0, 9.0), chip_w - 12.0, 10.5, 500, main);
+    label.text(chip.text, (6.0, 9.0), chip_w - 11.0, 10.5, 500, main);
     let (chip, chip_origin) = label.trim(x, 211.0);
     let (link, link_origin) = if show_link {
         // The two tiles can move independently. Leave room for both gutters and rounding.
@@ -441,15 +446,37 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
     if text.is_empty() || width <= 0.0 {
         return None;
     }
-    let face = if !text.is_ascii() {
+    let non_ascii = !text.is_ascii();
+    let face = if non_ascii {
         w!("Microsoft YaHei UI")
     } else if weight == 800 {
         w!("Segoe UI Black")
     } else {
         w!("Segoe UI")
     };
-    let text: Vec<u16> = text.encode_utf16().take(256).collect();
+    let chars: Vec<char> = text.chars().take(256).collect();
     let limit = (width * d).round().max(1.0) as u32;
+    let make_font = |px: i32| {
+        // SAFETY: `face` is a static UTF-16 font name.
+        unsafe {
+            CreateFontW(
+                -px,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY,
+                u32::from(DEFAULT_PITCH.0),
+                face,
+            )
+        }
+    };
     // SAFETY: font names are static UTF-16 strings. The text and SIZE outlive
     // every call. Run owns the handles until the DIB has been copied and flushed.
     unsafe {
@@ -457,22 +484,8 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
         if dc.0.is_null() {
             return None;
         }
-        let font = CreateFontW(
-            -(size * d).round().max(1.0) as i32,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            u32::from(DEFAULT_PITCH.0),
-            face,
-        );
+        let px = (size * d).round().max(1.0) as i32;
+        let font = make_font(px);
         let mut run = Run {
             dc,
             font: font.into(),
@@ -484,12 +497,72 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
         if weight == 800 {
             SetTextCharacterExtra(dc, -(1.5 * d).round() as i32);
         }
+        let mut text_u16: Vec<u16> = chars.iter().collect::<String>().encode_utf16().collect();
         let mut extent = SIZE::default();
-        if !GetTextExtentPoint32W(dc, &text, &mut extent).as_bool()
+        if !GetTextExtentPoint32W(dc, &text_u16, &mut extent).as_bool()
             || extent.cx <= 0
             || extent.cy <= 0
         {
             return None;
+        }
+        // 超宽时先均匀缩小字号，保持字形比例：横向压扁会让长标题看起来像另一种字体。
+        if extent.cx as u32 > limit {
+            let min_px = (10.0 * d).round().max(1.0) as i32;
+            let ideal = (f64::from(px) * f64::from(limit) / f64::from(extent.cx) * 0.97).floor() as i32;
+            let target = ideal.clamp(min_px.min(px), px);
+            if target < px {
+                let scaled = make_font(target);
+                if !scaled.0.is_null() {
+                    let previous = SelectObject(dc, scaled.into());
+                    if !previous.0.is_null() {
+                        let _ = DeleteObject(run.font);
+                        run.font = scaled.into();
+                        if weight == 800 {
+                            SetTextCharacterExtra(dc, -(1.5 * d).round() as i32);
+                        }
+                        if !GetTextExtentPoint32W(dc, &text_u16, &mut extent).as_bool()
+                            || extent.cx <= 0
+                            || extent.cy <= 0
+                        {
+                            return None;
+                        }
+                    } else {
+                        let _ = DeleteObject(scaled.into());
+                    }
+                }
+            }
+        }
+        // 最小字号仍放不下：截断并加省略号，同样不压扁字形。
+        if extent.cx as u32 > limit && chars.len() > 1 {
+            let mut fitted = None;
+            for keep in (1..chars.len()).rev() {
+                let mut candidate: Vec<u16> =
+                    chars[..keep].iter().collect::<String>().encode_utf16().collect();
+                candidate.push('…' as u16);
+                if !GetTextExtentPoint32W(dc, &candidate, &mut extent).as_bool()
+                    || extent.cx <= 0
+                    || extent.cy <= 0
+                {
+                    break;
+                }
+                if extent.cx as u32 <= limit {
+                    fitted = Some(candidate);
+                    break;
+                }
+            }
+            match fitted {
+                Some(candidate) => {
+                    text_u16 = candidate;
+                }
+                None => {
+                    if !GetTextExtentPoint32W(dc, &text_u16, &mut extent).as_bool()
+                        || extent.cx <= 0
+                        || extent.cy <= 0
+                    {
+                        return None;
+                    }
+                }
+            }
         }
         let w = (extent.cx as u32).min(limit * 3);
         let h = extent.cy as u32;
@@ -517,7 +590,7 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
         bits.cast::<u8>().write_bytes(0, len);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0x00ff_ffff));
-        if !TextOutW(dc, 0, 0, &text).as_bool() || !GdiFlush().as_bool() {
+        if !TextOutW(dc, 0, 0, &text_u16).as_bool() || !GdiFlush().as_bool() {
             return None;
         }
         let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), len);

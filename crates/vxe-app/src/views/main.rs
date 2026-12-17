@@ -3366,7 +3366,7 @@ fn header(
         .child(
             div()
                 .absolute()
-                .top(style.px(53.0))
+                .top(style.px(58.0))
                 .h(style.px(18.0))
                 .w_full()
                 .flex()
