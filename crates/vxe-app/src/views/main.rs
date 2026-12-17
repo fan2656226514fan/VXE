@@ -4494,7 +4494,11 @@ fn photo_summary_card(
                         });
                         let label: SharedString = payload.label.clone().into();
                         let photo = ghost_for_drag.clone();
-                        cx.new(move |_| DragGhost { label, photo })
+                        cx.new(move |_| DragGhost {
+                            label,
+                            photo,
+                            card_origin: false,
+                        })
                     },
                 )
                 .child(line_icon(LineIconName::Move, metrics.s(15.0), ink3)),
@@ -5873,13 +5877,20 @@ impl PhotoGhost {
 struct DragGhost {
     label: SharedString,
     photo: Option<PhotoGhost>,
+    /// True when the drag starts on the whole card: GPUI already anchors the
+    /// ghost at the card's original top-left + cursor delta, so draw at (0, 0)
+    /// (shifting it would detach the card from the pointer).
+    card_origin: bool,
 }
 
 impl Render for DragGhost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(photo) = &self.photo {
-            // GPUI anchors the ghost at the grip origin; shift the card so the
-            // grip stays under the pointer.
+            if self.card_origin {
+                return div().child(photo.render_card());
+            }
+            // Drag started from the summary grip: GPUI anchors the ghost at the
+            // grip origin; shift the card so the grip stays under the pointer.
             let offset_x = -(photo.card_w - 9.0 - 22.0);
             let offset_y = -9.0;
             return div().relative().w(px(1.0)).h(px(1.0)).child(
@@ -6663,7 +6674,8 @@ fn photo_device_card(
                         ))
                         .cursor_pointer()
                         .hover(move |el| {
-                            el.bg(tokens.accent()).text_color(tokens.color("accent-fg"))
+                            el.bg(tokens.color("accent-soft"))
+                                .border_color(tokens.accent())
                         })
                         .on_hover(move |hovered, _, cx| {
                             notify_hover(&cfg_hover_view, &cfg_hover_id, *hovered, cx)
@@ -6751,7 +6763,8 @@ fn photo_device_card(
             .justify_center()
             .cursor_pointer()
             .hover(move |el| {
-                el.bg(tokens.accent()).text_color(tokens.color("accent-fg"))
+                el.bg(tokens.color("accent-soft"))
+                    .border_color(tokens.accent())
             })
             .on_hover(move |hovered, _, cx| notify_hover(&cfg_hover_view, &cfg_hover_id, *hovered, cx))
             .on_click(move |_, _, cx| {
@@ -6803,7 +6816,11 @@ fn photo_device_card(
                     });
                     let label: SharedString = payload.label.clone().into();
                     let photo = drag_card_ghost.clone();
-                    cx.new(move |_| DragGhost { label, photo })
+                    cx.new(move |_| DragGhost {
+                        label,
+                        photo,
+                        card_origin: true,
+                    })
                 },
             )
         })
@@ -8317,12 +8334,12 @@ fn settings_page(
                     .rounded_full()
                     .border_1()
                     .border_color(if active {
-                        tokens.color("seg-on-line")
+                        tokens.accent()
                     } else {
                         tokens.color("ctrl-line")
                     })
                     .bg(if active {
-                        gradient_bg(tokens, "seg-on-bg", tokens.color("card-hi"))
+                        solid_background(tokens.accent())
                     } else {
                         gradient_bg(tokens, "ctrl-bg", tokens.color("card"))
                     })
@@ -8340,7 +8357,11 @@ fn settings_page(
                     .child(text_el(
                         label.clone(),
                         TextSpec::new(FONT_BODY, 13.0, FontWeight::SEMIBOLD).scaled(metrics),
-                        ink,
+                        if active {
+                            tokens.color("accent-fg").into()
+                        } else {
+                            ink
+                        },
                     ))
                     .press_feedback();
                 pills = pills.child(pill);
