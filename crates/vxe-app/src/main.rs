@@ -310,6 +310,39 @@ unsafe fn set_cursor_pos(_x: i32, _y: i32) {}
 #[cfg(not(all(debug_assertions, windows)))]
 fn hide_own_console() {}
 
+/// Bundled Mi Lan Pro VF (小米兰亭 Pro) — used by both GPUI text and GDI-baked
+/// card artwork.
+const BUNDLED_FONT: &[u8] = include_bytes!("../../../src/assets/fonts/MiLanPro.ttf");
+
+/// Register the bundled font with GPUI's DirectWrite text system and with GDI
+/// (in-memory font resource for `CreateFontW` in gallery card baking).
+pub(crate) fn register_bundled_fonts(cx: &mut gpui::App) {
+    if let Err(error) =
+        cx.text_system()
+            .add_fonts(vec![std::borrow::Cow::Borrowed(BUNDLED_FONT)])
+    {
+        eprintln!("[fonts] add_fonts failed: {error}");
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::AddFontMemResourceEx;
+        let mut count = 0u32;
+        // SAFETY: BUNDLED_FONT is 'static; the memory font stays registered for
+        // the process lifetime (we intentionally keep the resource loaded).
+        let handle = unsafe {
+            AddFontMemResourceEx(
+                BUNDLED_FONT.as_ptr().cast(),
+                BUNDLED_FONT.len() as u32,
+                None,
+                &mut count,
+            )
+        };
+        if handle.is_invalid() || count == 0 {
+            eprintln!("[fonts] AddFontMemResourceEx failed");
+        }
+    }
+}
+
 fn startup_needs_windowing(explicit: bool, all: bool, cycle_open: Option<u32>) -> bool {
     explicit || all || cycle_open.is_some_and(|cycles| cycles > 0)
 }
@@ -359,6 +392,9 @@ fn main() {
         .with_windowing(startup_windowing)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
+            // 内嵌小米兰亭 Pro（可变字重）：GPUI 走 DirectWrite 内存字体；
+            // 卡片烘焙用的 GDI 用 AddFontMemResourceEx 注册同一份数据。
+            crate::register_bundled_fonts(cx);
             // gpui-base 组件（输入框、按钮按下时的文本选择抑制）依赖 GlobalState；
             // 之前只在背景编辑器里初始化过，添加窗等表面点击会 panic。
             gpui_base::init(cx);

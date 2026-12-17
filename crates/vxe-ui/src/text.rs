@@ -29,10 +29,10 @@ use gpui::FontWeight;
 use crate::metrics::Metrics;
 use crate::tokens::Tokens;
 
-/// Body family (first entry of `--font-body`).
-pub const FONT_BODY: &str = "Microsoft YaHei UI";
-/// Numeric family (first entry of `--font-num`).
-pub const FONT_NUM: &str = "Segoe UI";
+/// Body family (first entry of `--font-body`), bundled Mi Lan Pro VF (小米兰亭 Pro).
+pub const FONT_BODY: &str = "MI Lan Pro VF";
+/// Numeric family (first entry of `--font-num`), same bundled family.
+pub const FONT_NUM: &str = "MI Lan Pro VF";
 /// Monospace family (`Cascadia Code`; the card ident row falls back to Consolas
 /// / Segoe UI on machines without it).
 pub const FONT_MONO: &str = "Cascadia Code";
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(dark.font_primary("font-body"), FONT_BODY);
         assert_eq!(dark.font_primary("font-num"), FONT_NUM);
         assert_eq!(dark.font_fallback("font-body"), Some(FONT_FALLBACK));
-        assert_eq!(dark.font_fallback("font-num"), Some(FONT_BODY));
+        assert_eq!(dark.font_fallback("font-num"), Some("Segoe UI"));
         assert!(dark.font_body().ends_with(FONT_SANS_SERIF));
         assert!(dark.font_num().contains(FONT_FALLBACK));
         assert_eq!(body_font_stack(), dark.font_body());

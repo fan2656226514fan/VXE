@@ -1197,13 +1197,14 @@ mod tests {
     fn font_families_parse() {
         let dark = Tokens::dark();
         let body = dark.font("font-body");
+        assert!(body.contains("MI Lan Pro VF"));
         assert!(body.contains("Microsoft YaHei"));
         assert!(body.contains("Segoe UI"));
         assert!(body.contains("sans-serif"));
-        assert_eq!(dark.font_primary("font-body"), "Microsoft YaHei UI");
+        assert_eq!(dark.font_primary("font-body"), "MI Lan Pro VF");
         assert_eq!(dark.font_fallback("font-body"), Some("Microsoft YaHei"));
-        assert_eq!(dark.font_primary("font-num"), "Segoe UI");
-        assert_eq!(dark.font_fallback("font-num"), Some("Microsoft YaHei UI"));
+        assert_eq!(dark.font_primary("font-num"), "MI Lan Pro VF");
+        assert_eq!(dark.font_fallback("font-num"), Some("Segoe UI"));
         assert!(matches!(
             dark.get("font-num"),
             Some(TokenValue::FontFamily(_))

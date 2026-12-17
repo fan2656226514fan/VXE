@@ -194,8 +194,8 @@
   --dur-page-exit: 140ms;
 
   /* ===== 字体 ===== */
-  --font-body: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
-  --font-num: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-body: "MI Lan Pro VF", "Microsoft YaHei", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-num: "MI Lan Pro VF", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --fs-title: 30px;
   --fs-h2: 20px;
   --fs-label: 18px;

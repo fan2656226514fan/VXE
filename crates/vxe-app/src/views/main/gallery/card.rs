@@ -498,14 +498,7 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
     if text.is_empty() || width <= 0.0 {
         return None;
     }
-    let non_ascii = !text.is_ascii();
-    let face = if non_ascii {
-        w!("Microsoft YaHei UI")
-    } else if weight == 800 {
-        w!("Segoe UI Black")
-    } else {
-        w!("Segoe UI")
-    };
+    let face = w!("MI Lan Pro VF");
     let chars: Vec<char> = text.chars().take(256).collect();
     let limit = (width * d).round().max(1.0) as u32;
     let make_font = |px: i32| {
