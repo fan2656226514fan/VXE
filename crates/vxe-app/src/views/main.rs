@@ -926,12 +926,13 @@ impl MainView {
                 .filter_map(|device| {
                     let id = device.get("id")?.as_str()?;
                     let draft = super::surfaces::inspector::InspectorDraft::from_value(device);
-                    let media = draft.has_image.then(|| {
-                        previous
-                            .get(id)
-                            .and_then(|card| card.media.clone())
-                            .unwrap_or_default()
-                    });
+                    let media = crate::services::images::effective_card_picture_exists(device)
+                        .then(|| {
+                            previous
+                                .get(id)
+                                .and_then(|card| card.media.clone())
+                                .unwrap_or_default()
+                        });
                     Some((
                         id.to_owned(),
                         PhotoCardAppearance {
@@ -954,11 +955,16 @@ impl MainView {
         }
         if self.photo_load != Some(revision) {
             self.photo_load = Some(revision);
-            let ids: Vec<_> = self
+            let devices: Vec<(String, Value)> = self
                 .photo_cards
                 .iter()
                 .filter(|(_, card)| card.media.is_some())
-                .map(|(id, _)| id.clone())
+                .filter_map(|(id, _)| {
+                    app.devices
+                        .iter()
+                        .find(|device| device.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                        .map(|device| (id.clone(), device.clone()))
+                })
                 .collect();
             let previous = self.photo_sources.clone();
             self.photo_load_task = Some(cx.spawn_in(window, async move |view, cx| {
@@ -966,9 +972,10 @@ impl MainView {
                     .background_executor()
                     .spawn(async move {
                         Arc::new(
-                            ids.into_iter()
-                                .filter_map(|id| {
-                                    let source = PhotoSource::load(&id, previous.get(&id))?;
+                            devices
+                                .into_iter()
+                                .filter_map(|(id, device)| {
+                                    let source = PhotoSource::load(&device, previous.get(&id))?;
                                     Some((id, source))
                                 })
                                 .collect::<HashMap<_, _>>(),
@@ -4502,29 +4509,33 @@ struct PhotoCardAppearance {
 }
 
 struct PhotoSource {
-    modified: Option<std::time::SystemTime>,
-    len: u64,
+    signature: String,
     pixels: Arc<RgbaImage>,
 }
 
 impl PhotoSource {
-    fn load(id: &str, previous: Option<&Self>) -> Option<Self> {
-        use crate::services::images;
+    fn load(device: &Value, previous: Option<&Self>) -> Option<Self> {
+        use crate::services::{images, product_images};
 
-        let metadata = std::fs::metadata(images::card_image_path(id)).ok()?;
-        let modified = metadata.modified().ok();
-        let len = metadata.len();
-        let pixels = match previous {
-            Some(old) if modified.is_some() && old.modified == modified && old.len == len => {
-                old.pixels.clone()
-            }
-            _ => Arc::new(images::read_card_picture(id)?),
+        let id = device.get("id").and_then(Value::as_str).unwrap_or("");
+        let custom = device.get("card_img").and_then(Value::as_str) == Some("custom");
+        let signature = if custom && images::card_image_exists(id) {
+            let metadata = std::fs::metadata(images::card_image_path(id)).ok()?;
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|gap| gap.as_nanos())
+                .unwrap_or(0);
+            format!("custom:{modified}:{}", metadata.len())
+        } else {
+            product_images::picture_signature(device)
         };
-        Some(Self {
-            modified,
-            len,
-            pixels,
-        })
+        let pixels = match previous {
+            Some(old) if old.signature == signature => old.pixels.clone(),
+            _ => Arc::new(images::read_effective_card_picture(device)?),
+        };
+        Some(Self { signature, pixels })
     }
 }
 

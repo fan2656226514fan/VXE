@@ -9,6 +9,7 @@
 
 pub mod alerts;
 pub mod images;
+pub mod product_images;
 pub mod refresh;
 pub mod theme_reveal;
 pub mod vertical_text;

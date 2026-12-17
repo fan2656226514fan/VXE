@@ -12,14 +12,15 @@
 //!   hides the window; 取消 / the title-bar close hide without writing.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, Hsla, IntoElement, Rgba,
-    ScrollHandle, SharedString, Subscription, Window, canvas, div, fill, point, px, size,
-    solid_background,
+    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, Hsla, ImageSource, IntoElement,
+    ObjectFit, RenderImage, Rgba, ScrollHandle, SharedString, Subscription, Window, canvas, div,
+    fill, img, point, px, size, solid_background,
 };
 use serde_json::{Map, Value, json};
 use vxe_core::surface::SurfaceId;
@@ -39,6 +40,7 @@ use vxe_ui::primitives::{
 use vxe_ui::text::{FONT_BODY, FONT_NUM, TextSpec};
 
 use crate::services::images::{self, PreparedImage};
+use crate::services::product_images;
 use crate::state::{AppAction, AppState};
 use crate::views::{AuxiliaryBackdrop, window_motion};
 
@@ -120,6 +122,8 @@ pub struct InspectorDraft {
     pub icon: DeviceIcon,
     /// Whether a custom card image is configured.
     pub has_image: bool,
+    /// 内置实物图颜色变体 id（空 = 默认第一款）。
+    pub card_color: String,
 }
 
 impl Default for InspectorDraft {
@@ -141,6 +145,7 @@ impl Default for InspectorDraft {
             colors: BandColors::default(),
             icon: DeviceIcon::Mouse,
             has_image: false,
+            card_color: String::new(),
         }
     }
 }
@@ -246,6 +251,7 @@ impl InspectorDraft {
             colors: super::panels::band_colors_from(value.get("colors").and_then(Value::as_object)),
             icon: view.icon,
             has_image: text_of(value, "card_img") == "custom",
+            card_color: text_of(value, "card_color"),
         }
     }
 
@@ -458,6 +464,8 @@ pub struct InspectorView {
     image_status: Option<String>,
     image_busy: bool,
     image_rx: Option<Receiver<Result<PreparedImage, String>>>,
+    preview: Option<Arc<RenderImage>>,
+    preview_key: String,
     name_field: Entity<TextField>,
     wm_field: Entity<TextField>,
     scroll: ScrollHandle,
@@ -551,6 +559,8 @@ impl InspectorView {
             image_status: None,
             image_busy: false,
             image_rx: None,
+            preview: None,
+            preview_key: String::new(),
             name_field,
             wm_field,
             scroll: ScrollHandle::new(),
@@ -559,6 +569,34 @@ impl InspectorView {
             backdrop: AuxiliaryBackdrop::default(),
             _state_observation: observation,
         }
+    }
+
+    /// 更新卡片设置里的当前图片预览（自选图片或内置实物图 + 所选颜色）。
+    fn refresh_preview(&mut self, device: Option<&Value>, cx: &App) {
+        let _ = cx;
+        let key = device.map(preview_key).unwrap_or_default();
+        if key == self.preview_key && (key.is_empty() || self.preview.is_some()) {
+            return;
+        }
+        self.preview_key = key;
+        self.preview = device
+            .and_then(images::read_effective_card_picture)
+            .map(crate::views::rgba_texture);
+    }
+
+    /// 切换内置实物图颜色变体；选择颜色时退出自选图片，立即生效。
+    fn select_color(&mut self, variant: &'static str, cx: &mut Context<Self>) {
+        self.draft.card_color = variant.to_owned();
+        self.draft.has_image = false;
+        self.commit_fields(
+            cx,
+            [
+                ("card_color", Value::from(variant)),
+                ("card_img", Value::from("")),
+            ],
+        );
+        self.preview_key.clear();
+        cx.notify();
     }
 
     fn pick_image(&mut self, cx: &mut Context<Self>) {
@@ -669,6 +707,7 @@ impl InspectorView {
                             image.width,
                             image.height
                         );
+                        self.preview_key.clear();
                         self.commit_fields(cx, [("card_img", Value::from("custom"))]);
                         self.image_status = None;
                     }
@@ -782,6 +821,7 @@ impl InspectorView {
             return;
         }
         self.draft.has_image = false;
+        self.preview_key.clear();
         let Some(id) = self.target.clone() else {
             return;
         };
@@ -881,6 +921,7 @@ impl Render for InspectorView {
             .map(|device| text_of(device, "label"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "请选择一张卡片进行设置".to_owned());
+        self.refresh_preview(device.as_ref(), cx);
         if let Some(device) = &device
             && let Some(id) = device.get("id").and_then(Value::as_str)
         {
@@ -981,27 +1022,80 @@ impl Render for InspectorView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .overflow_hidden()
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     thumb_entity.update(cx, |view, cx| view.pick_image(cx));
                 })
                 .child(checkerboard(metrics))
-                .child(text_el(
-                    if self.draft.has_image {
-                        "自选图片已配置"
-                    } else {
-                        "暂无图片"
-                    },
-                    TextSpec::new(FONT_BODY, 13.0, FontWeight::NORMAL),
-                    ink3,
-                ))
+                .when_some(self.preview.clone(), |el, image| {
+                    el.child(
+                        img(ImageSource::Render(image))
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                })
+                .when(self.preview.is_none(), |el| {
+                    el.child(text_el(
+                        if self.draft.has_image {
+                            "自选图片已配置"
+                        } else {
+                            "暂无图片"
+                        },
+                        TextSpec::new(FONT_BODY, 13.0, FontWeight::NORMAL),
+                        ink3,
+                    ))
+                })
                 .press_feedback();
             let pick_entity = entity.clone();
+            let color_picker: Option<Div> = device.as_ref().and_then(|dev| {
+                let product = product_images::product_for_device(dev)?;
+                if product.variants.len() <= 1 {
+                    return None;
+                }
+                let selected = product_images::selected_variant(dev, product).id;
+                let chosen_custom = self.draft.has_image;
+                let mut chips = div().flex().items_center().gap(px(metrics.s(8.0)));
+                for variant in product.variants {
+                    let click_entity = entity.clone();
+                    let active = !chosen_custom && variant.id == selected;
+                    chips = chips.child(pill_button_fill(
+                        format!("inspector-color-{}", variant.id),
+                        variant.name,
+                        if active {
+                            PillButtonVariant::Primary
+                        } else {
+                            PillButtonVariant::Soft
+                        },
+                        ButtonSize::Sm,
+                        None,
+                        false,
+                        move |_, _, cx| {
+                            click_entity.update(cx, |view, cx| view.select_color(variant.id, cx));
+                        },
+                        style,
+                    ));
+                }
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(metrics.s(8.0)))
+                        .child(text_el(
+                            "实物颜色",
+                            TextSpec::new(FONT_BODY, 13.0, FontWeight::NORMAL),
+                            ink2,
+                        ))
+                        .child(chips),
+                )
+            });
             let image_body = div()
                 .flex()
                 .flex_col()
                 .gap(px(metrics.s(12.0)))
                 .child(thumb)
+                .when_some(color_picker, |el, picker| el.child(picker))
                 .child(pill_button_fill(
                     "inspector-pick-image",
                     if self.image_busy {
@@ -1408,6 +1502,25 @@ fn text_el(text: impl Into<SharedString>, spec: TextSpec, color: Hsla) -> impl I
         .font_weight(spec.weight)
         .text_color(color)
         .child(text)
+}
+
+/// 预览图的缓存键：自选图片看文件修改信息，否则看内置产品 + 颜色变体。
+fn preview_key(device: &Value) -> String {
+    let id = device.get("id").and_then(Value::as_str).unwrap_or("");
+    let custom = device.get("card_img").and_then(Value::as_str) == Some("custom");
+    if custom && images::card_image_exists(id) {
+        let metadata = std::fs::metadata(images::card_image_path(id)).ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|gap| gap.as_nanos())
+            .unwrap_or(0);
+        let len = metadata.map(|meta| meta.len()).unwrap_or(0);
+        format!("custom:{modified}:{len}")
+    } else {
+        product_images::picture_signature(device)
+    }
 }
 
 /// 8 px checkerboard fill behind the thumbnail (`.thumb`

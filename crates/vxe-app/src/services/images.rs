@@ -572,7 +572,11 @@ fn stored_bytes(path: &Path) -> Option<Vec<u8>> {
 
 pub fn read_card_picture(id: &str) -> Option<RgbaImage> {
     let bytes = stored_bytes(&card_image_path(id))?;
-    let image = image::load_from_memory(&bytes).ok()?;
+    decode_card_bytes(&bytes)
+}
+
+fn decode_card_bytes(bytes: &[u8]) -> Option<RgbaImage> {
+    let image = image::load_from_memory(bytes).ok()?;
     let (w, h) = resize_dimensions(image.width(), image.height(), CARD_MAX_SIDE);
     if (w, h) == (image.width(), image.height()) {
         Some(image.into_rgba8())
@@ -583,6 +587,36 @@ pub fn read_card_picture(id: &str) -> Option<RgbaImage> {
                 .into_rgba8(),
         )
     }
+}
+
+/// 设备当前应显示的卡片图：自选图片优先，否则回退内置实物图（含所选颜色）。
+pub fn read_effective_card_picture(device: &serde_json::Value) -> Option<RgbaImage> {
+    let id = device.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let custom = device
+        .get("card_img")
+        .and_then(serde_json::Value::as_str)
+        == Some("custom");
+    if custom
+        && !id.is_empty()
+        && let Some(picture) = read_card_picture(id)
+    {
+        return Some(picture);
+    }
+    let (_, variant) = crate::services::product_images::builtin_png_for_device(device)?;
+    decode_card_bytes(variant.png)
+}
+
+/// 卡片是否有可显示的图片（自选图片文件存在，或匹配到内置实物图）。
+pub fn effective_card_picture_exists(device: &serde_json::Value) -> bool {
+    let id = device.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let custom = device
+        .get("card_img")
+        .and_then(serde_json::Value::as_str)
+        == Some("custom");
+    if custom && !id.is_empty() && card_image_exists(id) {
+        return true;
+    }
+    crate::services::product_images::builtin_png_for_device(device).is_some()
 }
 
 /// Load the stored wallpaper as RGBA, capped to [`PREVIEW_MAX_SIDE`].

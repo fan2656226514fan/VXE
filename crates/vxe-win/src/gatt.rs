@@ -227,12 +227,15 @@ fn read_gamesir_vendor(service: &GattDeviceService) -> Option<(u8, bool)> {
 
 /// 读一只 BLE 设备的电池电量/充电状态；没有电池服务或读失败返回 `None`。
 fn read_address(address: u64) -> Option<(u64, u8, bool, String)> {
-    use windows::Devices::Bluetooth::BluetoothLEDevice;
+    use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothLEDevice};
 
     let from_address = BluetoothLEDevice::FromBluetoothAddressAsync(address).ok()?;
     let device = block_on(&from_address)?;
-    // 注意：BT HID 设备常报告 Disconnected（0）但 GATT 仍可直连读取，
-    // 不要在这里按 ConnectionStatus 过滤（实测 Xbox/GameSir 蓝牙手柄如此）。
+    // Windows 的 GATT 缓存即使设备已断开也会继续返回旧电量：必须先确认设备真的连着。
+    // （实测连接中为 Connected(1)，关机/断开后为 Disconnected(0)。）
+    if device.ConnectionStatus().ok() != Some(BluetoothConnectionStatus::Connected) {
+        return None;
+    }
     let label = device
         .Name()
         .ok()

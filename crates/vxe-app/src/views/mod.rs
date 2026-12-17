@@ -18,6 +18,17 @@ pub mod window_motion;
 
 pub use main::MainView;
 
+/// 把 RGBA 像素转成 GPUI 渲染纹理（BGRA 交换，单一帧）。
+pub(crate) fn rgba_texture(rgba: RgbaImage) -> Arc<RenderImage> {
+    let (width, height) = rgba.dimensions();
+    let mut raw = rgba.into_raw();
+    for pixel in raw.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let bgra = RgbaImage::from_raw(width, height, raw).expect("BGRA swap keeps the length");
+    Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]))
+}
+
 #[derive(Default)]
 pub(crate) struct PanelCache(std::cell::RefCell<Vec<WarmPanel>>);
 
