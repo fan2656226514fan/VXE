@@ -199,7 +199,7 @@ fn read_gamesir_vendor(service: &GattDeviceService) -> Option<(u8, bool)> {
             && let Some(write) = block_on(&op)
             && write.Status().ok() == Some(GattCommunicationStatus::Success)
         {
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_millis(800);
             loop {
                 let seen = slot.lock().ok().and_then(|guard| guard.clone());
                 if let Some(bytes) = seen {
