@@ -27,6 +27,7 @@ use vxe_core::ui_logic as logic;
 use vxe_core::ui_logic::metrics::TOOLTIP_WIDTH;
 use vxe_ui::glass;
 use vxe_ui::icons::{LineIconName, line_icon};
+use vxe_ui::marquee::{MarqueeActivity, marquee_text};
 use vxe_ui::metrics::Metrics;
 use vxe_ui::primitives::PressExt;
 use vxe_ui::primitives::{
@@ -112,6 +113,8 @@ pub struct PanelView {
     anim_ticker: bool,
     anim_spin: bool,
     anim_orbs: bool,
+    marquee_active: bool,
+    marquee: MarqueeActivity,
     _state_observation: Subscription,
 }
 
@@ -136,6 +139,8 @@ impl PanelView {
             anim_ticker: false,
             anim_spin: false,
             anim_orbs: false,
+            marquee_active: false,
+            marquee: MarqueeActivity::new(),
             _state_observation: observation,
         }
     }
@@ -158,9 +163,9 @@ impl PanelView {
         cx.notify();
     }
 
-    /// Whether the view needs 60 fps frames (orb ripples / header spin).
+    /// Whether the view needs refresh-rate frames (orb ripples / header spin / marquee).
     fn anim_wanted(&self) -> bool {
-        self.anim_orbs || self.anim_spin
+        self.anim_orbs || self.anim_spin || self.marquee_active
     }
 
     fn ensure_textures(&mut self, theme: Theme, window: &mut Window, zoom: f32, cx: &gpui::App) {
@@ -238,6 +243,7 @@ impl Render for PanelView {
             .unwrap_or(0.0);
         self.anim_orbs = self.mode == PanelMode::Preview;
         self.anim_spin = spin_active;
+        self.marquee_active = self.marquee.take();
         if !self.anim_ticker {
             self.anim_ticker = true;
             cx.spawn_in(window, async move |weak, cx| {
@@ -288,6 +294,7 @@ impl Render for PanelView {
                         &self.state,
                         spin_active,
                         spin_deg,
+                        &self.marquee,
                     )
                     .into_any_element(),
                     tokens,
@@ -297,7 +304,8 @@ impl Render for PanelView {
                 .into_any_element(),
                 PanelMode::Hover => hover_root(
                     texture,
-                    hover_card(&statuses, tokens, metrics, &settings).into_any_element(),
+                    hover_card(&statuses, tokens, metrics, &settings, &self.marquee)
+                        .into_any_element(),
                     tokens,
                     metrics,
                     window_size,
@@ -432,6 +440,7 @@ fn preview_card(
     state: &Entity<AppState>,
     spin_active: bool,
     spin_deg: f32,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let shown = popup_statuses(statuses, settings.display);
     let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
@@ -486,7 +495,9 @@ fn preview_card(
 
     let rows: Vec<gpui::AnyElement> = visible
         .iter()
-        .map(|status| preview_row(status, theme, tokens, metrics, settings).into_any_element())
+        .map(|status| {
+            preview_row(status, theme, tokens, metrics, settings, marquee).into_any_element()
+        })
         .collect();
 
     let mut rows_body = div()
@@ -840,6 +851,7 @@ fn preview_row(
     tokens: &'static Tokens,
     metrics: Metrics,
     settings: &PanelSettings,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let mapped = to_logic(status);
     let display = logic::level_of(&mapped);
@@ -947,14 +959,14 @@ fn preview_row(
                 .flex_col()
                 .gap(px(metrics.s(6.0)))
                 .child(
-                    txt(
+                    marquee_text(
                         name,
                         TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                         ink,
-                    )
-                    .w_full()
-                    .overflow_hidden()
-                    .truncate(),
+                        px(metrics.s(177.0)),
+                        1.25,
+                        marquee,
+                    ),
                 )
                 .child(txt(
                     state_text,
@@ -996,6 +1008,7 @@ fn hover_card(
     tokens: &'static Tokens,
     metrics: Metrics,
     settings: &PanelSettings,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let shown = popup_statuses(statuses, settings.display);
     let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
@@ -1007,7 +1020,7 @@ fn hover_card(
 
     let rows: Vec<gpui::AnyElement> = visible
         .iter()
-        .map(|status| hover_row(status, tokens, metrics, settings).into_any_element())
+        .map(|status| hover_row(status, tokens, metrics, settings, marquee).into_any_element())
         .collect();
 
     let mut body = div()
@@ -1057,6 +1070,7 @@ fn hover_row(
     tokens: &'static Tokens,
     metrics: Metrics,
     settings: &PanelSettings,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let mapped = to_logic(status);
     let display = logic::level_of(&mapped);
@@ -1110,15 +1124,14 @@ fn hover_row(
                 .items_center()
                 .gap(px(metrics.s(5.1)))
                 .child(
-                    txt(
+                    marquee_text(
                         name,
                         TextSpec::new(FONT_BODY, 11.05, FontWeight::MEDIUM).scaled(metrics),
                         ink,
-                    )
-                    .flex_none()
-                    .max_w(px(metrics.s(127.5)))
-                    .overflow_hidden()
-                    .truncate(),
+                        px(metrics.s(127.5)),
+                        1.25,
+                        marquee,
+                    ),
                 )
                 .child(txt(
                     state_label(status),

@@ -10,6 +10,7 @@
 
 pub mod glass;
 pub mod icons;
+pub mod marquee;
 pub mod metrics;
 pub mod motion;
 pub mod primitives;

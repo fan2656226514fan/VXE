@@ -62,6 +62,7 @@ use vxe_ui::primitives::{
     segmented, segmented_with_progress, setting_row, stepper, stepper_with_width, text_field,
     toggle_switch, tracked_text, window_texture,
 };
+use vxe_ui::marquee::{MarqueeActivity, marquee_text};
 use vxe_ui::text::{FONT_BODY, FONT_MONO, FONT_NUM, TRACK_LOGO, TextSpec};
 use vxe_ui::tokens::Tokens;
 use vxe_ui::veil::{
@@ -333,8 +334,10 @@ pub struct MainView {
     summary_glider: Option<GliderClock>,
     /// Summary display index as of the previous render.
     last_summary_glider: Option<f32>,
-    /// Summary gallery currently shows at least one marquee (scrolling) title.
-    gallery_marquee: bool,
+    /// Any surface in this window currently has a scrolling (marquee) title.
+    marquee_active: bool,
+    /// Overflow flag shared with [`marquee_text`] elements.
+    marquee_activity: MarqueeActivity,
     /// `refreshing` as of the previous render (external refresh detection).
     refresh_seen: bool,
     /// The first render already happened (skip the startup read).
@@ -626,7 +629,8 @@ impl MainView {
             last_glider: None,
             summary_glider: None,
             last_summary_glider: None,
-            gallery_marquee: false,
+            marquee_active: false,
+            marquee_activity: MarqueeActivity::new(),
             refresh_seen: false,
             painted: false,
             ready,
@@ -1150,7 +1154,7 @@ impl MainView {
                                 view.summary_glider = None;
                             }
                         }
-                        if view.gallery_marquee {
+                        if view.marquee_active {
                             active = true;
                         }
                         if !view.flip_settles.is_empty() {
@@ -1186,12 +1190,12 @@ impl MainView {
         state: &Entity<AppState>,
         entity: &Entity<MainView>,
         now: f64,
+        marquee: &MarqueeActivity,
     ) -> AnyElement {
         match snap.page {
-            MainPage::Summary if snap.ui_style == "gallery" => {
-                self.gallery
-                    .render(snap, theme, metrics, window_size, entity, window)
-            }
+            MainPage::Summary if snap.ui_style == "gallery" => self
+                .gallery
+                .render(snap, theme, metrics, window_size, entity, window, marquee),
             MainPage::Summary => photo_summary_page(
                 snap,
                 theme,
@@ -1203,6 +1207,7 @@ impl MainView {
                 &self.flip_settles,
                 self.drag_source.clone(),
                 now,
+                marquee,
             )
             .into_any_element(),
             MainPage::Devices => photo_devices_page(
@@ -1223,6 +1228,7 @@ impl MainView {
                 &self.icon_lotties,
                 &self.flip_settles,
                 now,
+                marquee,
             )
             .into_any_element(),
             MainPage::Settings => {
@@ -1293,32 +1299,58 @@ impl MainView {
             return;
         };
         window.blur(cx);
-        let current = self
-            .state
-            .read(cx)
-            .statuses
-            .iter()
-            .find(|status| status.id == id)
-            .map(|status| status.label.clone())
-            .unwrap_or_default();
+        let (current, existing_label) = {
+            let app = self.state.read(cx);
+            let current = app
+                .devices
+                .iter()
+                .find(|device| device.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .map(|device| {
+                    // 当前显示名：自定义 card_name 优先，否则按 label 推导。
+                    let card_name = device
+                        .get("card_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let label = device
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if card_name.is_empty() {
+                        logic::name_of(label, &logic::brand_of(label))
+                    } else {
+                        card_name.to_owned()
+                    }
+                })
+                .or_else(|| {
+                    app.statuses
+                        .iter()
+                        .find(|status| status.id == id)
+                        .map(|status| status.label.clone())
+                })
+                .unwrap_or_default();
+            let label = app
+                .devices
+                .iter()
+                .find(|device| device.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .and_then(|device| device.get("label"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (current, label)
+        };
         if let Some(label) = normalized_label(&text, &current) {
             self.state.update(cx, |app, cx| {
-                // 卡片显示名 `card_name` 有值时优先于 `label`；改名必须一起写入，
-                // 否则界面仍显示旧的卡片名。同时递增 card_revision 让卡片重烘焙。
-                let has_card_name = app
-                    .devices
-                    .iter()
-                    .find(|device| device.get("id").and_then(Value::as_str) == Some(id.as_str()))
-                    .and_then(|device| device.get("card_name"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|name| !name.trim().is_empty());
+                // 改名必须同时写 label 与 card_name：卡片显示名优先取 card_name，
+                // 且递增 card_revision 让卡片重新烘焙；否则界面仍显示旧名字。
                 let mut fields = Map::new();
                 fields.insert("label".to_owned(), Value::String(label.clone()));
-                if has_card_name {
-                    fields.insert("card_name".to_owned(), Value::String(label.clone()));
-                }
+                fields.insert("card_name".to_owned(), Value::String(label.clone()));
                 match app.save_device_fields(&id, fields) {
-                    Ok(()) => println!("[main] rename {id} -> {label}"),
+                    Ok(()) => println!(
+                        "[main] rename {id} -> {label} (was label={existing_label:?})"
+                    ),
                     Err(error) => eprintln!("[main] rename {id} failed: {error}"),
                 }
                 cx.notify();
@@ -2197,6 +2229,7 @@ impl Render for MainView {
             };
             let body = painted_snapshot
                 .map(|painted| {
+                    let marquee = self.marquee_activity.clone();
                     self.page_body(
                         window,
                         &painted,
@@ -2209,6 +2242,7 @@ impl Render for MainView {
                         &state,
                         &entity,
                         now,
+                        &marquee,
                     )
                 })
                 .unwrap_or_else(|| div().into_any_element());
@@ -2225,14 +2259,16 @@ impl Render for MainView {
                 PageStage::Done => body,
             }
         };
-        // Marquee titles in the summary gallery share the DWM-paced ticker: it
-        // re-renders every frame so `now` advances and the title scrolls.
-        self.gallery_marquee = gallery_active
-            && !reduce_motion
-            && !veil_hides_page
-            && window.is_visible()
-            && self.gallery.has_marquee();
-        if self.gallery_marquee {
+        // Any overflowing marquee (gallery baked titles or live text elements)
+        // shares the DWM-paced ticker: it re-renders every frame so `now` advances.
+        let marquee_overflow = self.marquee_activity.take();
+        self.marquee_active = marquee_overflow
+            || (gallery_active
+                && !reduce_motion
+                && !veil_hides_page
+                && window.is_visible()
+                && self.gallery.has_marquee());
+        if self.marquee_active {
             self.ensure_fx_ticker(cx);
         }
         let veil_layer = veil_frame
@@ -3896,6 +3932,7 @@ fn photo_summary_page(
     flips: &HashMap<String, FlipSettle>,
     drag_source: Option<String>,
     now: f64,
+    marquee: &MarqueeActivity,
 ) -> Div {
     let ink: Hsla = tokens.ink().into();
     let ink3: Hsla = tokens.ink3().into();
@@ -3931,6 +3968,7 @@ fn photo_summary_page(
                 view,
                 flip,
                 drag_source.as_deref() == Some(status.id.as_str()),
+                marquee,
             )
             .into_any_element()
         })
@@ -4423,6 +4461,7 @@ fn photo_summary_card(
     view: &Entity<MainView>,
     flip: (f32, f32),
     dragged: bool,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let ink: Hsla = tokens.ink().into();
     let ink2: Hsla = tokens.ink2().into();
@@ -4451,18 +4490,14 @@ fn photo_summary_card(
         .flex()
         .flex_col()
         .child(
-            div().child(
-                styled_text(
-                    model.to_owned(),
-                    typ.model,
-                    FontWeight::NORMAL,
-                    ink2,
-                    metrics,
-                    FONT_BODY,
-                    1.25,
-                )
-                .truncate(),
-            ),
+            div().child(marquee_text(
+                model.to_owned(),
+                TextSpec::new(FONT_BODY, typ.model, FontWeight::NORMAL).scaled(metrics),
+                ink2,
+                px(metrics.s(typ.content_w)),
+                1.25,
+                marquee,
+            )),
         )
         .child(
             div()
@@ -6412,6 +6447,7 @@ fn photo_devices_page(
     lotties: &HashMap<String, LottiePlay>,
     flips: &HashMap<String, FlipSettle>,
     now: f64,
+    marquee: &MarqueeActivity,
 ) -> Div {
     let page_h = page_height_design(window_size.1, metrics);
     let content_w = summary_content_width(window_size.0, metrics, snap.sidebar_w);
@@ -6504,6 +6540,7 @@ fn photo_devices_page(
                     trash_progress,
                     flip,
                     drag_source.as_deref() == Some(status.id.as_str()),
+                    marquee,
                 )
                 .into_any_element(),
             );
@@ -6597,6 +6634,7 @@ fn photo_device_card(
     trash_progress: f32,
     flip: (f32, f32),
     dragged: bool,
+    marquee: &MarqueeActivity,
 ) -> impl IntoElement {
     let ink: Hsla = tokens.ink().into();
     let ink2: Hsla = tokens.ink2().into();
@@ -6697,14 +6735,13 @@ fn photo_device_card(
                         view.begin_rename(rename_id.clone(), rename_label.clone(), window, cx)
                     });
                 })
-                .child(styled_text(
+                .child(marquee_text(
                     model.to_owned(),
-                    typ.model,
-                    FontWeight::NORMAL,
+                    TextSpec::new(FONT_BODY, typ.model, FontWeight::NORMAL).scaled(metrics),
                     ink2,
-                    metrics,
-                    FONT_BODY,
+                    px(metrics.s((typ.content_w - 72.0).max(60.0))),
                     1.25,
+                    marquee,
                 ))
                 .press_feedback(),
         );
@@ -7046,7 +7083,7 @@ fn photo_device_card(
         .w(px(metrics.s(card_w)))
         .h(px(metrics.s(card_h)))
         .when(dragged, |el| el.opacity(0.35))
-        .when(!snap.photo_editing, move |el| {
+        .when(!snap.photo_editing && !renaming, move |el| {
             el.on_drag(
                 DeviceDrag {
                     id: drag_card_id,
@@ -9873,7 +9910,7 @@ mod tests {
             "devices cards never use the overview breakpoint"
         );
         close(card.brand, 17.0);
-        close(card.model, 11.0);
+        close(card.model, 13.0);
         close(card.pct, 12.0);
         close(card.meta_label, 10.0);
         close(card.meta_value, 11.5);
@@ -9884,7 +9921,7 @@ mod tests {
 
         let wide = device_photo_typography(500.0);
         close(wide.brand, (500.0 * 0.86 - 3.0) * 0.064);
-        close(wide.model, (500.0 * 0.86 - 3.0) * 0.033);
+        close(wide.model, (500.0 * 0.86 - 3.0) * 0.036);
         close(wide.chip, (500.0 * 0.86 - 3.0) * 0.025);
         assert!(wide.model > card.model);
         assert!(device_photo_typography(0.0).brand >= 17.0);

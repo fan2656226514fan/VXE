@@ -1,7 +1,7 @@
 use super::super::{
-    BatteryStatus, Div, FONT_BODY, FONT_NUM, FontWeight, Hsla, Metrics, RingGaugeSpec, Snapshot,
-    TextSpec, Theme, Tokens, band_rgba, card_display, div, logic, photo_band_rgba, px, ring_gauge,
-    summary_figures_for, text_el,
+    BatteryStatus, Div, FONT_BODY, FONT_NUM, FontWeight, Hsla, MarqueeActivity, Metrics,
+    RingGaugeSpec, Snapshot, TextSpec, Theme, Tokens, band_rgba, card_display, div, logic,
+    marquee_text, photo_band_rgba, px, ring_gauge, summary_figures_for, text_el,
 };
 use super::motion::{ease, slots};
 use gpui::prelude::*;
@@ -26,6 +26,7 @@ fn detail(
     m: Metrics,
     tokens: &'static Tokens,
     paired: bool,
+    marquee: &MarqueeActivity,
 ) -> Div {
     let fields = card_display(status, snap.good, snap.warn);
     let model = display_name(status, snap);
@@ -72,13 +73,14 @@ fn detail(
                 .justify_center()
                 .gap(p(8.))
                 .child(
-                    text_el(
+                    div().max_w(p(240.)).truncate().child(marquee_text(
                         model,
                         TextSpec::new(FONT_BODY, title_size, FontWeight::MEDIUM).scaled(m),
                         ink,
-                    )
-                    .max_w(p(240.))
-                    .truncate(),
+                        p(240.),
+                        1.25,
+                        marquee,
+                    )),
                 )
                 .child(
                     chip()
@@ -110,6 +112,7 @@ pub(super) fn render(
     m: Metrics,
     tokens: &'static Tokens,
     position: f32,
+    marquee: &MarqueeActivity,
 ) -> Div {
     let stats = summary_figures_for(visible);
     let low_label = "最低电量".to_owned();
@@ -265,7 +268,7 @@ pub(super) fn render(
         if slot > 0 {
             info = info.child(div().w(px(1.)).h(p(46.)).bg(muted.opacity(0.16)));
         }
-        info = info.child(detail(&visible[index], snap, m, tokens, count == 2));
+        info = info.child(detail(&visible[index], snap, m, tokens, count == 2, marquee));
     }
     row = row.child(info);
     row

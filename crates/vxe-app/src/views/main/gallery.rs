@@ -4,9 +4,10 @@ mod readout;
 mod rotate;
 
 use super::{
-    BatteryStatus, FONT_BODY, LineIconName, MainView, Metrics, Snapshot, TextSpec, Theme, ThemeId,
-    band_tone_rgba, card_display, card_icon, now_ms, page_height_design, photo_band_rgba,
-    render_texture, statuses_for_display, summary_content_width, text_el, visible_ids,
+    BatteryStatus, FONT_BODY, LineIconName, MainView, MarqueeActivity, Metrics, Snapshot, TextSpec,
+    Theme, ThemeId, band_tone_rgba, card_display, card_icon, now_ms, page_height_design,
+    photo_band_rgba, render_texture, statuses_for_display, summary_content_width, text_el,
+    visible_ids,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -515,6 +516,7 @@ impl Gallery {
         size: (f32, f32),
         view: &Entity<MainView>,
         window: &mut Window,
+        marquee: &MarqueeActivity,
     ) -> AnyElement {
         let visible = statuses_for_display(&snap.statuses, &snap.display_summary);
         let n = visible.len();
@@ -626,6 +628,7 @@ impl Gallery {
                 m,
                 tokens,
                 self.motion.pos,
+                marquee,
             ));
         if n > slots(n) {
             let notice = self.notice_dir(now_ms());
