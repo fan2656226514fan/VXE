@@ -5489,7 +5489,7 @@ fn visible_statuses(statuses: &[BatteryStatus]) -> Vec<BatteryStatus> {
 }
 
 fn is_shown(status: &BatteryStatus, display: &str) -> bool {
-    display == "all" || status.state != BatteryState::Absent
+    display == "all" || logic::is_device_present(Some(&to_display(status)))
 }
 
 fn statuses_for_display(statuses: &[BatteryStatus], display: &str) -> Vec<BatteryStatus> {

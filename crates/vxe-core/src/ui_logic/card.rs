@@ -328,8 +328,18 @@ pub fn card_low(status: Option<&DeviceStatus>, good: f64, warn: f64) -> bool {
 /// 设备当前是否接在本机上（卡片是否该出现在列表里）。
 ///
 /// 只有明确 `absent` 才当作不存在；`sleep`/`error` 都保留；还没有状态时按在线处理。
+/// 例外：只枚举到接收器、没有电量/连接回包的设备（钛度 THS318 2.4G），没有真实读数时
+/// 视为未连接，避免"耳机没开但卡片还显示"。
 pub fn is_device_present(status: Option<&DeviceStatus>) -> bool {
-    !matches!(status.and_then(|s| s.state), Some(BatteryState::Absent))
+    let Some(status) = status else {
+        return true;
+    };
+    if no_battery_link(status)
+        && !(status.state == Some(BatteryState::Ok) && status.level.is_some())
+    {
+        return false;
+    }
+    !matches!(status.state, Some(BatteryState::Absent))
 }
 
 #[cfg(test)]
@@ -676,6 +686,14 @@ mod tests {
             is_device_present(Some(&DeviceStatus::default())),
             "脏数据保留"
         );
+
+        // 钛度 THS318 2.4G：只有接收器、无回包 → 视为未连接；有真实读数才保留。
+        let mut taidu = status(BatteryState::Sleep, None);
+        taidu.profile = "taidu-ths318-usb".to_owned();
+        assert!(!is_device_present(Some(&taidu)));
+        let mut taidu_ok = status(BatteryState::Ok, Some(50.0));
+        taidu_ok.profile = "taidu-ths318-usb".to_owned();
+        assert!(is_device_present(Some(&taidu_ok)));
     }
 
     #[test]
