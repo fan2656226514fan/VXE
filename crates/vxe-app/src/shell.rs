@@ -721,13 +721,17 @@ impl Shell {
         };
         let (x, y, w, h) = if let Some(anchor) = main_anchor {
             anchor.placement(width, height, (inset_w, inset_h))
+        } else if let Some(tray) = tray_bounds {
+            tray
         } else {
-            tray_bounds.unwrap_or((
-                target_x as i32,
-                target_y as i32,
-                target_w as i32,
-                target_h as i32,
-            ))
+            // `bounds` / `target_*` are GPUI logical pixels; `sync_resize`
+            // takes raw physical pixels. Without the monitor DPI conversion the
+            // created window is half size on high-DPI displays (e.g. 4K 200%),
+            // which also breaks `MainView`'s settled-viewport gate.
+            logical_to_physical_rect(
+                (target_x, target_y, target_w, target_h),
+                surface.scale_factor(),
+            )
         };
         surface.sync_resize(x, y, w + inset_w, h + inset_h);
         // WM_SIZE may run while GPUI's App is already borrowed.
@@ -1469,6 +1473,17 @@ fn centered_resize(rect: (i32, i32, i32, i32), width: i32, height: i32) -> (i32,
     (x, y, x + width, y + height)
 }
 
+/// Convert a logical-pixel window rect (GPUI / `initial_bounds`) into the
+/// physical-pixel rect expected by `Surface::sync_resize` / `move_resize`.
+fn logical_to_physical_rect(
+    (x, y, w, h): (f32, f32, f32, f32),
+    scale: f32,
+) -> (i32, i32, i32, i32) {
+    let scale = f64::from(scale);
+    let px = |value: f32| (f64::from(value) * scale).round() as i32;
+    (px(x), px(y), px(w), px(h))
+}
+
 #[derive(Clone, Copy)]
 struct MainAnchor {
     main: winutil::Rect,
@@ -1801,6 +1816,20 @@ mod tests {
         assert_eq!(
             centered_resize((544, 272, 1376, 848), 1200, 800),
             (360, 160, 1560, 960)
+        );
+    }
+
+    #[test]
+    fn centered_creation_rect_is_converted_to_physical_pixels() {
+        // 4K 200%: main window at ui_scale 1.25 is 1040×720 logical -> 2080×1440 physical.
+        assert_eq!(
+            logical_to_physical_rect((440.0, 180.0, 1040.0, 720.0), 2.0),
+            (880, 360, 2080, 1440)
+        );
+        // 100% displays keep the same numbers.
+        assert_eq!(
+            logical_to_physical_rect((416.0, 288.0, 832.0, 576.0), 1.0),
+            (416, 288, 832, 576)
         );
     }
 
