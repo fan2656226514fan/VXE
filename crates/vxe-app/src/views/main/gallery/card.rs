@@ -15,6 +15,16 @@ const W: f32 = 162.0;
 const H: f32 = 243.0;
 const PAD: f32 = 12.0;
 
+/// Full-width title artwork for cards whose title overflows 134 px: the gallery
+/// scrolls this strip horizontally inside the title box (marquee).
+pub(super) struct TitleStrip {
+    pub image: RgbaImage,
+    /// Natural text width in design pixels.
+    pub text_w: f32,
+    /// Blank gap between the two copies in the strip.
+    pub gap: f32,
+}
+
 /// Straight-alpha RGBA. Face includes 12 design pixels of shadow on every side.
 /// Origins locate the two-texel padded tiles in the unpadded card, before motion.
 pub(super) struct Layers {
@@ -26,6 +36,8 @@ pub(super) struct Layers {
     pub chip_origin: (f32, f32),
     /// Expanding ripple ring (1.6× orb ceiling), only when no device picture.
     pub ripple: Option<RgbaImage>,
+    /// Marquee title strip when the title is wider than the title box.
+    pub title: Option<TitleStrip>,
 }
 
 pub(super) fn render(
@@ -110,7 +122,12 @@ pub(super) fn compose(
     };
 
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
-    face.text(model, (14.0, 25.0), 134.0, 11.5, 400, main);
+    // 长标题不再压缩进 134px：改为全宽条带，由画廊在标题框内裁剪并水平滚动。
+    let title_w = glyphs(model, 11.5, 400, 4096.0, d).map(|mask| mask.width() as f32 / d);
+    let marquee = title_w.filter(|w| *w > 134.0);
+    if marquee.is_none() {
+        face.text(model, (14.0, 25.0), 134.0, 11.5, 400, main);
+    }
     if fields.usb_powered {
         // No battery: replace the battery glyph + percent row with a USB power label.
         face.text("USB 供电中", (14.0, 45.0), 134.0, 11.5, 500, main);
@@ -175,6 +192,24 @@ pub(super) fn compose(
     } else {
         (None, (0.0, 0.0))
     };
+    const TITLE_H: f32 = 18.0;
+    const TITLE_GAP: f32 = 28.0;
+    let title = marquee.map(|text_w| {
+        let strip_w = ((text_w * 2.0 + TITLE_GAP + 1.0) * d).ceil().max(1.0) as u32;
+        let strip_h = (TITLE_H * d).ceil().max(1.0) as u32;
+        let mut image = RgbaImage::from_pixel(strip_w, strip_h, Rgba([0, 0, 0, 0]));
+        if let Some(mask) = glyphs(model, 11.5, 400, text_w + 1.0, d) {
+            let y = (strip_h as i32 - mask.height() as i32) / 2;
+            blit_mask(&mut image, &mask, 0, y, main);
+            let second_x = ((text_w + TITLE_GAP) * d).round() as i32;
+            blit_mask(&mut image, &mask, second_x, y, main);
+        }
+        TitleStrip {
+            image,
+            text_w,
+            gap: TITLE_GAP,
+        }
+    });
     Layers {
         face: face.finish(dark),
         artwork,
@@ -183,6 +218,23 @@ pub(super) fn compose(
         link_origin,
         chip_origin,
         ripple,
+        title,
+    }
+}
+
+/// Composite a coverage mask onto `image` with straight-alpha `paint` blending.
+fn blit_mask(image: &mut RgbaImage, mask: &GrayImage, x: i32, y: i32, color: Rgba<u8>) {
+    for (i, j, p) in mask.enumerate_pixels() {
+        if p[0] == 0 {
+            continue;
+        }
+        let (px, py) = (x + i as i32, y + j as i32);
+        if px < 0 || py < 0 {
+            continue;
+        }
+        if let Some(pixel) = image.get_pixel_mut_checked(px as u32, py as u32) {
+            paint(pixel, color, f32::from(p[0]) / 255.0);
+        }
     }
 }
 

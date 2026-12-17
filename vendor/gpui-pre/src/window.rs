@@ -5691,6 +5691,74 @@ impl Window {
         Ok(())
     }
 
+    /// Draw a premultiplied sub-region of an image rotated about its center.
+    ///
+    /// `source` is the sampled region of the texture in image pixels. Used for
+    /// clipped scrolling text (marquee) without reallocating textures per frame.
+    #[cfg(target_os = "windows")]
+    pub fn paint_rotated_image_region(
+        &mut self,
+        rect: Bounds<Pixels>,
+        angle: f32,
+        data: &RenderImage,
+        source: Bounds<f32>,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let scaled = rect.scale(self.scale_factor());
+        let (sin, cos) = angle.sin_cos();
+        let w = scaled.size.width.0;
+        let h = scaled.size.height.0;
+        let half = point(
+            ScaledPixels((w * cos.abs() + h * sin.abs()) * 0.5),
+            ScaledPixels((h * cos.abs() + w * sin.abs()) * 0.5),
+        );
+        let center = scaled.center();
+        let bounds = Bounds::from_corners(center - half, center + half);
+        let content_mask = self.snapped_content_mask();
+        if !bounds.intersects(&content_mask.bounds) {
+            return Ok(());
+        }
+        let tile = self.image_tile(data, 0)?;
+        let tile_origin_x = tile.bounds.origin.x.0;
+        let tile_origin_y = tile.bounds.origin.y.0;
+        let tile_width = tile.bounds.size.width.0;
+        let tile_height = tile.bounds.size.height.0;
+        let x0 = (tile_origin_x + source.origin.x.round() as i32)
+            .clamp(tile_origin_x, tile_origin_x + tile_width);
+        let y0 = (tile_origin_y + source.origin.y.round() as i32)
+            .clamp(tile_origin_y, tile_origin_y + tile_height);
+        let x1 = (x0 + source.size.width.round().max(0.0) as i32)
+            .min(tile_origin_x + tile_width);
+        let y1 = (y0 + source.size.height.round().max(0.0) as i32)
+            .min(tile_origin_y + tile_height);
+        let sub_tile = AtlasTile {
+            bounds: Bounds {
+                origin: point(DevicePixels(x0), DevicePixels(y0)),
+                size: size(
+                    DevicePixels((x1 - x0).max(0)),
+                    DevicePixels((y1 - y0).max(0)),
+                ),
+            },
+            ..tile
+        };
+        let opacity = self.element_opacity();
+        self.next_frame.scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 0,
+            grayscale: false.into(),
+            bounds,
+            content_mask,
+            corner_radii: Default::default(),
+            tile: sub_tile,
+            opacity,
+            rotation_extent: [cos, sin, w, h],
+        });
+        Ok(())
+    }
+
     /// Paint a surface into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.

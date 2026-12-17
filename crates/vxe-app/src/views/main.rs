@@ -329,6 +329,10 @@ pub struct MainView {
     glider_anim: Option<GliderClock>,
     /// Active nav index as of the previous render.
     last_glider: Option<f32>,
+    /// Summary header 在线/全部 pill glider (same overshoot clock as the rail).
+    summary_glider: Option<GliderClock>,
+    /// Summary display index as of the previous render.
+    last_summary_glider: Option<f32>,
     /// `refreshing` as of the previous render (external refresh detection).
     refresh_seen: bool,
     /// The first render already happened (skip the startup read).
@@ -618,6 +622,8 @@ impl MainView {
             sidebar_hovered: false,
             glider_anim: None,
             last_glider: None,
+            summary_glider: None,
+            last_summary_glider: None,
             refresh_seen: false,
             painted: false,
             ready,
@@ -1132,6 +1138,13 @@ impl MainView {
                                 active = true;
                             } else {
                                 view.glider_anim = None;
+                            }
+                        }
+                        if view.summary_glider.is_some() {
+                            if view.summary_glider.is_some_and(|clock| clock.active(now)) {
+                                active = true;
+                            } else {
+                                view.summary_glider = None;
                             }
                         }
                         if !view.flip_settles.is_empty() {
@@ -2029,6 +2042,31 @@ impl Render for MainView {
             .glider_anim
             .map(|clock| clock.index(now))
             .unwrap_or(page_index);
+        let summary_index = if snap.display_summary == "all" {
+            1.0
+        } else {
+            0.0
+        };
+        if self.painted && freeze.is_none() {
+            if let Some(previous) = self.last_summary_glider
+                && previous != summary_index
+            {
+                self.summary_glider = Some(GliderClock {
+                    start_ms: now,
+                    from: previous,
+                    to: summary_index,
+                });
+                self.ensure_fx_ticker(cx);
+            }
+        }
+        self.last_summary_glider = Some(summary_index);
+        if self.summary_glider.is_some_and(|clock| !clock.active(now)) {
+            self.summary_glider = None;
+        }
+        let summary_glider = self
+            .summary_glider
+            .map(|clock| clock.index(now))
+            .unwrap_or(summary_index);
 
         let page_h = page_height_design(height, metrics);
         if gallery_active && !veil_hides_page && window.is_visible() {
@@ -2130,6 +2168,7 @@ impl Render for MainView {
             } else {
                 spin_deg
             },
+            summary_glider,
         );
         if snap.page == MainPage::Settings {
             let enabled = snap.hotkey_enabled;
@@ -3229,6 +3268,7 @@ fn header(
     sun_amount: f32,
     grid_scales: [f32; 9],
     spin_deg: f32,
+    summary_glider: f32,
 ) -> Div {
     let ink: Hsla = tokens.ink().into();
     let ink3: Hsla = tokens.ink3().into();
@@ -3413,6 +3453,7 @@ fn header(
                         &snap.display_summary,
                         style,
                         state,
+                        summary_glider,
                     )),
             )
         })
@@ -3595,11 +3636,13 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
 /// Compact 2/3-column switch shown in the header on the photo devices page.
 /// 总览页快捷切换：在线 / 全部（写入 `display_summary`）。
 ///
-/// 与顶栏按钮同高的玻璃胶囊，选中项用强调色实心胶囊突出。
+/// 与侧边栏导航同一套滑板动画（`GliderClock` / `EASE_NAV`，500ms 带回弹），
+/// 选中底板用浅一档的强调蓝。
 fn summary_display_toggle(
     selected: &str,
     style: ControlStyle,
     state: &Entity<AppState>,
+    glider: f32,
 ) -> impl IntoElement {
     let metrics = style.metrics;
     let tokens = style.tokens();
@@ -3607,8 +3650,21 @@ fn summary_display_toggle(
     let ink: Hsla = tokens.ink().into();
     let ink3: Hsla = tokens.ink3().into();
     let accent_fg: Hsla = tokens.accent_fg().into();
-    let hover_bg = tokens.color("card-hi");
+    let dark = tokens.theme() == ThemeId::Dark;
+    let plate_color: Hsla = lerp_color(
+        accent,
+        Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        },
+        if dark { 0.12 } else { 0.34 },
+    )
+    .into();
     let selected = selected.to_owned();
+    const SEG_W: f32 = 54.0;
+    const SEG_H: f32 = 26.0;
     let options: [(&'static str, &'static str); 2] = [("connected", "在线"), ("all", "全部")];
     let items: Vec<AnyElement> = options
         .into_iter()
@@ -3617,65 +3673,74 @@ fn summary_display_toggle(
             let active = selected == value;
             let state = state.clone();
             let selected_for_click = selected.clone();
-            let mut chip = div()
+            div()
                 .id(gpui::ElementId::named_usize("header-summary-display", index))
+                .relative()
                 .flex_none()
-                .h(px(metrics.s(28.0)))
-                .px(px(metrics.s(13.0)))
+                .w(px(metrics.s(SEG_W)))
+                .h(px(metrics.s(SEG_H)))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(metrics.s(9.0)))
                 .font_family(FONT_BODY)
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(metrics.font(12.5)))
                 .line_height(px(metrics.font(12.5)))
                 .whitespace_nowrap()
-                .cursor_pointer();
-            if active {
-                chip = chip
-                    .bg(solid_background(accent))
-                    .text_color(accent_fg)
-                    .shadow(vec![
-                        BoxShadow::new(
-                            px(0.0),
-                            px(metrics.s(2.0)),
-                            Hsla::from(Rgba {
-                                a: 0.38,
-                                ..accent
-                            }),
-                        )
-                        .blur_radius(px(metrics.s(8.0)))
-                        .spread_radius(px(metrics.s(-2.0))),
-                    ]);
-            } else {
-                chip = chip.text_color(ink3).hover(move |el| {
-                    el.bg(solid_background(hover_bg)).text_color(ink)
-                });
-            }
-            chip.on_click(move |_, _, cx| {
-                if selected_for_click != value {
-                    persist_store(&state, "display_summary", serde_json::json!(value), cx);
-                    println!("[main] display_summary -> {value}");
-                }
-            })
-            .child(label.to_owned())
-            .press_feedback()
-            .into_any_element()
+                .cursor_pointer()
+                .text_color(if active { accent_fg } else { ink3 })
+                .when(!active, |el| el.hover(move |el| el.text_color(ink)))
+                .on_click(move |_, _, cx| {
+                    if selected_for_click != value {
+                        persist_store(&state, "display_summary", serde_json::json!(value), cx);
+                        println!("[main] display_summary -> {value}");
+                    }
+                })
+                .child(label.to_owned())
+                .press_feedback()
+                .into_any_element()
         })
         .collect();
     div()
         .flex()
         .items_center()
-        .gap(style.px(2.0))
         .h(style.px(34.0))
         .p(style.px(3.0))
         .rounded(style.px(12.0))
+        .overflow_hidden()
         .border(style.px(1.0))
         .border_color(style.color("ctrl-line"))
         .bg(style.background("ctrl-bg", "card-hi"))
         .shadow(style.shadows("ctrl-shadow"))
-        .children(items)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .w(px(metrics.s(SEG_W * 2.0)))
+                .h(px(metrics.s(SEG_H)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(metrics.s(glider * SEG_W)))
+                        .top_0()
+                        .w(px(metrics.s(SEG_W)))
+                        .h(px(metrics.s(SEG_H)))
+                        .rounded(px(metrics.s(9.0)))
+                        .bg(solid_background(plate_color))
+                        .shadow(vec![
+                            BoxShadow::new(
+                                px(0.0),
+                                px(metrics.s(1.5)),
+                                Hsla::from(Rgba { a: 0.30, ..accent }),
+                            )
+                            .blur_radius(px(metrics.s(6.0)))
+                            .spread_radius(px(metrics.s(-1.0))),
+                        ]),
+                )
+                .children(items),
+        )
 }
 
 fn photo_columns_toggle(

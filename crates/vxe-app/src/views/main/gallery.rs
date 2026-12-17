@@ -54,6 +54,18 @@ fn build_layers(images: card::Layers, density: f32) -> Vec<Layer> {
     if let Some(ripple) = images.ripple {
         layers.push(Layer::new(ripple, (0., 0.), density, Part::Ripple));
     }
+    if let Some(title) = images.title {
+        layers.push(Layer::new(
+            title.image,
+            (14., 16.),
+            density,
+            Part::Title {
+                text_w: title.text_w,
+                gap: title.gap,
+                density,
+            },
+        ));
+    }
     layers
 }
 
@@ -151,12 +163,19 @@ enum Part {
     Chip,
     /// Static ripple-ring texture; painted separately with live scale/opacity.
     Ripple,
+    /// Wide marquee title texture; the visible 134×18 box samples a moving region.
+    Title {
+        text_w: f32,
+        gap: f32,
+        density: f32,
+    },
 }
 
 impl Layer {
     fn new(mut pixels: RgbaImage, origin: (f32, f32), density: f32, part: Part) -> Self {
         let size = match part {
             Part::Face => (186., 267.),
+            Part::Title { .. } => (134., 18.),
             _ => (
                 pixels.width() as f32 / density,
                 pixels.height() as f32 / density,
@@ -174,7 +193,7 @@ impl Layer {
     fn transform(&self, angle: f32, inset: f32) -> (f32, f32, f32) {
         let shift = match self.part {
             Part::Photo(tilt) => return (0., 0., angle + tilt),
-            Part::Face | Part::Ripple => 0.,
+            Part::Face | Part::Ripple | Part::Title { .. } => 0.,
             Part::Link => inset.max(0.),
             Part::Chip => inset.min(0.),
         };
@@ -188,6 +207,7 @@ impl Layer {
         origin: gpui::Point<gpui::Pixels>,
         m: Metrics,
         window: &mut Window,
+        now: f64,
     ) {
         let (x, y, angle) = self.transform(pose.angle, pose.inset);
         let (w, h) = self.size;
@@ -200,7 +220,29 @@ impl Layer {
                 ),
             gpui::size(px(w * scale), px(h * scale)),
         );
-        if let Err(err) = window.paint_rotated_image(rect, angle.to_radians(), &self.image) {
+        let result = if let Part::Title {
+            text_w,
+            gap,
+            density,
+        } = self.part
+        {
+            // Loop seamlessly: strip = text + gap + text.
+            const TITLE_SPEED: f32 = 22.0; // design px per second
+            let cycle = (text_w + gap).max(1.0);
+            let offset = if now > 0.0 {
+                (now as f32 / 1000.0 * TITLE_SPEED) % cycle
+            } else {
+                0.0
+            };
+            let source = gpui::Bounds::new(
+                gpui::point(offset * density, 0.0),
+                gpui::size(134.0 * density, 18.0 * density),
+            );
+            window.paint_rotated_image_region(rect, angle.to_radians(), &self.image, source)
+        } else {
+            window.paint_rotated_image(rect, angle.to_radians(), &self.image)
+        };
+        if let Err(err) = result {
             eprintln!("[gallery] {err}");
         }
     }
@@ -331,7 +373,8 @@ impl Gallery {
         }
         self.motion.tick(n, now);
         // Picture-less cards ripple continuously (same clock as the photo orb).
-        if !reduced && self.readings.iter().any(|r| r.source.is_none()) {
+        let marquee = self.has_marquee();
+        if !reduced && (self.readings.iter().any(|r| r.source.is_none()) || marquee) {
             window.request_animation_frame();
         }
         if self.motion.moving() {
@@ -363,12 +406,19 @@ impl Gallery {
 }
 
 impl Gallery {
+    fn has_marquee(&self) -> bool {
+        self.tiles
+            .values()
+            .any(|layers| layers.iter().any(|l| matches!(l.part, Part::Title { .. })))
+    }
+
     fn draw_card(
         &mut self,
         pose: Pose,
         status: &BatteryStatus,
         snap: &Snapshot,
         m: Metrics,
+        now: f64,
     ) -> AnyElement {
         let density = self.density.max(1.);
         let layers = self
@@ -400,7 +450,7 @@ impl Gallery {
                             if matches!(layer.part, Part::Ripple) {
                                 continue;
                             }
-                            layer.paint(pose, bounds.origin, m, window);
+                            layer.paint(pose, bounds.origin, m, window, now);
                         }
                     },
                 )
@@ -493,8 +543,12 @@ impl Gallery {
             .w_full()
             .h(p(466.))
             .overflow_hidden();
+        let now = if self.reduced { 0.0 } else { now_ms() };
         for pose in &poses {
-            deck = deck.child(self.draw_card(*pose, &visible[pose.index], snap, m));
+            deck = deck.child(self.draw_card(*pose, &visible[pose.index], snap, m, now));
+        }
+        if !self.reduced && self.has_marquee() {
+            window.request_animation_frame();
         }
         if n == 0 {
             deck = deck.flex().items_center().justify_center().child(text_el(
