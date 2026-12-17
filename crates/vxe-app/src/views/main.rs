@@ -3408,7 +3408,7 @@ fn header(
                     .occlude()
                     .absolute()
                     .left(style.px(78.0))
-                    .top(style.px(25.0))
+                    .top(style.px(21.0))
                     .child(summary_display_toggle(
                         &snap.display_summary,
                         style,
@@ -3594,89 +3594,83 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
 
 /// Compact 2/3-column switch shown in the header on the photo devices page.
 /// 总览页快捷切换：在线 / 全部（写入 `display_summary`）。
+///
+/// 与顶栏按钮同高的玻璃胶囊，选中项用强调色实心胶囊突出。
 fn summary_display_toggle(
     selected: &str,
     style: ControlStyle,
     state: &Entity<AppState>,
 ) -> impl IntoElement {
     let metrics = style.metrics;
-    let ink = style.color("ink");
-    let ink3 = style.color("ink-3");
+    let tokens = style.tokens();
+    let accent = tokens.accent();
+    let ink: Hsla = tokens.ink().into();
+    let ink3: Hsla = tokens.ink3().into();
+    let accent_fg: Hsla = tokens.accent_fg().into();
+    let hover_bg = tokens.color("card-hi");
     let selected = selected.to_owned();
-    let options: Vec<(&'static str, &'static str)> = vec![("connected", "在线"), ("all", "全部")];
+    let options: [(&'static str, &'static str); 2] = [("connected", "在线"), ("all", "全部")];
     let items: Vec<AnyElement> = options
         .into_iter()
         .enumerate()
         .map(|(index, (value, label))| {
             let active = selected == value;
-            let color: Hsla = if active {
-                Hsla::from(Rgba {
-                    r: 22.0 / 255.0,
-                    g: 24.0 / 255.0,
-                    b: 29.0 / 255.0,
-                    a: 1.0,
-                })
-            } else {
-                ink3
-            };
             let state = state.clone();
             let selected_for_click = selected.clone();
-            div()
+            let mut chip = div()
                 .id(gpui::ElementId::named_usize("header-summary-display", index))
                 .flex_none()
-                .h(px(metrics.s(22.0)))
-                .px(px(metrics.s(9.0)))
+                .h(px(metrics.s(28.0)))
+                .px(px(metrics.s(13.0)))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(metrics.s(7.0)))
-                .when(active, |el| {
-                    el.bg(solid_background(Rgba {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: 1.0,
-                    }))
-                    .shadow(vec![
-                        BoxShadow::new(
-                            px(0.0),
-                            px(metrics.s(1.0)),
-                            Hsla::from(Rgba {
-                                r: 20.0 / 255.0,
-                                g: 20.0 / 255.0,
-                                b: 45.0 / 255.0,
-                                a: 0.20,
-                            }),
-                        )
-                        .blur_radius(px(metrics.s(3.0))),
-                    ])
-                })
-                .text_color(color)
-                .cursor_pointer()
-                .when(!active, |el| el.hover(move |el| el.text_color(ink)))
-                .on_click(move |_, _, cx| {
-                    if selected_for_click != value {
-                        persist_store(&state, "display_summary", serde_json::json!(value), cx);
-                        println!("[main] display_summary -> {value}");
-                    }
-                })
+                .rounded(px(metrics.s(9.0)))
                 .font_family(FONT_BODY)
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(metrics.font(12.5)))
                 .line_height(px(metrics.font(12.5)))
                 .whitespace_nowrap()
-                .child(label.to_owned())
-                .press_feedback()
-                .into_any_element()
+                .cursor_pointer();
+            if active {
+                chip = chip
+                    .bg(solid_background(accent))
+                    .text_color(accent_fg)
+                    .shadow(vec![
+                        BoxShadow::new(
+                            px(0.0),
+                            px(metrics.s(2.0)),
+                            Hsla::from(Rgba {
+                                a: 0.38,
+                                ..accent
+                            }),
+                        )
+                        .blur_radius(px(metrics.s(8.0)))
+                        .spread_radius(px(metrics.s(-2.0))),
+                    ]);
+            } else {
+                chip = chip.text_color(ink3).hover(move |el| {
+                    el.bg(solid_background(hover_bg)).text_color(ink)
+                });
+            }
+            chip.on_click(move |_, _, cx| {
+                if selected_for_click != value {
+                    persist_store(&state, "display_summary", serde_json::json!(value), cx);
+                    println!("[main] display_summary -> {value}");
+                }
+            })
+            .child(label.to_owned())
+            .press_feedback()
+            .into_any_element()
         })
         .collect();
     div()
         .flex()
         .items_center()
         .gap(style.px(2.0))
-        .h(style.px(26.0))
-        .p(style.px(2.0))
-        .rounded(style.px(8.0))
+        .h(style.px(34.0))
+        .p(style.px(3.0))
+        .rounded(style.px(12.0))
         .border(style.px(1.0))
         .border_color(style.color("ctrl-line"))
         .bg(style.background("ctrl-bg", "card-hi"))
