@@ -1287,7 +1287,7 @@ impl MainView {
         println!("[main] rename start {id}");
     }
 
-    /// Commit the inline rename (Enter / field submit).
+    /// Commit the inline rename (Enter / ✓ button).
     fn commit_rename(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.rename_id.take() else {
             return;
@@ -1303,17 +1303,22 @@ impl MainView {
             .unwrap_or_default();
         if let Some(label) = normalized_label(&text, &current) {
             self.state.update(cx, |app, cx| {
+                // 卡片显示名 `card_name` 有值时优先于 `label`；改名必须一起写入，
+                // 否则界面仍显示旧的卡片名。同时递增 card_revision 让卡片重烘焙。
+                let has_card_name = app
+                    .devices
+                    .iter()
+                    .find(|device| device.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .and_then(|device| device.get("card_name"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| !name.trim().is_empty());
                 let mut fields = Map::new();
                 fields.insert("label".to_owned(), Value::String(label.clone()));
-                match app.store.update_device(&id, fields) {
-                    Ok(()) => {
-                        app.devices = app.store.devices().to_vec();
-                        if let Some(status) = app.statuses.iter_mut().find(|status| status.id == id)
-                        {
-                            status.label = label.clone();
-                        }
-                        println!("[main] rename {id} -> {label}");
-                    }
+                if has_card_name {
+                    fields.insert("card_name".to_owned(), Value::String(label.clone()));
+                }
+                match app.save_device_fields(&id, fields) {
+                    Ok(()) => println!("[main] rename {id} -> {label}"),
                     Err(error) => eprintln!("[main] rename {id} failed: {error}"),
                 }
                 cx.notify();
@@ -6315,7 +6320,7 @@ fn device_photo_typography(card_w: f32) -> PhotoTypography {
         content_w,
         brand: cq(6.4).clamp(17.0, 30.0),
         // Main-window overrides.
-        model: cq(3.3).clamp(11.0, 15.0),
+        model: cq(3.6).clamp(13.0, 17.0),
         pct: cq(3.3).clamp(12.0, 15.0),
         tag: cq(2.6).clamp(10.0, 11.5),
         meta_label: cq(2.6).clamp(10.0, 11.5),
@@ -6659,7 +6664,7 @@ fn photo_device_card(
     let delete_grace = PHOTO_DELETE_MS;
     let rename_view = view.clone();
     let rename_id = id.clone();
-    let rename_label = label.clone();
+    let rename_label = model.to_owned();
 
     // Header: model (rename target) / mini battery + percent.
     let mut top = div()
@@ -6667,13 +6672,15 @@ fn photo_device_card(
         .flex_none()
         .flex()
         .flex_col()
-        .pr(px(metrics.s(72.0)));
+        .pr(px(metrics.s(if renaming { 0.0 } else { 72.0 })));
     if renaming {
         top = top.child(inline_rename_editor(
             rename_field,
             &rename_view,
+            theme,
             metrics,
-            card_w - typ.pad_x * 2.0 - 72.0,
+            tokens,
+            card_w - typ.pad_x * 2.0,
         ));
     } else {
         top = top.child(
@@ -6822,7 +6829,10 @@ fn photo_device_card(
     let watermark_el = vertical_watermark(watermark, wm_size, metrics, wm_color);
 
     // Top-right controls: grip (idle) / delete + config (hover) / confirm pill.
-    let controls: AnyElement = if pending {
+    let controls: AnyElement = if renaming {
+        // Rename row takes the full content width (input + cancel/confirm).
+        div().into_any_element()
+    } else if pending {
         div()
             .id(gpui::ElementId::named_usize(
                 "device-photo-confirm",
@@ -7177,68 +7187,114 @@ fn photo_device_card(
         ))
 }
 
-/// Shared inline rename field with Esc-cancel.
+/// Shared inline rename editor: framed field with external cancel / confirm
+/// buttons, Esc cancels, Enter or ✓ commits.
 fn inline_rename_editor(
     field: &Entity<TextField>,
     view: &Entity<MainView>,
+    theme: &'static Theme,
     metrics: Metrics,
+    tokens: &'static Tokens,
     width: f32,
 ) -> Div {
+    let style = ControlStyle::new(*theme, metrics);
     let cancel_view = view.clone();
     let cancel_click = view.clone();
+    let ok_view = view.clone();
+    let ok_field = field.clone();
+    let close_ink: Hsla = tokens.ink2().into();
+    let ink: Hsla = tokens.ink().into();
+    let accent_rgba = tokens.accent();
+    let accent_fg: Hsla = tokens.accent_fg().into();
+    let button = 34.0;
+    let gap = 6.0;
+    let control_bg = style.background("ctrl-bg", "card-hi");
+    let control_shadow = style.shadows("ctrl-shadow");
+    let ctrl_line = tokens.color("ctrl-line");
+    let hover_bg = tokens.color("card-hi");
+    let hover_line = tokens.color("card-line-hover");
     div()
-        .w(px(metrics.s(width.max(80.0))))
-        .h(px(metrics.s(44.0)))
-        .relative()
+        .w(px(metrics.s(width.max(140.0))))
+        .h(px(metrics.s(38.0)))
+        .flex()
+        .items_center()
+        .gap(px(metrics.s(gap)))
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
                 let view = cancel_view.clone();
                 view.update(cx, |view, cx| view.cancel_rename(window, cx));
             }
         })
-        .child(field.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(metrics.s(34.0)))
+                .flex()
+                .items_center()
+                .child(field.clone()),
+        )
         .child(
             div()
                 .id("rename-cancel")
                 .occlude()
-                .absolute()
-                .right(px(metrics.s(5.0)))
-                .top(px(metrics.s(6.0)))
-                .size(px(metrics.s(28.0)))
-                .rounded_full()
+                .flex_none()
+                .size(px(metrics.s(button)))
+                .rounded(px(metrics.s(10.0)))
+                .border_1()
+                .border_color(ctrl_line)
+                .bg(control_bg.clone())
+                .shadow(control_shadow.clone())
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(Hsla::from(Rgba {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 0.78,
-                }))
-                .hover(|el| {
-                    el.bg(Hsla::from(Rgba {
-                        r: 0.90,
-                        g: 0.92,
-                        b: 0.96,
-                        a: 0.96,
-                    }))
+                .text_color(close_ink)
+                .hover(move |el| {
+                    el.bg(solid_background(hover_bg))
+                        .border_color(hover_line)
+                        .text_color(ink)
                 })
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    let view = cancel_click.clone();
-                    view.update(cx, |view, cx| view.cancel_rename(window, cx));
+                    cancel_click.update(cx, |view, cx| view.cancel_rename(window, cx));
                 })
-                .child(line_icon(
-                    LineIconName::Close,
-                    metrics.s(13.0),
-                    Hsla::from(Rgba {
-                        r: 0.30,
-                        g: 0.33,
-                        b: 0.40,
-                        a: 0.9,
-                    }),
-                )),
+                .child(line_icon(LineIconName::Close, metrics.s(15.0), close_ink))
+                .press_feedback(),
+        )
+        .child(
+            div()
+                .id("rename-confirm")
+                .occlude()
+                .flex_none()
+                .size(px(metrics.s(button)))
+                .rounded(px(metrics.s(10.0)))
+                .bg(solid_background(accent_rgba))
+                .shadow(vec![
+                    BoxShadow::new(
+                        px(0.0),
+                        px(metrics.s(2.0)),
+                        Hsla::from(Rgba {
+                            a: 0.34,
+                            ..accent_rgba
+                        }),
+                    )
+                    .blur_radius(px(metrics.s(8.0)))
+                    .spread_radius(px(metrics.s(-2.0))),
+                ])
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(accent_fg)
+                .hover(move |el| el.opacity(0.9))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let text = ok_field.read(cx).value(cx).to_string();
+                    ok_view.update(cx, |view, cx| view.commit_rename(text, window, cx));
+                })
+                .child(line_icon(LineIconName::Check, metrics.s(16.0), accent_fg))
+                .press_feedback(),
         )
 }
 
