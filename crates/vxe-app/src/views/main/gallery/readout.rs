@@ -1,22 +1,23 @@
 use super::super::{
     BatteryStatus, Div, FONT_BODY, FONT_NUM, FontWeight, Hsla, Metrics, RingGaugeSpec, Snapshot,
     TextSpec, Theme, Tokens, band_rgba, card_display, div, logic, photo_band_rgba, px, ring_gauge,
-    summary_figures_for, text_el, to_display,
+    summary_figures_for, text_el,
 };
 use super::motion::{ease, slots};
 use gpui::prelude::*;
 
-fn names(status: &BatteryStatus, snap: &Snapshot) -> (String, String) {
+fn display_name(status: &BatteryStatus, snap: &Snapshot) -> String {
     if let Some(card) = snap
         .photo_cards
         .as_ref()
         .and_then(|cards| cards.get(&status.id))
     {
-        return (card.draft.brand.clone(), card.draft.name.clone());
+        let name = card.draft.name.trim();
+        if !name.is_empty() {
+            return name.to_owned();
+        }
     }
-    let brand = logic::brand_of(&status.label);
-    let model = logic::name_of(&status.label, &brand);
-    (brand, model)
+    logic::name_of(&status.label, &logic::brand_of(&status.label))
 }
 
 fn detail(
@@ -27,7 +28,7 @@ fn detail(
     paired: bool,
 ) -> Div {
     let fields = card_display(status, snap.good, snap.warn);
-    let (brand, model) = names(status, snap);
+    let model = display_name(status, snap);
     let p = |v| px(m.s(v));
     let ink: Hsla = tokens.ink().into();
     let ink3: Hsla = tokens.ink3().into();
@@ -47,7 +48,7 @@ fn detail(
     if !fields.live && fields.level.is_some() && fields.chip.text != "缓存" {
         meta.push("缓存");
     }
-    let brand_size = if paired { 17.0 } else { 19.0 };
+    let title_size = if paired { 17.0 } else { 19.0 };
     let chip = || {
         div()
             .flex()
@@ -72,28 +73,13 @@ fn detail(
                 .gap(p(8.))
                 .child(
                     text_el(
-                        brand,
-                        TextSpec::new(FONT_BODY, brand_size, FontWeight::MEDIUM).scaled(m),
+                        model,
+                        TextSpec::new(FONT_BODY, title_size, FontWeight::MEDIUM).scaled(m),
                         ink,
                     )
-                    .max_w(p(120.))
+                    .max_w(p(240.))
                     .truncate(),
                 )
-                .when(!model.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .min_w(p(0.))
-                            .child(
-                                text_el(
-                                    model,
-                                    TextSpec::new(FONT_BODY, 12.0, FontWeight::NORMAL).scaled(m),
-                                    ink3,
-                                )
-                                .max_w(p(150.))
-                                .truncate(),
-                            ),
-                    )
-                })
                 .child(
                     chip()
                         .flex_none()
@@ -126,13 +112,7 @@ pub(super) fn render(
     position: f32,
 ) -> Div {
     let stats = summary_figures_for(visible);
-    let lowest = visible
-        .iter()
-        .find(|s| stats.min.is_some() && logic::level_of(&to_display(s)).level == stats.min);
-    let low_label = lowest.map_or_else(
-        || "最低电量".to_owned(),
-        |s| format!("最低电量 · {}", names(s, snap).0),
-    );
+    let low_label = "最低电量".to_owned();
     let p = |v| px(m.s(v));
     let ink: Hsla = tokens.ink().into();
     let muted: Hsla = tokens.ink3().into();

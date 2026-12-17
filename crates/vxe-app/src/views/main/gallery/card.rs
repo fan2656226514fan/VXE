@@ -109,16 +109,14 @@ pub(super) fn compose(
         None
     };
 
-    let brand = saved.map_or(fields.brand.as_str(), |a| a.brand.as_str());
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
-    face.text(brand, (14.0, 25.0), 134.0, 17.0, 400, main);
-    face.text(model, (14.0, 45.5), 134.0, 11.5, 400, main);
+    face.text(model, (14.0, 25.0), 134.0, 11.5, 400, main);
     let outline = ink(Rgba([100, 110, 124, 235]), tokens.ink3());
-    face.round_rect([14.0, 64.0, 19.0, 10.0], 2.6, outline, 1.0);
-    face.round_rect([33.0, 66.8, 1.8, 4.4], 0.8, outline, 0.0);
+    face.round_rect([14.0, 43.5, 19.0, 10.0], 2.6, outline, 1.0);
+    face.round_rect([33.0, 46.3, 1.8, 4.4], 0.8, outline, 0.0);
     if let Some(level) = fields.level.filter(|v| *v > 0.0) {
         face.round_rect(
-            [16.1, 66.2, 14.8 * level.min(100.0) / 100.0, 5.6],
+            [16.1, 45.7, 14.8 * level.min(100.0) / 100.0, 5.6],
             1.0,
             tone,
             0.0,
@@ -126,7 +124,7 @@ pub(super) fn compose(
     }
     face.text(
         &logic::percent(fields.level.map(f64::from)),
-        (38.0, 69.4),
+        (38.0, 48.9),
         90.0,
         12.5,
         600,
@@ -542,7 +540,6 @@ mod tests {
 
     fn fields() -> CardDisplay {
         CardDisplay {
-            brand: "罗技".into(),
             model: "G Pro X 2 鼠标".into(),
             level: Some(67.0),
             live: true,
@@ -585,8 +582,8 @@ mod tests {
             let image = sample(2.0, tokens).face;
             assert_eq!(image.dimensions(), (372, 534));
             let tone = Rgba([195, 106, 5, 255]);
-            assert_eq!(image[(66, 162)], tone, "battery fill");
-            assert_ne!(image[(82, 162)], tone, "unfilled battery");
+            assert_eq!(image[(66, 121)], tone, "battery fill");
+            assert_ne!(image[(82, 121)], tone, "unfilled battery");
             assert_eq!(image[(186, 304)], tone, "lightning bolt");
         }
     }
@@ -596,7 +593,7 @@ mod tests {
         for (tokens, ink) in [(Tokens::light(), 0), (Tokens::dark(), 255)] {
             let layers = sample(2., tokens);
             let has_ink = |p: &Rgba<u8>| p[3] > 200 && p.0[..3] == [ink; 3];
-            for (x, y, w, h) in [(52, 50, 120, 48), (52, 103, 200, 36), (106, 150, 90, 35)] {
+            for (x, y, w, h) in [(52, 70, 200, 36), (106, 112, 90, 35)] {
                 let area = imageops::crop_imm(&layers.face, x, y, w, h).to_image();
                 assert!(area.pixels().any(has_ink), "{ink} at ({x},{y})");
             }
@@ -623,9 +620,8 @@ mod tests {
                 .pixels()
                 .any(|p| p[0] < threshold)
         };
-        assert!(has_ink(52, 50, 120, 48, 100), "brand");
-        assert!(has_ink(52, 103, 200, 36, 140), "model");
-        assert!(has_ink(106, 150, 90, 35, 100), "percentage");
+        assert!(has_ink(52, 70, 200, 36, 140), "model");
+        assert!(has_ink(106, 112, 90, 35, 100), "percentage");
         assert!(has_ink(300, 170, 40, 190, 240), "watermark");
     }
 

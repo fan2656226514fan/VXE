@@ -4207,7 +4207,6 @@ fn photo_summary_card(
         .photo_cards
         .as_ref()
         .and_then(|cards| cards.get(&status.id));
-    let brand = appearance.map_or(fields.brand.as_str(), |a| a.draft.brand.as_str());
     let model = appearance.map_or(fields.model.as_str(), |a| a.draft.name.as_str());
     let watermark =
         appearance.map_or_else(|| card_icon(status).watermark(), |a| a.draft.wm.as_str());
@@ -4224,19 +4223,7 @@ fn photo_summary_card(
         .flex()
         .flex_col()
         .child(
-            styled_text(
-                brand.to_owned(),
-                typ.brand,
-                FontWeight::MEDIUM,
-                ink,
-                metrics,
-                FONT_BODY,
-                1.15,
-            )
-            .truncate(),
-        )
-        .child(
-            div().mt(px(metrics.s(typ.gap_model))).child(
+            div().child(
                 styled_text(
                     model.to_owned(),
                     typ.model,
@@ -4363,7 +4350,6 @@ fn photo_summary_card(
         card_h,
         typ,
         appearance: appearance.clone(),
-        brand: brand.to_owned().into(),
         model: model.to_owned().into(),
         wm: watermark.to_owned().into(),
         pct: pct_text.clone().into(),
@@ -5445,8 +5431,6 @@ struct CardDisplay {
     live: bool,
     /// Connection chip text (device link, else `2.4G`).
     link: String,
-    /// Brand name (first word of the label).
-    brand: String,
     /// Model name (label without the brand prefix).
     model: String,
     /// Hardware identifier (`VID:PID`, XInput slot or the device id).
@@ -5474,7 +5458,6 @@ fn card_display(status: &BatteryStatus, good: i32, warn: i32) -> CardDisplay {
         level: readout.level.map(|value| value as f32),
         live: readout.live,
         link: logic::card_link(&config, Some(&display)),
-        brand: logic::brand_of(&status.label),
         model: logic::name_of(&status.label, &logic::brand_of(&status.label)),
         ident: card_ident(status),
         power: logic::card_power(Some(&display)),
@@ -5654,7 +5637,6 @@ struct PhotoGhost {
     card_h: f32,
     typ: PhotoTypography,
     appearance: PhotoCardAppearance,
-    brand: SharedString,
     model: SharedString,
     wm: SharedString,
     pct: SharedString,
@@ -5740,16 +5722,7 @@ impl PhotoGhost {
                     .pb(px(m.s(typ.pad_bottom)))
                     .flex()
                     .flex_col()
-                    .child(styled_text(
-                        self.brand.clone(),
-                        typ.brand,
-                        FontWeight::SEMIBOLD,
-                        self.ink,
-                        m,
-                        FONT_BODY,
-                        1.05,
-                    ))
-                    .child(div().mt(px(m.s(typ.gap_model))).child(styled_text(
+                    .child(div().child(styled_text(
                         self.model.clone(),
                         typ.model,
                         FontWeight::NORMAL,
@@ -6331,7 +6304,6 @@ fn photo_device_card(
         .photo_cards
         .as_ref()
         .and_then(|cards| cards.get(&status.id));
-    let brand = appearance.map_or(fields.brand.as_str(), |a| a.draft.brand.as_str());
     let model = appearance.map_or(fields.model.as_str(), |a| a.draft.name.as_str());
     let watermark =
         appearance.map_or_else(|| card_icon(status).watermark(), |a| a.draft.wm.as_str());
@@ -6348,7 +6320,6 @@ fn photo_device_card(
         card_h,
         typ,
         appearance: appearance.clone(),
-        brand: brand.to_owned().into(),
         model: model.to_owned().into(),
         wm: watermark.to_owned().into(),
         pct: pct_text.clone().into(),
@@ -6388,40 +6359,23 @@ fn photo_device_card(
     let rename_id = id.clone();
     let rename_label = label.clone();
 
-    // Header: brand / model (rename target) / mini battery + percent.
+    // Header: model (rename target) / mini battery + percent.
     let mut top = div()
         .relative()
         .flex_none()
         .flex()
         .flex_col()
-        .pr(px(metrics.s(72.0)))
-        .child(
-            styled_text(
-                brand.to_owned(),
-                typ.brand,
-                FontWeight::MEDIUM,
-                ink,
-                metrics,
-                FONT_BODY,
-                1.15,
-            )
-            .truncate(),
-        );
+        .pr(px(metrics.s(72.0)));
     if renaming {
-        top = top.child(
-            div()
-                .mt(px(metrics.s(typ.gap_model)))
-                .child(inline_rename_editor(
-                    rename_field,
-                    &rename_view,
-                    metrics,
-                    card_w - typ.pad_x * 2.0 - 72.0,
-                )),
-        );
+        top = top.child(inline_rename_editor(
+            rename_field,
+            &rename_view,
+            metrics,
+            card_w - typ.pad_x * 2.0 - 72.0,
+        ));
     } else {
         top = top.child(
             div()
-                .mt(px(metrics.s(typ.gap_model)))
                 .id(gpui::ElementId::named_usize(
                     "device-photo-name",
                     stable_hash(&id),
@@ -9318,7 +9272,6 @@ mod tests {
                 text: "充电中"
             }
         );
-        assert_eq!(fields.brand, "星岚");
         assert_eq!(fields.model, "a 测试设备");
 
         // Sleeping device: cached reading, warn chip, below the warn threshold.
