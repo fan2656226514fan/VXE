@@ -1056,26 +1056,41 @@ impl Render for InspectorView {
                 }
                 let selected = product_images::selected_variant(dev, product).id;
                 let chosen_custom = self.draft.has_image;
-                let mut chips = div().w_full().flex().flex_wrap().items_center().gap(px(metrics.s(8.0)));
+                let count = product.variants.len();
+                // 按数量排成均匀网格：1 个一行、2 个两列、3 个三列、4 个 2×2、5 个以上 3 列。
+                let cols = match count {
+                    0 | 1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 2,
+                    _ => 3,
+                };
+                let gap = 8.0_f32;
+                let available = INSPECTOR_WIDTH - 44.0;
+                let cell_w = ((available - gap * (cols as f32 - 1.0)) / cols as f32).max(48.0);
+                let mut chips = div().w_full().flex().flex_wrap().items_center().gap(px(metrics.s(gap)));
                 for variant in product.variants {
                     let click_entity = entity.clone();
                     let active = !chosen_custom && variant.id == selected;
-                    chips = chips.child(pill_button_fill(
-                        format!("inspector-color-{}", variant.id),
-                        variant.name,
-                        if active {
-                            PillButtonVariant::Primary
-                        } else {
-                            PillButtonVariant::Soft
-                        },
-                        ButtonSize::Sm,
-                        None,
-                        false,
-                        move |_, _, cx| {
-                            click_entity.update(cx, |view, cx| view.select_color(variant.id, cx));
-                        },
-                        style,
-                    ));
+                    chips = chips.child(
+                        div().w(px(metrics.s(cell_w))).child(pill_button_fill(
+                            format!("inspector-color-{}", variant.id),
+                            variant.name,
+                            if active {
+                                PillButtonVariant::Primary
+                            } else {
+                                PillButtonVariant::Soft
+                            },
+                            ButtonSize::Sm,
+                            None,
+                            false,
+                            move |_, _, cx| {
+                                click_entity
+                                    .update(cx, |view, cx| view.select_color(variant.id, cx));
+                            },
+                            style,
+                        )),
+                    );
                 }
                 Some(
                     div()

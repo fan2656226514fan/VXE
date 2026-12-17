@@ -1858,9 +1858,7 @@ impl Render for AddView {
             self.menu_ticker = true;
             cx.spawn(async move |view, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
+                    cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                     let Ok(keep) = view.update(cx, |view, cx| {
                         let now = now_ms();
                         view.menu_play.set_target(view.picker.is_some(), now);

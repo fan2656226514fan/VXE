@@ -254,9 +254,7 @@ impl Render for PanelView {
                             entity.update(app, |_, cx| cx.notify());
                         })
                         .ok();
-                        cx.background_executor()
-                            .timer(Duration::from_millis(16))
-                            .await;
+                        cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                     } else {
                         cx.background_executor()
                             .timer(Duration::from_millis(150))

@@ -111,9 +111,7 @@ pub fn start_ticker(cx: &mut App, state: &Entity<AppState>) {
     let state = state.clone();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
+            cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
             let active = cx.update(|cx| {
                 let (frames, active) = state.update(cx, |app, _| {
                     let frames = app.window_motion.clone();

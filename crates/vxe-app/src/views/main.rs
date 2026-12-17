@@ -1061,9 +1061,7 @@ impl MainView {
         self.fx_ticker = true;
         cx.spawn(async move |view, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
+                cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                 let still = view
                     .update(cx, |view, cx| {
                         let now = now_ms();
@@ -1467,9 +1465,7 @@ impl MainView {
         let key = key.to_owned();
         cx.spawn(async move |view, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
+                cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                 let Ok(animating) = view.update(cx, |view, cx| {
                     let now = now_ms();
                     cx.notify();
@@ -1881,9 +1877,7 @@ impl Render for MainView {
             self.anim_ticker = true;
             cx.spawn_in(window, async move |weak, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
+                    cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                     let active = cx
                         .update(|window, app| {
                             weak.update(app, |view, cx| {

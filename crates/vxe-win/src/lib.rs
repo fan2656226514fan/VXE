@@ -31,6 +31,7 @@ pub mod serial;
 pub mod single_instance;
 pub mod sound;
 pub mod tray;
+pub mod vsync;
 pub mod wgi;
 pub mod window_icon;
 pub mod winutil;
