@@ -194,6 +194,8 @@ pub struct DiscoveredDevice {
     pub hit: bool,
     pub level: Option<u8>,
     pub charging: bool,
+    /// 型号标记了自动加入：扫描到在线即可写入设备列表。
+    pub auto_add: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -543,6 +545,7 @@ fn scan_with_tables(
             hit: true,
             level: None,
             charging: false,
+            auto_add: chosen_model.is_some_and(|model| model.auto_add),
         });
     }
 
@@ -577,6 +580,7 @@ fn scan_with_tables(
             hit: true,
             level: Some(device.level),
             charging: device.charging,
+            auto_add: false,
         });
     }
 
@@ -604,6 +608,7 @@ fn scan_with_tables(
             hit: true,
             level: Some(device.level),
             charging: false,
+            auto_add: false,
         });
     }
 
@@ -946,6 +951,7 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
         hit: false,
         level: None,
         charging: false,
+        auto_add: false,
     };
 
     // 手柄：身份键是槽位，read_one 按 dev.pid 解析。

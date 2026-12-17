@@ -39,7 +39,7 @@
     "label": "盖世小鸡 GameSir T4n Lite 手柄（USB / 2.4G）",
     "vendor": "盖世小鸡 GameSir",
     "icon": "gamepad",
-    "link": "2.4G",
+    "link": "USB",
     "profile": "gamesir-t4n-a5",
     "known_ids": [
       {
@@ -59,6 +59,7 @@
       }
     ],
     "products": [],
-    "keywords": "GameSir T4n Lite Nova Lite 手柄 USB 2.4G"
+    "keywords": "GameSir T4n Lite Nova Lite 手柄 USB 2.4G",
+    "auto_add": true
   }
 }

@@ -454,7 +454,9 @@ impl AppState {
     fn from_store(store: Store) -> Self {
         let devices = store.devices().to_vec();
         let last_levels = last_levels(&store);
-        let statuses = crate::services::refresh::pseudo_statuses(&devices, &last_levels);
+        let statuses = crate::services::refresh::prefer_active_connection(
+            crate::services::refresh::pseudo_statuses(&devices, &last_levels),
+        );
         let theme = match store.ui_theme() {
             UiTheme::Light => ThemeId::Light,
             UiTheme::Dark => ThemeId::Dark,
@@ -883,7 +885,72 @@ impl AppState {
         self.card_revision = self.card_revision.wrapping_add(1);
         self.devices = self.store.devices().to_vec();
         let levels = last_levels(&self.store);
-        self.statuses = crate::services::refresh::pseudo_statuses(&self.devices, &levels);
+        self.statuses = crate::services::refresh::prefer_active_connection(
+            crate::services::refresh::pseudo_statuses(&self.devices, &levels),
+        );
+    }
+
+    /// 插上带 `auto_add` 标记的已知型号（GameSir T4n Lite USB 手柄）时自动加入
+    /// 设备列表，不用手动去“添加设备”。
+    ///
+    /// 已配置过该型号就不再扫描；未插线时也直接返回，保持刷新/悬停响应速度。
+    fn ensure_auto_devices(&mut self) {
+        // 单元测试用临时配置，不应把本机真实硬件写进测试配置。
+        if cfg!(test) {
+            return;
+        }
+        const GAMESIR_T4N_MODEL: &str = "gamesir-t4n-lite-a5";
+        if self
+            .devices
+            .iter()
+            .any(|dev| dev.get("model").and_then(Value::as_str) == Some(GAMESIR_T4N_MODEL))
+        {
+            return;
+        }
+        let present = vxe_win::hid::list_hid_basic(true).iter().any(|device| {
+            (device.vid.eq_ignore_ascii_case("3537")
+                && (device.pid.eq_ignore_ascii_case("1040")
+                    || device.pid.eq_ignore_ascii_case("1041")))
+                || (device.vid.eq_ignore_ascii_case("045E") && device.pid.eq_ignore_ascii_case("028E"))
+        });
+        if !present {
+            return;
+        }
+        let dirs = crate::services::refresh::profile_dirs();
+        let known: Vec<vxe_core::battery::DeviceSpec> = self
+            .devices
+            .iter()
+            .map(vxe_core::battery::DeviceSpec::from_json)
+            .collect();
+        let mut added = false;
+        for device in vxe_win::discover::scan(&dirs, &known) {
+            if !device.auto_add {
+                continue;
+            }
+            let exists = self
+                .devices
+                .iter()
+                .any(|dev| dev.get("id").and_then(Value::as_str) == Some(device.id.as_str()));
+            let model_exists = !device.model.is_empty()
+                && self
+                    .devices
+                    .iter()
+                    .any(|dev| dev.get("model").and_then(Value::as_str) == Some(device.model.as_str()));
+            if exists || model_exists {
+                continue;
+            }
+            let mut value = vxe_win::discover::to_device_value(&device);
+            if let Some(map) = value.as_object_mut() {
+                // USB 手柄换口后 HID 实例会变：不绑定端口实例，只按 VID/PID/协议读取。
+                map.insert("instance".to_owned(), Value::from(""));
+            }
+            if self.store.add_device(value).is_ok() {
+                added = true;
+            }
+        }
+        if added {
+            self.reload_devices();
+        }
     }
 
     /// Start a real device refresh on a worker thread.
@@ -897,6 +964,7 @@ impl AppState {
         if self.refresh_rx.is_some() {
             return false;
         }
+        self.ensure_auto_devices();
         let devices = self.devices.clone();
         let hub = Arc::clone(&self.passive);
         let (sender, receiver) = mpsc::channel();
@@ -962,7 +1030,7 @@ impl AppState {
             }
         }
         sync_device_appearance(&self.devices, &mut statuses);
-        self.statuses = statuses;
+        self.statuses = crate::services::refresh::prefer_active_connection(statuses);
         self.refreshing = false;
         self.last_refresh = Some(now_stamp());
         self.process_alerts_after_refresh();

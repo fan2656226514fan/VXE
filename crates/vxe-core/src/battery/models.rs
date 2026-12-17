@@ -36,6 +36,9 @@ pub struct Model {
     pub products: Vec<String>,
     #[serde(default)]
     pub keywords: String,
+    /// 扫描发现该型号在线时自动加入设备列表（无需手动“添加设备”）。
+    #[serde(default)]
+    pub auto_add: bool,
 }
 
 /// 添加窗下拉用的轻量选项。
@@ -2152,6 +2155,7 @@ fn synthetic(profile: &Profile) -> Model {
         model_code: profile.model_code,
         products: Vec::new(),
         keywords: profile.keywords.clone(),
+        auto_add: false,
     }
 }
 

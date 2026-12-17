@@ -1314,6 +1314,7 @@ impl AddView {
             hit: true,
             level: probe.level,
             charging: probe.charging,
+            auto_add: false,
         });
     }
 
@@ -3085,6 +3086,7 @@ mod tests {
             hit: true,
             level: None,
             charging: false,
+            auto_add: false,
         }
     }
 

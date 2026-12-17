@@ -542,6 +542,39 @@ fn level_from_value(value: &Value) -> Option<u8> {
         .map(|number| number.round().clamp(0.0, 100.0) as u8)
 }
 
+/// 同一手柄多种连接方式只显示当前在用的那一张卡。
+///
+/// GameSir T4n Lite：USB 有线卡（A5 协议）在线时隐藏蓝牙 GATT 卡；USB 不在线时
+/// 隐藏 USB 卡、继续显示蓝牙卡。两张卡同时配置时才生效，其他设备原样返回。
+pub fn prefer_active_connection(statuses: Vec<DeviceStatus>) -> Vec<DeviceStatus> {
+    let is_usb = |status: &DeviceStatus| {
+        status.profile.eq_ignore_ascii_case("gamesir-t4n-a5")
+            || (status.vid.eq_ignore_ascii_case("3537") && status.pid.eq_ignore_ascii_case("1040"))
+    };
+    let is_bt = |status: &DeviceStatus| {
+        status.profile.eq_ignore_ascii_case("gatt") && {
+            let label = status.label.to_lowercase();
+            label.contains("t4n") || label.contains("gamesir") || label.contains("盖世小鸡")
+        }
+    };
+    if !(statuses.iter().any(is_bt) && statuses.iter().any(is_usb)) {
+        return statuses;
+    }
+    let usb_online = statuses
+        .iter()
+        .any(|status| is_usb(status) && status.state == BatteryState::Ok);
+    statuses
+        .into_iter()
+        .filter(|status| {
+            if usb_online {
+                !is_bt(status)
+            } else {
+                !is_usb(status)
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +692,50 @@ mod tests {
     #[test]
     fn empty_input_is_empty_output() {
         assert!(pseudo_statuses(&[], &Map::new()).is_empty());
+    }
+
+    #[test]
+    fn prefer_active_connection_switches_between_usb_and_bluetooth_gamepad() {
+        let usb = |state| {
+            let mut s = status("usb", state, Some(92), None);
+            s.profile = "gamesir-t4n-a5".into();
+            s.vid = "3537".into();
+            s.pid = "1040".into();
+            s
+        };
+        let bt = |state| {
+            let mut s = status("bt", state, Some(92), None);
+            s.profile = "gatt".into();
+            s.label = "GameSir T4n Lite 手柄".into();
+            s
+        };
+        let other = |state| status("mouse", state, Some(50), None);
+
+        // USB 在线：隐藏蓝牙卡，保留其他设备。
+        let shown = prefer_active_connection(vec![
+            usb(BatteryState::Ok),
+            bt(BatteryState::Absent),
+            other(BatteryState::Ok),
+        ]);
+        let ids: Vec<_> = shown.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["usb", "mouse"]);
+
+        // USB 不在线：隐藏 USB 卡，回到蓝牙卡。
+        let shown = prefer_active_connection(vec![
+            usb(BatteryState::Absent),
+            bt(BatteryState::Ok),
+            other(BatteryState::Ok),
+        ]);
+        let ids: Vec<_> = shown.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["bt", "mouse"]);
+
+        // 两者都不在线时只留蓝牙卡；没有蓝牙卡时 USB 卡照常显示。
+        let shown =
+            prefer_active_connection(vec![usb(BatteryState::Absent), bt(BatteryState::Absent)]);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "bt");
+        let shown = prefer_active_connection(vec![usb(BatteryState::Absent)]);
+        assert_eq!(shown.len(), 1);
     }
 
     #[test]
