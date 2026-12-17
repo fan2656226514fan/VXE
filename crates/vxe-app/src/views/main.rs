@@ -6343,7 +6343,6 @@ fn photo_device_card(
     let id = status.id.clone();
     let label = status.label.clone();
     let pct_text = logic::percent(level.map(f64::from));
-    let grip_bg = grip_background();
     let ghost: Option<PhotoGhost> = appearance.map(|appearance| PhotoGhost {
         card_w,
         card_h,
@@ -6703,53 +6702,44 @@ fn photo_device_card(
             )
             .into_any_element()
     } else {
-        let grip_view = view.clone();
-        let grip_id = id.clone();
-        let drag_start_view = drag_view.clone();
-        let drag_id = drag_source;
-        let drag_label = label.clone();
-        div()
+        // Normal mode: the top-right control opens 卡片设置 (click); the card body
+        // itself carries the drag-to-reorder gesture.
+        let cfg_hover_view = view.clone();
+        let cfg_hover_id = id.clone();
+        let cfg_click_id = id.clone();
+        let cfg_key = format!("cfg-{id}");
+        let cfg_hidden = snap.active_config.as_ref() == Some(&cfg_key);
+        let control = div()
             .id(gpui::ElementId::named_usize(
-                "device-photo-grip",
+                "device-photo-config",
                 stable_hash(&id),
             ))
             .absolute()
             .top(px(metrics.s(9.0)))
             .right(px(metrics.s(9.0)))
-            .size(px(metrics.s(22.0)))
-            .rounded(px(metrics.s(7.0)))
-            .bg(grip_bg)
+            .size(px(metrics.s(24.0)))
+            .rounded(px(metrics.s(8.0)))
+            .border_1()
+            .border_color(tokens.color("card-line"))
+            .bg(tokens.color("card"))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
             .hover(move |el| {
-                el.bg(Hsla::from(Rgba {
-                    r: 0.498,
-                    g: 0.498,
-                    b: 0.498,
-                    a: 0.28,
-                }))
+                el.bg(tokens.accent()).text_color(tokens.color("accent-fg"))
             })
-            .on_hover(move |hovered, _, cx| notify_hover(&grip_view, &grip_id, *hovered, cx))
-            .on_drag(
-                DeviceDrag {
-                    id: drag_id,
-                    label: drag_label,
-                },
-                move |payload, _, _, cx| {
-                    drag_start_view.update(cx, |view, cx| {
-                        view.drag_source = Some(payload.id.clone());
-                        view.ensure_fx_ticker(cx);
-                        cx.notify();
-                    });
-                    let label: SharedString = payload.label.clone().into();
-                    let photo = ghost_for_drag.clone();
-                    cx.new(move |_| DragGhost { label, photo })
-                },
-            )
-            .child(line_icon(LineIconName::Move, metrics.s(15.0), ink3))
-            .into_any_element()
+            .on_hover(move |hovered, _, cx| notify_hover(&cfg_hover_view, &cfg_hover_id, *hovered, cx))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                Triggers::open(cx, format!("cfg-{cfg_click_id}"));
+            })
+            .child(line_icon(LineIconName::Sliders, metrics.s(13.0), tokens.ink2()));
+        if cfg_hidden {
+            control.invisible().into_any_element()
+        } else {
+            control.into_any_element()
+        }
     };
 
     let inspector_id = id.clone();
@@ -6762,6 +6752,10 @@ fn photo_device_card(
     let card_drag_target = move_target;
     let card_drop_view = drop_view;
     let card_drop_target = drop_target;
+    let drag_card_view = drag_view.clone();
+    let drag_card_id = drag_source;
+    let drag_card_label = label.clone();
+    let drag_card_ghost = ghost_for_drag.clone();
     div()
         .id(card_id)
         .flex_none()
@@ -6771,6 +6765,24 @@ fn photo_device_card(
         .w(px(metrics.s(card_w)))
         .h(px(metrics.s(card_h)))
         .when(dragged, |el| el.opacity(0.35))
+        .when(!snap.photo_editing, move |el| {
+            el.on_drag(
+                DeviceDrag {
+                    id: drag_card_id,
+                    label: drag_card_label,
+                },
+                move |payload, _, _, cx| {
+                    drag_card_view.update(cx, |view, cx| {
+                        view.drag_source = Some(payload.id.clone());
+                        view.ensure_fx_ticker(cx);
+                        cx.notify();
+                    });
+                    let label: SharedString = payload.label.clone().into();
+                    let photo = drag_card_ghost.clone();
+                    cx.new(move |_| DragGhost { label, photo })
+                },
+            )
+        })
         .when(
             snap.photo_editing
                 && snap
