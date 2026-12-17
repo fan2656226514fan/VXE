@@ -33,7 +33,7 @@
 | 焦点画廊 | 弧形排布、焦点放大读出；未配图片的卡片显示闪电扩散环；悬停暂停轮播 |
 | 设备管理 | 手动扫描添加、协议与型号选择、接收器实例绑定、试读验证、命名 / 图标 / 竖排文字、拖拽排序、重复添加拦截；支持多台勾选批量添加，每台单独记住所选型号；出厂设备列表为空 |
 | 卡片设置 | 每设备独立：图片大小 / 位置 / 旋转 / 投影 / 光晕、显示字段、竖排文字、三档电量配色（跟随全局或单独覆盖） |
-| 协议库 | 内置 191 条厂商协议、80 个品牌分组、653 个唯一 VID:PID；支持外置 JSON 覆盖与未知 HID 自动探测 |
+| 协议库 | 内置 194 条厂商协议、80 个品牌分组、653 个唯一 VID:PID；支持外置 JSON 覆盖与未知 HID 自动探测 |
 | 低电量提醒 | 约 6 秒成就式弹窗 + 提示音，或托盘图标红色闪烁，或两者同时；可设重复提醒间隔 |
 | 界面与主题 | 实物照片卡片 / 焦点画廊两种总览；浅色 / 深色、跟随系统或定时切换 |
 | 便携与隐私 | 单文件便携 exe，首次运行在 exe 同级生成空设备配置；配置、图片均跟随 exe，数据不出本机 |
@@ -54,7 +54,7 @@
 
 电量来源分三类：
 
-1. **HID 2.4G 厂商协议**：内置 191 条协议，覆盖鼠标、键盘、耳机与手柄接收器。
+1. **HID 2.4G 厂商协议**：内置 194 条协议，覆盖鼠标、键盘、耳机与手柄接收器。
 2. **蓝牙系统电量**：Windows 能为已配对蓝牙设备提供电量属性时直接读取，无需厂商协议；另含 GATT 电池服务、BLE 广播与蓝牙 RFCOMM 分路电量。
 3. **XInput 手柄**：最多 4 个槽位，原生四档电量映射为 5 / 20 / 50 / 100%。
 
@@ -62,7 +62,7 @@
 
 | 品牌 | 设备型号 | 通信方式 |
 |---|---|---|
-| 艾泰克 ATK | A87 Pro 键盘<br>V75X 有线键盘<br>Z87 系列键盘<br>A9 Air 大师+ 鼠标<br>A9 PRO MAX 8K 鼠标<br>A9 Ultimate 鼠标<br>F1 Pro Max 鼠标<br>F1 Ultimate 鼠标<br>F1 V3 鼠标<br>Zero 鼠标<br>N9V2 ULTIMATE 耳机 | HID 写读 |
+| 艾泰克 ATK | A87 Pro 键盘<br>V75X 有线键盘<br>Z87 系列键盘<br>A9 Air 大师+ 鼠标<br>A9 PRO MAX 8K 鼠标<br>A9 Ultimate 鼠标<br>F1 Pro Max 鼠标<br>F1 Ultimate 鼠标<br>F1 V3 鼠标<br>Zero 鼠标<br>N9V2 ULTIMATE 耳机<br>X1 Ultimate 鼠标（USB 有线 373B:103D / 2.4G 373B:101B） | HID 写读；USB 有线/2.4G |
 | 奥丁（俗称）Glorious | Model O/D 无线鼠标<br>奥丁 Glorious Model O 2 / D 2 PRO 鼠标 | HID Feature 写读 |
 | 八位堂 8BitDo | 手柄 | 被动监听 |
 | 北通 BETOP | KP20D / KP40D / KP50 / KP70 手柄<br>KP40D 手柄<br>T9 手柄 | HID 写读；被动监听 |
@@ -73,7 +73,7 @@
 | 多彩 DELUX | GH8K / M900 Ultra 2.4G 鼠标 | HID 写读 |
 | 恩杰 NZXT | Lift Elite 无线鼠标 | HID 写读 |
 | 飞智 Flydigi | APEX5 手柄<br>Vader 4 Pro 手柄<br>八爪鱼5 / 黑武士5 Pro / APEX 6 手柄<br>新架构手柄 | HID 写读 |
-| 盖世小鸡 GameSir | G7 Pro / 旋风2 手柄<br>G7 Pro 8K / 其它版本手柄<br>Nova / Nova Vision 手柄 | HID 写读 |
+| 盖世小鸡 GameSir | G7 Pro / 旋风2 手柄<br>G7 Pro 8K / 其它版本手柄<br>Nova / Nova Vision 手柄<br>T4n Lite 手柄（USB 有线 A5 协议；蓝牙 Xbox 模式 GATT 电量；USB/蓝牙卡片自动切换） | HID 写读；GATT 电量 |
 | 高斯 GANSS | GS3104T-Pro 键盘 | HID 写读 |
 | 海盗船 Corsair | Virtuoso / Void v2 / HS80 Max / Dark Core（Bragi 协议）<br>Void / HS70 / HS80 耳机（老协议） | HID 写读 |
 | 黑爵 AJAZZ | AK820 Max Plus / XY 键盘<br>AK870 键盘 | HID 写读；HID Feature 写读 |
@@ -82,7 +82,7 @@
 | 京东京造 | 京东京造无线鼠标（Keychron Link-KM 代工） | HID 写读 |
 | 渴创 Keychron | 8K 接收器鼠标<br>M1/M2/M3/M6/M7 鼠标<br>M4 鼠标<br>Link-KM / JZ 接收器鼠标 | HID 写读；HID Feature 写读 |
 | 酷冷至尊 Cooler Master | MM712 鼠标 | HID 写读 |
-| 莱奥伯格 LEOBOG | Hi75c Pro 键盘<br>HI98PRO 键盘 | HID 写读 |
+| 莱奥伯格 LEOBOG | Hi75c Pro 键盘<br>HI98PRO 键盘<br>Hi75 81 键有线键盘（无内置电池，显示 USB 供电） | HID 写读；USB 在线识别 |
 | 兰族 LAMZU | Inca 鼠标<br>Maya X 鼠标 | HID Feature 写读 |
 | 狼途 Langtu | M8LED PRO 鼠标 | HID Feature 写读 |
 | 狼蛛 AULA | F108 Pro 键盘<br>F75 / F87 Pro 键盘<br>F99 Pro 键盘<br>HERO 68 Air 键盘<br>L9 Ultra 鼠标<br>SC580SE 鼠标<br>昆仑 X5 鼠标<br>G9 耳机 | HID 写读；被动监听 |
@@ -97,6 +97,7 @@
 | 魅谷 IMECOO | P1 鼠标 | HID 写读 |
 | 墨将 MOJHON | 烈风2 GALE2 手柄 | HID 写读 |
 | 怒喵 Angry Miao | AM Infinity .97 / 8K 鼠标 | HID 写读 |
+| OPPO | Enco X3 耳机（蓝牙） | 蓝牙系统电量 |
 | 派世 Pulsar | Link 8K 鼠标<br>X2 鼠标 | HID 写读 |
 | 前行者 EWEADN | X87 / X87 Pro 键盘<br>S9 鼠标<br>S9 PRO 8K 鼠标 | HID 写读；HID Feature 写读 |
 | 任天堂 Nintendo | Switch Pro 手柄 | 被动监听 |
@@ -105,7 +106,7 @@
 | 赛睿 SteelSeries | Aerox / Prime 无线鼠标<br>Arctis 1 耳机<br>Arctis 7 耳机<br>Arctis 7+ 耳机<br>Arctis GameBuds 耳机<br>Arctis Nova 3P / 3X 耳机<br>Arctis Nova 5 耳机<br>Arctis Nova 7 耳机<br>Arctis Nova Pro Wireless 耳机 | HID 写读 |
 | 水月雨 MOONDROP | GM01 Pro 耳机 | HID 写读 |
 | 索尼 Sony | INZONE H5 耳机<br>INZONE H9 II 耳机<br>PULSE 3D / Gold / Platinum 耳机<br>DualSense / DualSense Edge 手柄（USB）<br>DualShock 4 手柄（USB） | HID 写读；被动监听 |
-| 钛度 TAIDU | HJSDZHI S1-V2 鼠标<br>TSG809 鼠标 | HID 写读 |
+| 钛度 TAIDU | HJSDZHI S1-V2 鼠标<br>TSG809 鼠标<br>THS318 轻鸾无线耳机（USB 2.4G 接收器 4C4A:4155：2.4G 模式不支持电量；蓝牙模式可读系统电量） | HID 写读；蓝牙系统电量 |
 | 瓦尔基里 Valkyrie | VK M1 PRO / M2 / M3 / M5 PRO 鼠标 | HID Feature 写读 |
 | 外星人 Alienware | AW920H 耳机 | HID Feature 写读 |
 | 万灵竞记 WLmouse | Beast X 鼠标 | HID Feature 写读 |
