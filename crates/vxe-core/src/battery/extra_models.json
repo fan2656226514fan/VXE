@@ -1,0 +1,38 @@
+{
+  "bytech-wired-keyboard": {
+    "label": "狼蛛 AULA / BY Tech 游戏键盘（USB 有线）",
+    "vendor": "狼蛛 AULA",
+    "icon": "keyboard",
+    "link": "USB",
+    "profile": "bytech-wired-keyboard",
+    "known_ids": [
+      {
+        "vid": "258A",
+        "pid": "010C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "GAMING KEYBOARD"
+    ],
+    "keywords": "AULA 狼蛛 F75 F87 Pro BY Tech Gaming Keyboard USB 有线 键盘"
+  },
+  "taidu-ths318-usb": {
+    "label": "钛度 THS318 无线耳机（USB 2.4G）",
+    "vendor": "钛度 TAIDU",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "taidu-ths318-usb",
+    "known_ids": [
+      {
+        "vid": "4C4A",
+        "pid": "4155",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "THS318"
+    ],
+    "keywords": "钛度 TAIDU THS318 轻鸾 无线耳机 2.4G USB"
+  }
+}

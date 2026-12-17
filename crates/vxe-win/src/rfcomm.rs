@@ -761,6 +761,27 @@ fn read_soundcore<S: RfcommIo>(socket: &S, bt_addr: u64, label: &str) -> Option<
     device_from_reading(bt_addr, label, reading)
 }
 
+/// OPPO / OnePlus / realme：握手后发 0x0106 电量查询，解析 0x8106 应答。
+fn read_oppo<S: RfcommIo>(socket: &S, bt_addr: u64, label: &str) -> Option<RfcommDevice> {
+    let _ = socket.send_frame(&rfcomm_brands::oppo_handshake_request());
+    socket.send_frame(&rfcomm_brands::oppo_battery_request())?;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 512];
+    for _ in 0..6 {
+        let got = socket.recv_frame(&mut chunk)?;
+        append_chunk(&mut buffer, &chunk[..got]);
+        while let Some(frame) = rfcomm_brands::oppo_take_frame(&mut buffer) {
+            if frame.cmd == 0x8106
+                && frame.seq == 0xF0
+                && let Some(reading) = rfcomm_brands::parse_oppo_battery(&frame.payload)
+            {
+                return device_from_reading(bt_addr, label, reading);
+            }
+        }
+    }
+    None
+}
+
 /// 现场扫一遍 RFCOMM 设备。
 ///
 /// 先查 SDP 拿到真实通道号（不能写死 1），再只对 Windows 认得在位的设备发起连接。
@@ -782,6 +803,14 @@ fn scan_once() -> Vec<RfcommDevice> {
     discovered.extend(rfcomm_sdp::find_channels(
         rfcomm_brands::SONY_V2_SERVICE_GUID,
         rfcomm_sdp::ServiceKind::SonyV2,
+    ));
+    discovered.extend(rfcomm_sdp::find_channels(
+        rfcomm_brands::OPPO_SERVICE_GUID,
+        rfcomm_sdp::ServiceKind::Oppo,
+    ));
+    discovered.extend(rfcomm_sdp::find_channels(
+        rfcomm_brands::OPPO_SERVICE_GUID_ALT,
+        rfcomm_sdp::ServiceKind::Oppo,
     ));
     let channels = rfcomm_sdp::pick_channels(&discovered);
 
@@ -808,6 +837,7 @@ fn scan_once() -> Vec<RfcommDevice> {
             rfcomm_sdp::ServiceKind::Nothing => read_nothing(&socket, channel.bt_addr, &label),
             rfcomm_sdp::ServiceKind::SonyV1 => read_sony(&socket, channel.bt_addr, &label, false),
             rfcomm_sdp::ServiceKind::SonyV2 => read_sony(&socket, channel.bt_addr, &label, true),
+            rfcomm_sdp::ServiceKind::Oppo => read_oppo(&socket, channel.bt_addr, &label),
         };
         if let Some(device) = reading {
             out.push(device);
@@ -1361,5 +1391,25 @@ mod tests {
     fn mac_is_twelve_hex_digits() {
         assert_eq!(mac_of(0xAABBCCDDEEFF), "AABBCCDDEEFF");
         assert_eq!(mac_of(0x1), "000000000001");
+    }
+
+    #[test]
+    fn oppo_read_handshakes_queries_battery_and_keeps_channels() {
+        let reply = rfcomm_brands::oppo_frame(
+            0x8106,
+            0xF0,
+            &[0x00, 0x03, 0x01, 0x50, 0x02, 0x46, 0x03, 0x3C],
+        );
+        let socket = FakeSocket::new(vec![
+            rfcomm_brands::oppo_frame(0x8100, 0x00, &[0x00, 0x01]),
+            reply,
+        ]);
+        let device = super::read_oppo(&socket, 0xAABBCCDDEEFF, "OPPO Enco X3").expect("OPPO reply");
+        assert_eq!(device.level, 70);
+        assert_eq!(device.channels.len(), 3);
+        let sent = socket.sent.borrow();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], rfcomm_brands::oppo_handshake_request());
+        assert_eq!(sent[1], rfcomm_brands::oppo_battery_request());
     }
 }

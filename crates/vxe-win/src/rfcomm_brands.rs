@@ -16,6 +16,11 @@ pub const SONY_SERVICE_GUID: GUID = GUID::from_u128(0x96CC203E_5068_46AD_B32D_E3
 /// Sony Sound Connect（V2）。
 pub const SONY_SPP_UUID_V2: &str = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2";
 pub const SONY_V2_SERVICE_GUID: GUID = GUID::from_u128(0x956C7B26_D49A_4BA8_B03F_B17D393CB6E2);
+/// OPPO / OnePlus / realme 耳机控制服务（HeyMelody 首选）。
+pub const OPPO_SERVICE_GUID: GUID = GUID::from_u128(0x0000079A_D102_11E1_9B23_00025B00A5A5);
+/// OPPO / OnePlus / realme 耳机控制服务（备选 UUID）。
+pub const OPPO_SERVICE_GUID_ALT: GUID =
+    GUID::from_u128(0x00001107_D102_11E1_9B23_00025B00A5A5);
 
 /// CRC-16/MODBUS：反射多项式 `0xA001`，初值 `0xFFFF`。
 pub fn crc16_modbus(data: &[u8]) -> u16 {
@@ -380,6 +385,155 @@ pub fn parse_soundcore_level(
     Some(reading)
 }
 
+// ---------------------------------------------------------------------------
+// OPPO / OnePlus / realme（HeyMelody RFCOMM 协议，仅只读电量查询）
+// ---------------------------------------------------------------------------
+
+/// 一帧 OPPO 消息：`AA <TotalLen LEB128> <Slice> 00 <Cmd LE> <Seq> <PayLen LE> <Payload>`。
+pub fn oppo_frame(cmd: u16, seq: u8, payload: &[u8]) -> Vec<u8> {
+    let total = 7 + payload.len();
+    let mut out = vec![0xAA];
+    let mut value = total as u32;
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+    out.push(0x00); // whole message
+    out.push(0x00);
+    out.extend_from_slice(&cmd.to_le_bytes());
+    out.push(seq);
+    out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// 握手 `0x0100`（空载荷）；部分固件要先握手才开始应答。
+pub fn oppo_handshake_request() -> Vec<u8> {
+    oppo_frame(0x0100, 0x00, &[])
+}
+
+/// 电量查询 `0x0106`，固定序号 `0xF0`。
+pub fn oppo_battery_request() -> Vec<u8> {
+    oppo_frame(0x0106, 0xF0, &[])
+}
+
+/// 从 OPPO 应答正文里解析电量：`00 <count> <part> <raw>...`。
+///
+/// `part`：1 左耳、2 右耳、3 充电盒；`raw` 低 7 位电量、bit7 充电，
+/// 电量 0 表示未知（跳过）。没有可用部分时返回 `None`。
+pub fn parse_oppo_battery(payload: &[u8]) -> Option<TwsReading> {
+    let data = if payload.first() == Some(&0) {
+        &payload[1..]
+    } else {
+        payload
+    };
+    let (&count, rest) = data.split_first()?;
+    let count = usize::from(count);
+    if count == 0 || count > 3 || rest.len() < count * 2 {
+        return None;
+    }
+    let mut reading = TwsReading::default();
+    let mut any = false;
+    for pair in rest[..count * 2].chunks_exact(2) {
+        let raw = pair[1];
+        let level = raw & 0x7F;
+        let charging = raw & 0x80 != 0;
+        if level == 0 || level > 100 {
+            continue;
+        }
+        any = true;
+        match pair[0] {
+            1 => {
+                reading.left = Some(level);
+                reading.left_charging = charging;
+            }
+            2 => {
+                reading.right = Some(level);
+                reading.right_charging = charging;
+            }
+            3 => {
+                reading.case = Some(level);
+                reading.case_charging = charging;
+            }
+            _ => {}
+        }
+    }
+    any.then_some(reading)
+}
+
+/// 一条完整的 OPPO 应答帧。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OppoFrame {
+    pub cmd: u16,
+    pub seq: u8,
+    pub payload: Vec<u8>,
+}
+
+/// 从字节流里取一条完整 OPPO 整帧；分片帧与坏长度帧直接丢弃。
+pub fn oppo_take_frame(buffer: &mut Vec<u8>) -> Option<OppoFrame> {
+    loop {
+        let start = buffer.iter().position(|&byte| byte == 0xAA)?;
+        if start > 0 {
+            buffer.drain(..start);
+        }
+        if buffer.len() < 2 {
+            return None;
+        }
+        let mut total = 0usize;
+        let mut shift = 0u32;
+        let mut index = 1usize;
+        let mut complete = false;
+        while index < buffer.len() && shift <= 14 {
+            let byte = buffer[index];
+            index += 1;
+            total |= usize::from(byte & 0x7F) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                complete = true;
+                break;
+            }
+        }
+        if !complete {
+            if shift > 14 {
+                buffer.drain(..1);
+                continue;
+            }
+            return None; // length head split across reads
+        }
+        if total < 7 || total > 4096 {
+            buffer.drain(..1);
+            continue;
+        }
+        let frame_len = index + total;
+        if buffer.len() < frame_len {
+            return None;
+        }
+        let frame: Vec<u8> = buffer.drain(..frame_len).collect();
+        let body = &frame[index..];
+        if body.len() < 7 || body[0] != 0x00 {
+            continue; // 分片帧、整帧长度不符
+        }
+        let cmd = u16::from_le_bytes([body[2], body[3]]);
+        let seq = body[4];
+        let len = usize::from(u16::from_le_bytes([body[5], body[6]]));
+        if body.len() < 7 + len {
+            continue;
+        }
+        return Some(OppoFrame {
+            cmd,
+            seq,
+            payload: body[7..7 + len].to_vec(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +686,65 @@ mod tests {
         assert_eq!(buds.left, Some(60));
         assert_eq!(buds.right, None);
         assert!(buds.left_charging);
+    }
+
+    #[test]
+    fn oppo_requests_match_capture_layout() {
+        assert_eq!(
+            oppo_battery_request(),
+            vec![0xAA, 0x07, 0x00, 0x00, 0x06, 0x01, 0xF0, 0x00, 0x00]
+        );
+        assert_eq!(
+            oppo_handshake_request(),
+            vec![0xAA, 0x07, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]
+        );
+    }
+
+    #[test]
+    fn oppo_battery_reply_parses_three_channels_and_charging() {
+        let reply = oppo_frame(
+            0x8106,
+            0xF0,
+            &[0x00, 0x03, 0x01, 0x64, 0x02, 0x5A, 0x03, 0x50],
+        );
+        let mut stream = vec![0x00, 0x7F];
+        stream.extend_from_slice(&reply);
+        let frame = oppo_take_frame(&mut stream).expect("whole reply frame");
+        assert_eq!(frame.cmd, 0x8106);
+        assert_eq!(frame.seq, 0xF0);
+        assert!(stream.is_empty());
+        let reading = parse_oppo_battery(&frame.payload).expect("battery");
+        assert_eq!(reading.left, Some(100));
+        assert_eq!(reading.right, Some(90));
+        assert_eq!(reading.case, Some(80));
+        assert_eq!(reading.aggregate(), Some(90));
+
+        let charging =
+            parse_oppo_battery(&[0x00, 0x02, 0x01, 0xC8, 0x02, 0x33, 0x03, 0x00]).unwrap();
+        assert_eq!(charging.left, Some(72));
+        assert!(charging.left_charging);
+        assert_eq!(charging.right, Some(51));
+        assert!(!charging.right_charging);
+        assert_eq!(charging.case, None, "0 means unknown");
+        assert!(parse_oppo_battery(&[0x00, 0x00]).is_none());
+        assert!(parse_oppo_battery(&[0x00, 0x01, 0x01]).is_none());
+    }
+
+    #[test]
+    fn oppo_take_frame_handles_leb128_length_and_skips_slices() {
+        // 124-byte payload -> LEB128 length 131 = 0x83 0x01.
+        let mut payload = vec![0u8; 124];
+        payload[0] = 0;
+        let big = oppo_frame(0x8106, 0xF0, &payload);
+        assert_eq!(&big[1..3], &[0x83, 0x01]);
+        let mut buffer = big;
+        let frame = oppo_take_frame(&mut buffer).expect("large frame");
+        assert_eq!(frame.payload.len(), 124);
+
+        // A sliced frame (Slice=01) is discarded.
+        let mut sliced = oppo_frame(0x8106, 0xF0, &[0x00]);
+        sliced[2] = 0x01;
+        let mut buffer = sliced;
+        assert!(oppo_take_frame(&mut buffer).is_none());
     }
 }

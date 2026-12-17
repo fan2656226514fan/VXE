@@ -555,7 +555,7 @@ fn scan_with_tables(
         let label = if device.label.is_empty() {
             "蓝牙设备".to_string()
         } else {
-            device.label.clone()
+            friendly_bt_label(&device.label)
         };
         let icon = bt_icon(&label);
         out.push(DiscoveredDevice {
@@ -952,7 +952,7 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
     for pad in crate::wgi::read_all() {
         let mut device = empty(
             format!("wgi:{}", pad.index),
-            pad.label,
+            friendly_bt_label(&pad.label),
             crate::wgi::PROFILE_ID,
             crate::wgi::LINK,
         );
@@ -1003,21 +1003,25 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
     }
     // MAC 键通道：read_one 按归一化后的 dev.bt_addr 查表。
     for found in crate::gatt::read_all() {
+        let label = friendly_bt_label(&found.label);
         let mut device = empty(
             format!("gatt:{}", found.addr),
-            found.label,
+            label.clone(),
             crate::gatt::PROFILE_ID,
             crate::gatt::LINK,
         );
         device.bt_addr = found.addr;
-        device.icon = "headset".to_string();
+        device.icon = bt_icon(&label);
         device.level = Some(found.level);
         out.push(device);
     }
     for (addr, name, reading) in crate::bleadv::read_all() {
+        let label = name
+            .map(|name| friendly_bt_label(&name))
+            .unwrap_or_else(|| "TWS 耳机".to_string());
         let mut device = empty(
             format!("bleadv:{addr}"),
-            name.unwrap_or_else(|| "TWS 耳机".to_string()),
+            label,
             crate::bleadv::PROFILE_ID,
             crate::bleadv::LINK,
         );
@@ -1028,9 +1032,10 @@ fn scan_channels() -> Vec<DiscoveredDevice> {
     }
     // RFCOMM 与 GATT / BLE 广播一样读缓存：没起后台轮询时是空的。
     for found in crate::rfcomm::read_all() {
+        let label = friendly_bt_label(&found.label);
         let mut device = empty(
             format!("rfcomm:{}", found.addr),
-            found.label,
+            label,
             crate::rfcomm::PROFILE_ID,
             crate::rfcomm::LINK,
         );
@@ -1076,10 +1081,25 @@ fn guess_icon(usage_page: u16, usage: u16, bluetooth: bool, label: &str) -> Stri
     }
 }
 
+/// Known Bluetooth/XInput product names → readable Chinese card labels.
+fn friendly_bt_label(label: &str) -> String {
+    let low = label.to_lowercase();
+    if low.contains("gamesir") && (low.contains("t4n") || low.contains("nova lite")) {
+        return "GameSir T4n Lite 手柄".to_string();
+    }
+    if low.contains("xbox wireless controller") {
+        return "Xbox 无线控制器".to_string();
+    }
+    if low.contains("oppo enco x3") {
+        return "OPPO Enco X3 耳机".to_string();
+    }
+    label.to_string()
+}
+
 /// 蓝牙设备按名称猜图标（耳机/手柄/键鼠/遥控）。
 fn bt_icon(label: &str) -> String {
     let low = label.to_lowercase();
-    if low.contains("bud") || low.contains("ear") {
+    if low.contains("bud") || low.contains("ear") || low.contains("enco") {
         "earbuds".to_string()
     } else if low.contains("head") || low.contains("耳机") {
         "headset".to_string()
@@ -1347,8 +1367,14 @@ mod tests {
     #[test]
     fn bt_icon_guesses_from_the_device_name() {
         assert_eq!(bt_icon("Galaxy Buds2"), "earbuds");
+        assert_eq!(bt_icon("OPPO Enco X3"), "earbuds");
         assert_eq!(bt_icon("WH-1000XM5 Headphones"), "headset");
         assert_eq!(bt_icon("Xbox Wireless Controller"), "gamepad");
+        assert_eq!(bt_icon("GameSir-T4n Lite"), "gamepad");
+        assert_eq!(friendly_bt_label("GameSir-T4n Lite"), "GameSir T4n Lite 手柄");
+        assert_eq!(friendly_bt_label("Xbox Wireless Controller"), "Xbox 无线控制器");
+        assert_eq!(friendly_bt_label("OPPO Enco X3"), "OPPO Enco X3 耳机");
+        assert_eq!(friendly_bt_label("Mystery"), "Mystery");
         assert_eq!(bt_icon("MX Keys Keyboard"), "keyboard");
         assert_eq!(bt_icon("MX Master 3S Mouse"), "mouse");
         // 认不出来时按耳机显示，和旧实现一致。

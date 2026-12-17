@@ -69,9 +69,19 @@ pub fn read_all() -> Vec<PadDevice> {
         let Some(level) = level_of(&report) else {
             continue;
         };
+        let display = controller
+            .DisplayName()
+            .ok()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        let display = display.trim();
         out.push(PadDevice {
             index: index as u32,
-            label: format!("手柄 {}", index + 1),
+            label: if display.is_empty() {
+                format!("手柄 {}", index + 1)
+            } else {
+                display.to_string()
+            },
             level,
             charging: charging_of(&report),
         });

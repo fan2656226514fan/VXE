@@ -11788,6 +11788,84 @@ const COMMUNITY10_JSON: &str = r#"{
   }
 }"#;
 
+/// 社区 11：USB 有线/2.4G 无线耳机里没有电量上报的设备（在线/充电识别）。
+const COMMUNITY11_JSON: &str = r#"{
+  "bytech-wired-keyboard": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA / BY Tech 游戏键盘（USB 有线）",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 F75 F87 Pro F99 BY Tech Gaming Keyboard USB 有线 键盘",
+    "notes": "258A:010C（BY Tech Gaming Keyboard，接口 1 / FF00:0001，feature 6 / 520B）：固件只提供灯光与按键配置，USB 有线模式没有电量查询（AULA F75/F87 Pro 逆向资料一致：有线只充电，电量由 2.4G 接收器 3554:FA09 上报）。这里只做在线/充电识别，电量显示 --；插 2.4G 接收器时改由 aula-f75-f87pro 读真实电量。",
+    "known_ids": [
+      {
+        "vid": "258A",
+        "pid": "010C",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF00",
+      "usage": "0x0001",
+      "interface": 1,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "feature_read"
+    },
+    "response": {
+      "min_length": 2,
+      "level": {
+        "offset": 1
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 500,
+      "total_timeout_s": 1,
+      "pick": "last",
+      "min_interval_s": 60
+    }
+  },
+  "taidu-ths318-usb": {
+    "schema_version": 1,
+    "label": "钛度 THS318 无线耳机（USB 2.4G）",
+    "vendor": "钛度 TAIDU",
+    "keywords": "钛度 TAIDU THS318 轻鸾 无线耳机 2.4G USB",
+    "notes": "4C4A:4155（THI Headphone THS318，接口 3 只暴露 0x000C:0001 Consumer HID，input 3B，无 output/feature，无电量集合）：2.4G USB 声卡模式无法查询电量，只能识别在线。切到蓝牙模式并在系统配对后，由 Windows 蓝牙电量通道读取。",
+    "known_ids": [
+      {
+        "vid": "4C4A",
+        "pid": "4155",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0x000C",
+      "usage": "0x0001",
+      "interface": 3,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "feature_read"
+    },
+    "response": {
+      "min_length": 2,
+      "level": {
+        "offset": 1
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 500,
+      "total_timeout_s": 1,
+      "pick": "last",
+      "min_interval_s": 60
+    }
+  }
+}"#;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Profile {
     pub id: String,
@@ -12997,6 +13075,7 @@ fn builtin_profiles() -> &'static (HashMap<String, Profile>, Vec<ProfileError>) 
             COMMUNITY8_JSON,
             COMMUNITY9_JSON,
             COMMUNITY10_JSON,
+            COMMUNITY11_JSON,
         ] {
             if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) {
                 for (id, raw) in map {
@@ -13430,8 +13509,8 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
             table.len(),
-            191,
-            "57 builtin + 17 community + 24 community2 + 7 community3 + 21 community4 + 14 community5 + 10 community6 + 14 community7 + 13 community8 + 12 community9 + 2 community10"
+            193,
+            "57 builtin + 17 community + 24 community2 + 7 community3 + 21 community4 + 14 community5 + 10 community6 + 14 community7 + 13 community8 + 12 community9 + 2 community10 + 2 community11"
         );
         assert!(table.contains_key("mchose-kb-ff04"));
         assert!(table.contains_key("nzxt-lift-elite"));
@@ -13960,8 +14039,8 @@ mod tests {
         );
         assert_eq!(
             builtin_profiles().0.len(),
-            191,
-            "外置协议不影响内置协议（191 = 98 原始 + 93 新增）"
+            193,
+            "外置协议不影响内置协议（193 = 98 原始 + 95 新增）"
         );
     }
 

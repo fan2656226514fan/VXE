@@ -2155,6 +2155,9 @@ fn synthetic(profile: &Profile) -> Model {
     }
 }
 
+/// 外置/本地补充型号：ATK HUB 之外新增的少量设备。
+const EXTRA_MODELS_JSON: &str = include_str!("extra_models.json");
+
 /// ATK HUB 3.x 全量鼠标型号目录（从 v3-hub.atkgear.com 的 HID 过滤表提取）。
 const ATK_HUB_MODELS_JSON: &str = include_str!("atk_models.json");
 
@@ -2162,7 +2165,12 @@ const ATK_HUB_MODELS_JSON: &str = include_str!("atk_models.json");
 pub fn load(profiles: &HashMap<String, Profile>) -> HashMap<String, Model> {
     let mut models = HashMap::new();
     let mut explicit: HashMap<String, Model> = HashMap::new();
-    for text in [MODELS_JSON, COMMUNITY_MODELS_JSON, ATK_HUB_MODELS_JSON] {
+    for text in [
+        MODELS_JSON,
+        COMMUNITY_MODELS_JSON,
+        ATK_HUB_MODELS_JSON,
+        EXTRA_MODELS_JSON,
+    ] {
         if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(text) {
             explicit.extend(map);
         }

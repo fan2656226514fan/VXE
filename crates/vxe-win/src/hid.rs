@@ -1870,6 +1870,28 @@ fn read_once(dev: &DeviceSpec, profile: &Profile) -> ReadResult {
         .filter(|interface| matches_profile_pid(&interface.dev, profile))
         .collect();
 
+    // Presence-only profiles: wired AULA/BY Tech keyboards charge over USB but
+    // expose no battery query; THS318's 2.4G dongle has no battery collection.
+    // Report online as soon as the matching interface exists (no HID I/O).
+    if matches!(
+        profile.id.as_str(),
+        "bytech-wired-keyboard" | "taidu-ths318-usb"
+    ) {
+        return if all.is_empty() {
+            ReadResult {
+                state: BatteryState::Absent,
+                level: None,
+                charging: false,
+            }
+        } else {
+            ReadResult {
+                state: BatteryState::Ok,
+                level: None,
+                charging: profile.id == "bytech-wired-keyboard",
+            }
+        };
+    }
+
     // `require_pid_hit` is inverted: `false` means "exact PID first, then widen".
     if (!pid.is_empty() || !wired_pid.is_empty()) && !rule.require_pid_hit {
         let exact: Vec<&Interface> = all

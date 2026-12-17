@@ -30,6 +30,7 @@ pub enum ServiceKind {
     Nothing,
     SonyV1,
     SonyV2,
+    Oppo,
 }
 
 /// 一个开放了 RFCOMM 的通道。
