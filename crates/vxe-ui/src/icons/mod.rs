@@ -140,35 +140,27 @@ impl LineIconName {
 // at their 24 px design values; the half-stroke difference is below 0.15 design px
 // at the sizes used by the shell.
 const LINE_GAUGE: &str = concat!(
-    r#"<path d="M4.518 17.76 A8.64 8.64 0 1 1 19.482 17.76"/>"#,
-    r#"<path d="M12 13.44 L8.703 9.219"/>"#,
-    r#"<circle cx="12" cy="13.44" r="1.36" fill="currentColor" stroke="none"/>"#,
+    r#"<path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#,
+    r#"<path d="M12 14 L15.8 10.2"/>"#,
 );
 const LINE_MOUSE: &str = concat!(
-    r#"<rect x="6.5" y="3.5" width="11" height="17" rx="5"/>"#,
-    r#"<line x1="12" y1="3.5" x2="12" y2="9.4"/>"#,
-    r#"<line x1="6.5" y1="9.4" x2="17.5" y2="9.4"/>"#,
+    r#"<rect x="5" y="2.5" width="14" height="19" rx="7"/>"#,
+    r#"<path d="M12 6.5v4"/>"#,
 );
 const LINE_SLIDERS: &str = concat!(
-    r#"<line x1="4" y1="6" x2="5.32" y2="6"/>"#,
-    r#"<line x1="12.92" y1="6" x2="20" y2="6"/>"#,
-    r#"<circle cx="9.12" cy="6" r="2.5"/>"#,
-    r#"<line x1="4" y1="12" x2="11.08" y2="12"/>"#,
-    r#"<line x1="18.68" y1="12" x2="20" y2="12"/>"#,
-    r#"<circle cx="14.88" cy="12" r="2.5"/>"#,
-    r#"<line x1="4" y1="18" x2="7.24" y2="18"/>"#,
-    r#"<line x1="14.84" y1="18" x2="20" y2="18"/>"#,
-    r#"<circle cx="11.04" cy="18" r="2.5"/>"#,
+    r#"<line x1="20" y1="5" x2="14" y2="5"/>"#,
+    r#"<line x1="10" y1="5" x2="4" y2="5"/>"#,
+    r#"<line x1="14" y1="2.7" x2="14" y2="7.3"/>"#,
+    r#"<line x1="20" y1="12" x2="12" y2="12"/>"#,
+    r#"<line x1="8" y1="12" x2="4" y2="12"/>"#,
+    r#"<line x1="8" y1="9.7" x2="8" y2="14.3"/>"#,
+    r#"<line x1="20" y1="19" x2="16" y2="19"/>"#,
+    r#"<line x1="12" y1="19" x2="4" y2="19"/>"#,
+    r#"<line x1="16" y1="16.7" x2="16" y2="21.3"/>"#,
 );
-const LINE_PLUS: &str = concat!(
-    r#"<line x1="0" y1="12" x2="24" y2="12"/>"#,
-    r#"<line x1="12" y1="0" x2="12" y2="24"/>"#,
-);
-const LINE_MINUS: &str = r#"<line x1="0" y1="12" x2="24" y2="12"/>"#;
-const LINE_CLOSE: &str = concat!(
-    r#"<line x1="0" y1="0" x2="24" y2="24"/>"#,
-    r#"<line x1="24" y1="0" x2="0" y2="24"/>"#,
-);
+const LINE_PLUS: &str = r#"<path d="M12 4v16M4 12h16"/>"#;
+const LINE_MINUS: &str = r#"<path d="M4 12h16"/>"#;
+const LINE_CLOSE: &str = r#"<path d="M5 5l14 14M19 5L5 19"/>"#;
 const LINE_REFRESH: &str = concat!(
     r#"<path d="M16.08 4.933 A8.16 8.16 0 1 1 4.933 7.92"/>"#,
     r#"<path d="M8.192 11.178 L1.675 10.092 L7.105 4.662 Z" fill="currentColor" stroke="none"/>"#,
@@ -193,8 +185,8 @@ const LINE_SEARCH: &str = concat!(
     r#"<line x1="15.744" y1="15.744" x2="20.64" y2="20.64"/>"#,
 );
 const LINE_POWER: &str = concat!(
-    r#"<path d="M16.955 6.362 A8.64 8.64 0 1 1 7.045 6.362"/>"#,
-    r#"<line x1="12" y1="4.32" x2="12" y2="14.4"/>"#,
+    r#"<path d="M12 2.5v10"/>"#,
+    r#"<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>"#,
 );
 const LINE_SUN: &str = concat!(
     r#"<circle cx="12" cy="12" r="6.72"/>"#,
@@ -274,10 +266,14 @@ fn line_svg_in_viewbox(name: LineIconName, size_px: f32, stroke_px: f32, pad: f3
 
 /// Render a line icon as a GPUI element.
 pub fn line_icon(name: LineIconName, size_px: f32, color: impl Into<Hsla>) -> impl IntoElement {
-    let data = line_svg(name, size_px);
+    let side = clamp_size(size_px);
+    // Small glyphs need a lighter stroke so neighbouring strokes stay distinct;
+    // large ones keep the 1.6 px design weight instead of getting heavier.
+    let stroke = (side * 0.078).clamp(1.15, 1.65);
+    let data = line_svg_with_stroke(name, side, stroke);
     svg()
         .data(data.as_bytes())
-        .size(px(clamp_size(size_px)))
+        .size(px(side))
         .text_color(color)
 }
 
@@ -433,7 +429,7 @@ pub fn theme_toggle_icon(
     svg()
         .data(theme_toggle_svg(sun_amount).as_bytes())
         .flex_none()
-        .size(px(clamp_size(24.0 * zoom)))
+        .size(px(clamp_size(20.0 * zoom)))
         .text_color(foreground)
 }
 

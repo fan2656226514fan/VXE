@@ -45,7 +45,7 @@ use vxe_core::ui_logic as logic;
 use vxe_ui::Theme;
 use vxe_ui::glass::{self, GlassTextures};
 use vxe_ui::icons::{
-    LineIconName, caption_refresh_icon, line_icon, line_icon_with_stroke, photo_battery_icon,
+    LineIconName, caption_refresh_icon, line_icon, photo_battery_icon,
     photo_grid_icon, theme_toggle_icon, trash_icon,
 };
 use vxe_ui::metrics::Metrics;
@@ -3243,7 +3243,7 @@ fn header(
                     PillButtonVariant::Caption,
                     false,
                     move |color| {
-                        caption_refresh_icon(metrics.s(15.0), metrics.s(1.8), color, spin_deg)
+                        caption_refresh_icon(metrics.s(14.5), metrics.s(1.45), color, spin_deg)
                             .into_any_element()
                     },
                     move |_, _, cx| {
@@ -3259,13 +3259,7 @@ fn header(
             PillButtonVariant::Caption,
             false,
             move |color| {
-                div()
-                    .flex_none()
-                    .w(style.px(14.0))
-                    .h(style.px(2.0))
-                    .rounded_full()
-                    .bg(color)
-                    .into_any_element()
+                line_icon(LineIconName::Minus, metrics.s(19.0), color).into_any_element()
             },
             |_, window, _| {
                 println!("[main] minimize requested");
@@ -3279,8 +3273,7 @@ fn header(
             PillButtonVariant::CaptionClose,
             false,
             move |color| {
-                line_icon_with_stroke(LineIconName::Close, metrics.s(15.0), metrics.s(2.4), color)
-                    .into_any_element()
+                line_icon(LineIconName::Close, metrics.s(20.0), color).into_any_element()
             },
             |_, _window, _| {
                 println!("[main] close requested (leave + hide)");
@@ -3452,14 +3445,8 @@ pub(super) fn capsule_label(tokens: &Tokens, capsule: crate::fluid::Capsule, hei
                 ..Metrics::default()
             };
             let fg: Hsla = tokens.color("cta-fg").into();
-            let header = capsule == Header;
             row.gap(px(m.s(6.)))
-                .child(if header {
-                    line_icon_with_stroke(LineIconName::Plus, m.s(14.), m.s(1.8), fg)
-                        .into_any_element()
-                } else {
-                    line_icon(LineIconName::Plus, m.s(14.), fg).into_any_element()
-                })
+                .child(line_icon(LineIconName::Plus, m.s(15.), fg).into_any_element())
                 .child(text_el(
                     "添加设备",
                     TextSpec::new(FONT_BODY, 13., FontWeight::SEMIBOLD).scaled(m),
@@ -3525,12 +3512,7 @@ fn cta_button(style: ControlStyle) -> impl IntoElement {
         .on_click(|_, _, cx| {
             Triggers::open(cx, "header-add");
         })
-        .child(parts.part(line_icon_with_stroke(
-            LineIconName::Plus,
-            metrics.s(14.),
-            metrics.s(1.8),
-            fg,
-        )))
+        .child(parts.part(line_icon(LineIconName::Plus, metrics.s(17.), fg)))
         .child(add_label(&parts, metrics, 13., fg));
     parts.button(button, metrics)
 }
@@ -6580,7 +6562,7 @@ fn photo_device_card(
                     .text_color(tokens.ink2())
                     .child(line_icon(
                         LineIconName::Sliders,
-                        metrics.s(16.0),
+                        metrics.s(17.0),
                         tokens.ink2(),
                     ));
                 if cfg_hidden {
@@ -6688,7 +6670,7 @@ fn photo_device_card(
                 cx.stop_propagation();
                 Triggers::open(cx, format!("cfg-{cfg_click_id}"));
             })
-            .child(line_icon(LineIconName::Sliders, metrics.s(13.0), tokens.ink2()));
+            .child(line_icon(LineIconName::Sliders, metrics.s(15.0), tokens.ink2()));
         if cfg_hidden {
             control.invisible().into_any_element()
         } else {
