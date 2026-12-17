@@ -225,15 +225,14 @@ impl Gallery {
         }
     }
     pub(super) fn stop(&mut self, window: &mut Window) {
+        let _ = window;
         self.timer = None;
         self.notice_timer = None;
         self.notice = None;
         self.active = false;
         self.motion.settle(self.ids.len());
-        if !self.tiles.is_empty() {
-            self.clear(window);
-            card::clear_artwork();
-        }
+        // Keep the baked card tiles cached: switching away and back reuses them
+        // instead of re-composing every card synchronously during the transition.
     }
     pub(super) fn step(&mut self, dir: i32) -> bool {
         if !self.active || self.ids.len() <= slots(self.ids.len()) {
