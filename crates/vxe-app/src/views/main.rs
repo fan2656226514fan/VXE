@@ -5109,7 +5109,7 @@ fn photo_glow(width: f32, height: f32, metrics: Metrics, theme: ThemeId) -> impl
         .text_color(color)
 }
 
-/// Inline signal glyph (24 × 24 viewBox).
+/// Inline signal glyph (24 × 24 viewBox) for 2.4G / wireless links.
 const SIGNAL_SVG: &str = concat!(
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" "#,
     r#"stroke="currentColor" stroke-width="2.2" stroke-linecap="round">"#,
@@ -5118,7 +5118,39 @@ const SIGNAL_SVG: &str = concat!(
     r#"<circle cx="12" cy="19.2" r="1.3" fill="currentColor" stroke="none"/></svg>"#
 );
 
-/// Link row with the `<svg class="mi__icon">` signal glyph.
+/// USB trident glyph for wired links.
+const USB_SVG: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" "#,
+    r#"stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">"#,
+    r#"<path d="M12 19.5V4.5"/>"#,
+    r#"<path d="M9.6 6.9L12 4.5l2.4 2.4"/>"#,
+    r#"<path d="M12 14.5l-3.8-2.6V9.2"/>"#,
+    r#"<circle cx="8.2" cy="8.1" r="1.2"/>"#,
+    r#"<path d="M12 12.3l3.8-2.6V7.4"/>"#,
+    r#"<rect x="14.5" y="4.9" width="2.6" height="2.5" rx="0.4"/>"#,
+    r#"<circle cx="12" cy="19.8" r="1.3" fill="currentColor" stroke="none"/></svg>"#
+);
+
+/// Bluetooth rune glyph for Bluetooth links.
+const BLUETOOTH_SVG: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" "#,
+    r#"stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#,
+    r#"<path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>"#
+);
+
+/// Pick the link glyph that matches the connection label.
+fn link_glyph(value: &str) -> &'static [u8] {
+    let lower = value.to_lowercase();
+    if lower.contains("usb") {
+        USB_SVG.as_bytes()
+    } else if lower.contains("蓝牙") || lower.contains("bt") || lower.contains("bluetooth") {
+        BLUETOOTH_SVG.as_bytes()
+    } else {
+        SIGNAL_SVG.as_bytes()
+    }
+}
+
+/// Link row with the link glyph matching the connection type.
 fn photo_meta_link_row(
     value: &str,
     typ: PhotoTypography,
@@ -5149,7 +5181,7 @@ fn photo_meta_link_row(
                 .min_w(px(0.0))
                 .child(
                     svg()
-                        .data(SIGNAL_SVG.as_bytes())
+                        .data(link_glyph(value))
                         .flex_none()
                         .size(px(metrics.s(icon)))
                         .relative()
