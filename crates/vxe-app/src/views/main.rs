@@ -4224,38 +4224,51 @@ fn photo_summary_card(
                 .flex()
                 .items_center()
                 .gap(px(metrics.s(typ.gap_batt)))
-                .child(battery_glyph(metrics, typ.content_w, level, batt, ink))
-                .child(styled_text(
-                    pct_text.clone(),
-                    typ.pct,
-                    FontWeight::SEMIBOLD,
-                    if fields.low {
-                        tokens.color("ink-low").into()
-                    } else {
-                        ink
-                    },
-                    metrics,
-                    FONT_NUM,
-                    1.15,
-                ))
-                .when(fields.low, |el| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .rounded_full()
-                            .px(px(metrics.s(typ.content_w * 0.02)))
-                            .py(px(metrics.s(typ.content_w * 0.006)))
-                            .bg(tokens.color("danger-bg"))
-                            .child(styled_text(
-                                "低电量",
-                                typ.tag,
-                                FontWeight::SEMIBOLD,
-                                tokens.color("ink-low").into(),
-                                metrics,
-                                FONT_BODY,
-                                1.15,
-                            )),
-                    )
+                .when(fields.usb_powered, |el| {
+                    el.child(styled_text(
+                        "USB 供电中",
+                        typ.model,
+                        FontWeight::MEDIUM,
+                        ink2,
+                        metrics,
+                        FONT_BODY,
+                        1.15,
+                    ))
+                })
+                .when(!fields.usb_powered, |el| {
+                    el.child(battery_glyph(metrics, typ.content_w, level, batt, ink))
+                        .child(styled_text(
+                            pct_text.clone(),
+                            typ.pct,
+                            FontWeight::SEMIBOLD,
+                            if fields.low {
+                                tokens.color("ink-low").into()
+                            } else {
+                                ink
+                            },
+                            metrics,
+                            FONT_NUM,
+                            1.15,
+                        ))
+                        .when(fields.low, |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .rounded_full()
+                                    .px(px(metrics.s(typ.content_w * 0.02)))
+                                    .py(px(metrics.s(typ.content_w * 0.006)))
+                                    .bg(tokens.color("danger-bg"))
+                                    .child(styled_text(
+                                        "低电量",
+                                        typ.tag,
+                                        FontWeight::SEMIBOLD,
+                                        tokens.color("ink-low").into(),
+                                        metrics,
+                                        FONT_BODY,
+                                        1.15,
+                                    )),
+                            )
+                        })
                 }),
         );
 
@@ -4340,6 +4353,7 @@ fn photo_summary_card(
         power: fields.power.to_owned().into(),
         chip: fields.chip,
         level,
+        usb_powered: fields.usb_powered,
         low: fields.low,
         tone: orb_tone(level, snap),
         theme,
@@ -5417,8 +5431,10 @@ struct CardDisplay {
     model: String,
     /// Hardware identifier (`VID:PID`, XInput slot or the device id).
     ident: String,
-    /// `充电中` / `电池供电`.
+    /// `充电中` / `电池供电` / `USB 供电中`.
     power: &'static str,
+    /// 无电池 USB 设备（自动识别）：隐藏电量数字，改显示 USB 供电。
+    usb_powered: bool,
     /// Below the `warn` threshold.
     low: bool,
     /// Bottom status chip (photo cards).
@@ -5443,6 +5459,7 @@ fn card_display(status: &BatteryStatus, good: i32, warn: i32) -> CardDisplay {
         model: logic::name_of(&status.label, &logic::brand_of(&status.label)),
         ident: card_ident(status),
         power: logic::card_power(Some(&display)),
+        usb_powered: display.usb_powered,
         low,
         chip: logic::card_chip(Some(&display), readout.level, low),
     }
@@ -5627,6 +5644,7 @@ struct PhotoGhost {
     power: SharedString,
     chip: logic::CardChip,
     level: Option<f32>,
+    usb_powered: bool,
     low: bool,
     tone: OrbTone,
     theme: &'static Theme,
@@ -5719,26 +5737,39 @@ impl PhotoGhost {
                             .flex()
                             .items_center()
                             .gap(px(m.s(typ.gap_batt)))
-                            .child(battery_glyph(
-                                m,
-                                typ.content_w,
-                                self.level,
-                                self.batt,
-                                self.ink,
-                            ))
-                            .child(styled_text(
-                                self.pct.clone(),
-                                typ.pct,
-                                FontWeight::SEMIBOLD,
-                                if self.low {
-                                    self.tokens.color("ink-low").into()
-                                } else {
-                                    self.ink
-                                },
-                                m,
-                                FONT_NUM,
-                                1.15,
-                            )),
+                            .when(self.usb_powered, |el| {
+                                el.child(styled_text(
+                                    "USB 供电中",
+                                    typ.model,
+                                    FontWeight::MEDIUM,
+                                    self.ink2,
+                                    m,
+                                    FONT_BODY,
+                                    1.15,
+                                ))
+                            })
+                            .when(!self.usb_powered, |el| {
+                                el.child(battery_glyph(
+                                    m,
+                                    typ.content_w,
+                                    self.level,
+                                    self.batt,
+                                    self.ink,
+                                ))
+                                .child(styled_text(
+                                    self.pct.clone(),
+                                    typ.pct,
+                                    FontWeight::SEMIBOLD,
+                                    if self.low {
+                                        self.tokens.color("ink-low").into()
+                                    } else {
+                                        self.ink
+                                    },
+                                    m,
+                                    FONT_NUM,
+                                    1.15,
+                                ))
+                            }),
                     )
                     .child(div().flex_1().min_h(px(0.0)))
                     .child(
@@ -6310,6 +6341,7 @@ fn photo_device_card(
         power: fields.power.to_owned().into(),
         chip: fields.chip,
         level,
+        usb_powered: fields.usb_powered,
         low: fields.low,
         tone: orb_tone(level, snap),
         theme,
@@ -6388,38 +6420,51 @@ fn photo_device_card(
             .flex()
             .items_center()
             .gap(px(metrics.s(typ.gap_batt)))
-            .child(battery_glyph(metrics, typ.content_w, level, batt, ink))
-            .child(styled_text(
-                pct_text,
-                typ.pct,
-                FontWeight::SEMIBOLD,
-                if fields.low {
-                    tokens.color("ink-low").into()
-                } else {
-                    ink
-                },
-                metrics,
-                FONT_NUM,
-                1.15,
-            ))
-            .when(fields.low, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .rounded_full()
-                        .px(px(metrics.s(typ.content_w * 0.02)))
-                        .py(px(metrics.s(typ.content_w * 0.006)))
-                        .bg(tokens.color("danger-bg"))
-                        .child(styled_text(
-                            "低电量",
-                            typ.tag,
-                            FontWeight::SEMIBOLD,
-                            tokens.color("ink-low").into(),
-                            metrics,
-                            FONT_BODY,
-                            1.15,
-                        )),
-                )
+            .when(fields.usb_powered, |el| {
+                el.child(styled_text(
+                    "USB 供电中",
+                    typ.model,
+                    FontWeight::MEDIUM,
+                    ink2,
+                    metrics,
+                    FONT_BODY,
+                    1.15,
+                ))
+            })
+            .when(!fields.usb_powered, |el| {
+                el.child(battery_glyph(metrics, typ.content_w, level, batt, ink))
+                    .child(styled_text(
+                        pct_text.clone(),
+                        typ.pct,
+                        FontWeight::SEMIBOLD,
+                        if fields.low {
+                            tokens.color("ink-low").into()
+                        } else {
+                            ink
+                        },
+                        metrics,
+                        FONT_NUM,
+                        1.15,
+                    ))
+                    .when(fields.low, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .rounded_full()
+                                .px(px(metrics.s(typ.content_w * 0.02)))
+                                .py(px(metrics.s(typ.content_w * 0.006)))
+                                .bg(tokens.color("danger-bg"))
+                                .child(styled_text(
+                                    "低电量",
+                                    typ.tag,
+                                    FontWeight::SEMIBOLD,
+                                    tokens.color("ink-low").into(),
+                                    metrics,
+                                    FONT_BODY,
+                                    1.15,
+                                )),
+                        )
+                    })
             }),
     );
 
@@ -8744,6 +8789,7 @@ fn to_display(status: &BatteryStatus) -> logic::DeviceStatus {
         level: status.level.map(f64::from),
         last: status.last.map(f64::from),
         charging: status.charging,
+        usb_powered: status.power == vxe_core::battery::PowerSource::Usb,
         link: status.link.clone(),
     }
 }
@@ -9135,6 +9181,7 @@ mod tests {
             state,
             level,
             charging: false,
+            power: Default::default(),
             channels: Vec::new(),
             link: "2.4G".to_owned(),
             color: "blue".to_owned(),

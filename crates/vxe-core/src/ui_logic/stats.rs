@@ -61,6 +61,8 @@ pub struct DeviceStatus {
     /// 上一次有效读数（休眠/掉线时展示用）。
     pub last: Option<f64>,
     pub charging: bool,
+    /// 无电池、纯 USB 供电设备（由协议元数据自动识别）。
+    pub usb_powered: bool,
     pub link: String,
 }
 

@@ -1887,7 +1887,7 @@ fn read_once(dev: &DeviceSpec, profile: &Profile) -> ReadResult {
             ReadResult {
                 state: BatteryState::Ok,
                 level: None,
-                charging: profile.id == "bytech-wired-keyboard",
+                charging: false,
             }
         };
     }

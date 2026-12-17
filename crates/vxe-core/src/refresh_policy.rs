@@ -305,6 +305,7 @@ mod tests {
             state,
             level,
             charging,
+            power: Default::default(),
             link: "2.4G".to_string(),
             color: "blue".to_string(),
             colors: Map::new(),

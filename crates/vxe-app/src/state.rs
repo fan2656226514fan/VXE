@@ -1201,6 +1201,7 @@ mod tests {
             state,
             level,
             charging: false,
+            power: Default::default(),
             link: "2.4G".to_owned(),
             color: "blue".to_owned(),
             colors: Map::new(),

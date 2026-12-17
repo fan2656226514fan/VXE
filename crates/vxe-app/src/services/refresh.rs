@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use vxe_core::battery::profiles::{self, Profile};
 use vxe_core::battery::{
-    BatteryState, ChannelLevel, DeviceSpec, DeviceStatus, ReadResult, is_audio,
+    BatteryState, ChannelLevel, DeviceSpec, DeviceStatus, PowerSource, ReadResult, is_audio,
 };
 use vxe_core::config::{self, Store};
 use vxe_core::refresh_policy::{TrayLevelSource, level_for_source};
@@ -191,7 +191,7 @@ fn read_all_with_errors(
         Err(_) => (
             devices
                 .iter()
-                .map(|dev| status_of(dev, ReadResult::default(), dev.profile.clone()))
+                .map(|dev| status_of(dev, ReadResult::default(), dev.profile.clone(), Default::default()))
                 .collect(),
             vec!["device refresh panicked".to_string()],
         ),
@@ -243,7 +243,11 @@ fn collect(
             } else {
                 dev.profile.clone()
             };
-            status_of(dev, info, profile)
+            let power = table
+                .get(&profile)
+                .map(|profile| profile.power)
+                .unwrap_or_default();
+            status_of(dev, info, profile, power)
         })
         .collect();
     // TWS 三路明细：主 level 已按聚合值给出，这里只补明细给详情面板。
@@ -262,7 +266,12 @@ fn collect(
     (statuses, error_texts)
 }
 
-fn status_of(dev: &DeviceSpec, info: ReadResult, profile: String) -> DeviceStatus {
+fn status_of(
+    dev: &DeviceSpec,
+    info: ReadResult,
+    profile: String,
+    power: PowerSource,
+) -> DeviceStatus {
     DeviceStatus {
         id: dev.id.clone(),
         label: dev.label.clone(),
@@ -277,6 +286,7 @@ fn status_of(dev: &DeviceSpec, info: ReadResult, profile: String) -> DeviceStatu
         profile,
         icon: dev.icon.clone(),
         last: None,
+        power,
         channels: Vec::new(),
     }
 }
@@ -517,6 +527,7 @@ pub fn pseudo_statuses(devices: &[Value], last_levels: &Map<String, Value>) -> V
                 link: spec.link,
                 color: spec.color,
                 colors: spec.colors,
+                power: profiles::builtin_power_source(&spec.profile),
                 profile: spec.profile,
                 icon: spec.icon,
                 last,
@@ -570,6 +581,7 @@ mod tests {
             state,
             level,
             charging: false,
+            power: Default::default(),
             link: "2.4G".to_string(),
             color: "blue".to_string(),
             colors: Map::new(),

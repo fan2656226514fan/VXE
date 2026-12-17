@@ -271,6 +271,7 @@ mod tests {
             state: BatteryState::Ok,
             level,
             charging,
+            power: Default::default(),
             link: "2.4G".to_owned(),
             color: "blue".to_owned(),
             colors: Map::new(),

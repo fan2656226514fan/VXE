@@ -111,25 +111,30 @@ pub(super) fn compose(
 
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
     face.text(model, (14.0, 25.0), 134.0, 11.5, 400, main);
-    let outline = ink(Rgba([100, 110, 124, 235]), tokens.ink3());
-    face.round_rect([14.0, 43.5, 19.0, 10.0], 2.6, outline, 1.0);
-    face.round_rect([33.0, 46.3, 1.8, 4.4], 0.8, outline, 0.0);
-    if let Some(level) = fields.level.filter(|v| *v > 0.0) {
-        face.round_rect(
-            [16.1, 45.7, 14.8 * level.min(100.0) / 100.0, 5.6],
-            1.0,
-            tone,
-            0.0,
+    if fields.usb_powered {
+        // No battery: replace the battery glyph + percent row with a USB power label.
+        face.text("USB 供电中", (14.0, 45.0), 134.0, 11.5, 500, main);
+    } else {
+        let outline = ink(Rgba([100, 110, 124, 235]), tokens.ink3());
+        face.round_rect([14.0, 43.5, 19.0, 10.0], 2.6, outline, 1.0);
+        face.round_rect([33.0, 46.3, 1.8, 4.4], 0.8, outline, 0.0);
+        if let Some(level) = fields.level.filter(|v| *v > 0.0) {
+            face.round_rect(
+                [16.1, 45.7, 14.8 * level.min(100.0) / 100.0, 5.6],
+                1.0,
+                tone,
+                0.0,
+            );
+        }
+        face.text(
+            &logic::percent(fields.level.map(f64::from)),
+            (38.0, 48.9),
+            90.0,
+            12.5,
+            600,
+            main,
         );
     }
-    face.text(
-        &logic::percent(fields.level.map(f64::from)),
-        (38.0, 48.9),
-        90.0,
-        12.5,
-        600,
-        main,
-    );
 
     const TRAVEL: f32 = 13.0;
     let left = 14.0;
@@ -547,6 +552,7 @@ mod tests {
             ident: String::new(),
             power: "电池供电",
             low: false,
+            usb_powered: false,
             chip: logic::CardChip {
                 tone: logic::CardTone::Live,
                 text: "实时",

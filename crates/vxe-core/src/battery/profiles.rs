@@ -11793,9 +11793,10 @@ const COMMUNITY11_JSON: &str = r#"{
   "bytech-wired-keyboard": {
     "schema_version": 1,
     "label": "LEOBOG Hi75 键盘（USB 有线）",
-    "vendor": "狼蛛 AULA",
-    "keywords": "AULA 狼蛛 F75 F87 Pro F99 BY Tech Gaming Keyboard USB 有线 键盘",
-    "notes": "258A:010C（LEOBOG Hi75 81 键键盘，铭牌 DC5V 450mA，BY Tech Gaming Keyboard，接口 1 / FF00:0001，feature 6 / 520B）：固件只提供灯光与按键配置，USB 有线模式没有电量查询（同方案 AULA F75/F87 Pro 逆向资料一致：有线只充电，电量由 2.4G 接收器 3554:FA09 上报）。这里只做在线/充电识别，电量显示 --。",
+    "vendor": "LEOBOG",
+    "keywords": "LEOBOG Hi75 81键 BY Tech Gaming Keyboard USB 有线 键盘",
+    "notes": "258A:010C（LEOBOG Hi75 81 键键盘，铭牌 DC5V 450mA，BY Tech Gaming Keyboard，接口 1 / FF00:0001，feature 6 / 520B）：固件只提供灯光与按键配置，USB 有线模式没有电量查询（同方案 AULA F75/F87 Pro 逆向资料一致：有线只充电，电量由 2.4G 接收器 3554:FA09 上报）。该键盘无内置电池，纯 USB 供电；这里标记 power=usb 自动识别，不做电量读取。",
+    "power": "usb",
     "known_ids": [
       {
         "vid": "258A",
@@ -11882,6 +11883,9 @@ pub struct Profile {
     pub source: String,
     pub enabled: bool,
     pub notes: String,
+    /// 供电来源：默认电池供电；`"usb"` 表示无电池的纯 USB 供电设备。
+    #[serde(default, skip_serializing_if = "power_is_battery")]
+    pub power: PowerSource,
     pub known_ids: Vec<KnownId>,
     /// 被动监听参数；仅 `transport = passive` 时使用。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -11892,6 +11896,29 @@ pub struct Profile {
     pub request: Request,
     pub response: Response,
     pub sampling: Sampling,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerSource {
+    #[default]
+    Battery,
+    Usb,
+}
+
+fn power_is_battery(power: &PowerSource) -> bool {
+    *power == PowerSource::Battery
+}
+
+impl PowerSource {
+    /// `"battery"` / `"usb"`；未知值返回 `None`（供 normalize 校验）。
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "battery" | "batt" | "电池" => Some(Self::Battery),
+            "usb" | "wired" | "external" | "usb供电" => Some(Self::Usb),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12976,6 +13003,11 @@ pub fn normalize(raw: &Value, source: &str, fallback_id: &str) -> Result<Profile
             _ => return Err("model_code 必须在 0..0xFFFF".to_string()),
         },
     };
+    let power = match raw.get("power") {
+        None | Some(Value::Null) => PowerSource::Battery,
+        Some(value) => PowerSource::from_str(&as_text(value))
+            .ok_or_else(|| "power 只能是 battery / usb".to_string())?,
+    };
 
     Ok(Profile {
         id,
@@ -12987,6 +13019,7 @@ pub fn normalize(raw: &Value, source: &str, fallback_id: &str) -> Result<Profile
         source: source.to_string(),
         enabled: raw.get("enabled").map(truthy).unwrap_or(true),
         notes: text_field(raw, "notes"),
+        power,
         known_ids,
         passive,
         match_rule: MatchRule {
@@ -13092,6 +13125,15 @@ fn builtin_profiles() -> &'static (HashMap<String, Profile>, Vec<ProfileError>) 
         }
         (table, errors)
     })
+}
+
+/// 内置协议（含外置无法在启动前读取时的默认）的供电来源。
+pub fn builtin_power_source(profile_id: &str) -> PowerSource {
+    builtin_profiles()
+        .0
+        .get(profile_id)
+        .map(|profile| profile.power)
+        .unwrap_or_default()
 }
 
 fn file_stem(path: &Path) -> String {

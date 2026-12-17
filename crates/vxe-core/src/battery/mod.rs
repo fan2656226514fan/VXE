@@ -6,6 +6,7 @@ pub mod decode;
 pub mod models;
 pub mod profiles;
 
+pub use profiles::PowerSource;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -117,6 +118,9 @@ pub struct DeviceStatus {
     pub profile: String,
     pub icon: String,
     pub last: Option<u8>,
+    /// 供电来源（由协议/型号元数据自动识别；无电池的纯 USB 设备为 usb）。
+    #[serde(default)]
+    pub power: PowerSource,
     /// 多路电量明细；单路设备为空。
     #[serde(default)]
     pub channels: Vec<ChannelLevel>,
@@ -245,6 +249,7 @@ mod tests {
             state: BatteryState::Ok,
             level: Some(60),
             charging: false,
+            power: PowerSource::Battery,
             link: "蓝牙".into(),
             color: "blue".into(),
             colors: Map::new(),
@@ -290,6 +295,7 @@ mod tests {
             state: BatteryState::Sleep,
             level: None,
             charging: false,
+            power: PowerSource::Battery,
             link: "2.4G".into(),
             color: "blue".into(),
             colors: Map::new(),

@@ -1264,6 +1264,7 @@ fn to_logic(status: &DeviceStatus) -> logic::DeviceStatus {
         level: status.level.map(f64::from),
         last: status.last.map(f64::from),
         charging: status.charging,
+        usb_powered: status.power == vxe_core::battery::PowerSource::Usb,
         link: status.link.clone(),
     }
 }
@@ -1401,6 +1402,7 @@ mod tests {
             state,
             level: Some(level),
             charging: false,
+            power: Default::default(),
             link: "2.4G".into(),
             color: "blue".into(),
             colors: Default::default(),

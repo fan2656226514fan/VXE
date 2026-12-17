@@ -205,6 +205,7 @@ pub fn card_link(device: &CardConfig, status: Option<&DeviceStatus>) -> String {
 /// 卡片上显示的供电状态。
 pub fn card_power(status: Option<&DeviceStatus>) -> &'static str {
     match status {
+        Some(status) if status.usb_powered => "USB 供电中",
         Some(status)
             if status.charging
                 && matches!(status.state, Some(BatteryState::Ok | BatteryState::Sleep)) =>
@@ -240,6 +241,12 @@ pub struct CardChip {
 
 /// 照片卡状态文案：`state` 优先，历史读数只决定数字。
 pub fn card_chip(status: Option<&DeviceStatus>, level: Option<f64>, low: bool) -> CardChip {
+    if status.is_some_and(|status| status.usb_powered) {
+        return CardChip {
+            tone: CardTone::Live,
+            text: "USB 供电",
+        };
+    }
     let state = status.and_then(|s| s.state);
     let charging = status.map(|s| s.charging).unwrap_or(false)
         && matches!(state, Some(BatteryState::Ok | BatteryState::Sleep));
@@ -649,6 +656,28 @@ mod tests {
         assert!(
             is_device_present(Some(&DeviceStatus::default())),
             "脏数据保留"
+        );
+    }
+
+    #[test]
+    fn usb_powered_devices_report_external_power_and_skip_battery_chip() {
+        let mut device = status(BatteryState::Ok, None);
+        device.usb_powered = true;
+        assert_eq!(card_power(Some(&device)), "USB 供电中");
+        assert_eq!(card_power(None), "电池供电");
+        assert_eq!(
+            card_chip(Some(&device), None, false),
+            CardChip {
+                tone: CardTone::Live,
+                text: "USB 供电",
+            }
+        );
+        // 即使协议层误报 charging，无电池设备也不能显示“充电中”。
+        device.charging = true;
+        assert_eq!(card_power(Some(&device)), "USB 供电中");
+        assert_eq!(
+            card_chip(Some(&device), None, false).text,
+            "USB 供电"
         );
     }
 }
