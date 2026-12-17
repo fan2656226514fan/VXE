@@ -37,7 +37,7 @@ const GPU_IDLE: Duration = Duration::from_secs(5);
 
 /// 内置壁纸：编译期嵌入，单 exe 自包含。
 /// 自定义背景（`background.dat`）优先；「恢复默认」移除该文件后回落到这张。
-const WALLPAPER_JPEG: &[u8] = include_bytes!("../../../src/assets/wallpaper.png");
+const WALLPAPER_PNG: &[u8] = include_bytes!("../../../src/assets/wallpaper.png");
 
 /// Share the full-resolution built-in wallpaper across live views on the UI thread.
 ///
@@ -54,7 +54,7 @@ pub(crate) fn shared_wallpaper() -> Option<Arc<RgbaImage>> {
             return Some(wallpaper);
         }
 
-        match image::load_from_memory(WALLPAPER_JPEG) {
+        match image::load_from_memory(WALLPAPER_PNG) {
             Ok(image) => {
                 let (width, height) = (image.width(), image.height());
                 let wallpaper = Arc::new(image.to_rgba8());
