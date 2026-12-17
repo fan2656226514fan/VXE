@@ -1,8 +1,8 @@
 pub(super) fn slots(n: usize) -> usize {
     match n {
         0 => 0,
-        // 4 台及以上并排展示 2 台（奇数台也保持双卡居中，不因 5 台就退回单卡）。
-        4.. => 2,
+        // 两台时并排展示（没有"轮到谁"的问题）；三台及以上 4 台并排两张（奇数台也保持双卡居中，不因 5 台就退回单卡）。
+        2 | 4.. => 2,
         _ => 1,
     }
 }
@@ -498,6 +498,6 @@ mod tests {
     #[test]
     fn gallery_focus_counts_visible_cards_even_with_cached_readings() {
         let counts: Vec<_> = (0..=12).map(slots).collect();
-        assert_eq!(counts, [0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+        assert_eq!(counts, [0, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
     }
 }
