@@ -320,6 +320,8 @@ pub struct MainView {
     sidebar_anim: Option<SidebarClock>,
     /// Collapsed flag as of the previous render.
     last_collapsed: Option<bool>,
+    /// Pointer is currently over the sidebar (shows the open handle when collapsed).
+    sidebar_hovered: bool,
     /// Rail glider travel between nav pages.
     glider_anim: Option<GliderClock>,
     /// Active nav index as of the previous render.
@@ -608,6 +610,7 @@ impl MainView {
             last_snap: None,
             sidebar_anim: None,
             last_collapsed: None,
+            sidebar_hovered: false,
             glider_anim: None,
             last_glider: None,
             refresh_seen: false,
@@ -2090,6 +2093,8 @@ impl Render for MainView {
             metrics,
             tokens,
             &state,
+            &entity,
+            self.sidebar_hovered,
             glider_index,
             Some(&rail_pillar),
             window.scale_factor(),
@@ -2832,10 +2837,12 @@ fn sidebar(
     metrics: Metrics,
     tokens: &'static Tokens,
     state: &Entity<AppState>,
+    view: &Entity<MainView>,
+    sidebar_hovered: bool,
     glider_index: f32,
     _rail_pillar: Option<&std::sync::Arc<RenderImage>>,
     scale: f32,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let collapsed = snap.collapsed;
     let width = snap.sidebar_w;
     let ink: Hsla = tokens.ink().into();
@@ -3028,7 +3035,9 @@ fn sidebar(
         });
     let quit = quit_parts.button(quit, metrics);
 
+    let hover_view = view.clone();
     let mut root = div()
+        .id("sidebar")
         .relative()
         .flex_none()
         .w(px(metrics.s(width)))
@@ -3048,7 +3057,16 @@ fn sidebar(
         )
         .child(brand)
         .child(nav)
-        .child(quit);
+        .child(quit)
+        .on_hover(move |hovered, _, cx| {
+            let hovered = *hovered;
+            hover_view.update(cx, |view, cx| {
+                if view.sidebar_hovered != hovered {
+                    view.sidebar_hovered = hovered;
+                    cx.notify();
+                }
+            });
+        });
     if !collapsed {
         // Collapse handle centred on the sidebar's right border.
         let state_collapse = state.clone();
@@ -3088,6 +3106,46 @@ fn sidebar(
                         .size(px(metrics.s(11.0)))
                         .text_color(handle_ink)
                         .with_transformation(Transformation::rotate(radians(std::f32::consts::PI))),
+                ),
+        );
+    }
+    if collapsed && sidebar_hovered {
+        // Hovering the collapsed sidebar reveals an open handle on its right border.
+        let state_expand = state.clone();
+        let handle_ink: Hsla = tokens.ink2().into();
+        let handle_line: Hsla = tokens.color("card-line").into();
+        let handle_bg: Hsla = tokens.color("card-hi").into();
+        let accent: Hsla = tokens.accent().into();
+        let chevron = vxe_ui::icons::line_svg(LineIconName::Chevron, metrics.s(11.0));
+        root = root.child(
+            div()
+                .id("sidebar-open")
+                .cursor_pointer()
+                .absolute()
+                .top(px(metrics.s(CANVAS_H / 2.0 - 28.0)))
+                .right(px(metrics.s(0.0)))
+                .w(px(metrics.s(16.0)))
+                .h(px(metrics.s(56.0)))
+                .rounded(px(metrics.s(8.0)))
+                .border_1()
+                .border_color(handle_line)
+                .bg(solid_background(handle_bg))
+                .shadow(vec![BoxShadow::new(
+                    px(0.0),
+                    px(metrics.s(1.0)),
+                    Hsla::from(Rgba { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 0.10 }),
+                )
+                .blur_radius(px(metrics.s(4.0)))])
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |el| el.border_color(accent).bg(solid_background(accent.opacity(0.14))))
+                .on_click(move |_, _, cx| toggle_sidebar(&state_expand, cx))
+                .child(
+                    svg()
+                        .data(chevron.as_bytes())
+                        .size(px(metrics.s(11.0)))
+                        .text_color(handle_ink),
                 ),
         );
     }
