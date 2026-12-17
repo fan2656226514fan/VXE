@@ -64,6 +64,8 @@ pub struct DeviceStatus {
     /// 无电池、纯 USB 供电设备（由协议元数据自动识别）。
     pub usb_powered: bool,
     pub link: String,
+    /// 设备配置的读取协议（用于识别不支持电量的特定链路，如钛度 THS318 2.4G）。
+    pub profile: String,
 }
 
 impl DeviceStatus {

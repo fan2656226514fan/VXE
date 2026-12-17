@@ -1264,6 +1264,7 @@ fn to_logic(status: &DeviceStatus) -> logic::DeviceStatus {
         charging: status.charging,
         usb_powered: status.power == vxe_core::battery::PowerSource::Usb,
         link: status.link.clone(),
+        profile: status.profile.clone(),
     }
 }
 

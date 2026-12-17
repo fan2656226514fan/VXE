@@ -203,9 +203,20 @@ pub fn card_link(device: &CardConfig, status: Option<&DeviceStatus>) -> String {
 }
 
 /// 卡片上显示的供电状态。
+/// 2.4G 接收器不暴露电量通道的设备（目前为钛度 THS318：杰理音频芯片只枚举媒体键）。
+fn no_battery_link(status: &DeviceStatus) -> bool {
+    status.profile.eq_ignore_ascii_case("taidu-ths318-usb")
+}
+
 pub fn card_power(status: Option<&DeviceStatus>) -> &'static str {
     match status {
         Some(status) if status.usb_powered => "USB 供电中",
+        Some(status)
+            if no_battery_link(status)
+                && matches!(status.state, Some(BatteryState::Ok | BatteryState::Sleep)) =>
+        {
+            "2.4G 模式不支持电量"
+        }
         Some(status)
             if status.charging
                 && matches!(status.state, Some(BatteryState::Ok | BatteryState::Sleep)) =>
@@ -276,6 +287,14 @@ pub fn card_chip(status: Option<&DeviceStatus>, level: Option<f64>, low: bool) -
             };
         }
         _ => {}
+    }
+    if status.is_some_and(no_battery_link)
+        && matches!(state, Some(BatteryState::Ok | BatteryState::Sleep))
+    {
+        return CardChip {
+            tone: CardTone::Warn,
+            text: "不支持电量",
+        };
     }
     if level.is_none() {
         return CardChip {
