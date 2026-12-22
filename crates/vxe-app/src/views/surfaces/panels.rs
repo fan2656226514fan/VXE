@@ -11,14 +11,14 @@
 //!   42.5 rows, 3.825 bar).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, FontWeight, Hsla, IntoElement, SharedString, Subscription, Window, div, px,
-    svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FontWeight, Hsla, IntoElement,
+    Pixels, SharedString, Subscription, Window, div, px, svg,
 };
-use image::RgbaImage;
 use serde_json::{Map, Value};
 use vxe_core::battery::{BatteryState, DeviceStatus};
 use vxe_core::events::ThemeId;
@@ -26,20 +26,22 @@ use vxe_core::surface::SurfaceId;
 use vxe_core::ui_logic as logic;
 use vxe_core::ui_logic::metrics::TOOLTIP_WIDTH;
 use vxe_ui::glass;
-use vxe_ui::icons::{LineIconName, line_icon};
+use vxe_ui::icons::{LineIconName, caption_refresh_icon, device_icon, line_icon};
 use vxe_ui::marquee::{MarqueeActivity, marquee_text};
 use vxe_ui::metrics::Metrics;
 use vxe_ui::primitives::PressExt;
 use vxe_ui::primitives::{
-    ControlStyle, OrbTone, PillButtonVariant, RingGaugeSpec, battery_orb, color_mix,
-    icon_button_with_glyph, ring_gauge, window_texture,
+    ControlStyle, OrbTone, PillButtonVariant, RingGaugeSpec, color_mix, icon_button_with_glyph,
+    photo_card_orb, ring_gauge, window_texture,
 };
 use vxe_ui::text::{FONT_BODY, FONT_NUM, TextSpec};
+use vxe_ui::veil;
 use vxe_ui::{Theme, Tokens};
 
 use crate::shell::shared_wallpaper;
 use crate::state::{AppAction, AppState, MainPage};
 use crate::views::main::gradient_bg;
+use crate::views::minimal_style::{band_color, device_icon_of, is_low, pal, status_visual, Pal};
 use crate::views::window_motion;
 
 pub const POPUP_MAX_ROWS: usize = 3;
@@ -58,8 +60,8 @@ const POPUP_FOOTER_H: f32 = 33.0;
 const POPUP_FOOTER_GAP: f32 = 7.5;
 const POPUP_BOTTOM: f32 = 12.0;
 
-const TOOLTIP_ARROW_H: f32 = 8.5;
-const TOOLTIP_TOP: f32 = 6.8;
+pub(crate) const TOOLTIP_TOP_INSET: f32 = 6.8;
+const TOOLTIP_TOP: f32 = TOOLTIP_TOP_INSET;
 const TOOLTIP_PAD: f32 = 17.0;
 const TOOLTIP_BOTTOM: f32 = 3.4;
 const TOOLTIP_HEADER_H: f32 = 32.3;
@@ -104,7 +106,6 @@ impl PanelSettings {
 pub struct PanelView {
     state: Entity<AppState>,
     mode: PanelMode,
-    rows: usize,
     texture: Option<Arc<gpui::RenderImage>>,
     baked_theme: Option<ThemeId>,
     baked_size: (u32, u32),
@@ -115,6 +116,10 @@ pub struct PanelView {
     anim_orbs: bool,
     marquee_active: bool,
     marquee: MarqueeActivity,
+    anim_ripple: bool,
+    /// Last laid-out bounds of the popup refresh button (logical window px).
+    refresh_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    ripple_ring: Option<Arc<gpui::RenderImage>>,
     _state_observation: Subscription,
 }
 
@@ -122,7 +127,7 @@ impl PanelView {
     pub fn new(
         state: Entity<AppState>,
         mode: PanelMode,
-        rows: usize,
+        _rows: usize,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -130,7 +135,6 @@ impl PanelView {
         Self {
             state,
             mode,
-            rows: clamp_rows(mode, rows),
             texture: None,
             baked_theme: None,
             baked_size: (0, 0),
@@ -141,31 +145,16 @@ impl PanelView {
             anim_orbs: false,
             marquee_active: false,
             marquee: MarqueeActivity::new(),
+            anim_ripple: false,
+            refresh_bounds: Rc::new(Cell::new(None)),
+            ripple_ring: None,
             _state_observation: observation,
         }
     }
 
-    pub fn mode(&self) -> PanelMode {
-        self.mode
-    }
-
-    pub fn set_mode(
-        &mut self,
-        mode: PanelMode,
-        rows: usize,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mode = mode;
-        self.rows = clamp_rows(mode, rows);
-        // Keep the old image until render replaces and retires it.
-        self.baked_theme = None;
-        cx.notify();
-    }
-
-    /// Whether the view needs refresh-rate frames (orb ripples / header spin / marquee).
+    /// Whether the view needs refresh-rate frames (orb ripples / header spin / marquee / refresh ripple).
     fn anim_wanted(&self) -> bool {
-        self.anim_orbs || self.anim_spin || self.marquee_active
+        self.anim_orbs || self.anim_spin || self.marquee_active || self.anim_ripple
     }
 
     fn ensure_textures(&mut self, theme: Theme, window: &mut Window, zoom: f32, cx: &gpui::App) {
@@ -188,6 +177,21 @@ impl PanelView {
         {
             return;
         }
+        if let Some(texture) = app.panel_cache.lookup_view(
+            theme.id,
+            (width, card_height),
+            scale,
+            app.background_revision,
+        ) {
+            self.background_revision = Some(app.background_revision);
+            if let Some(old) = self.texture.replace(texture) {
+                crate::views::retire_glass_images(window, [old]);
+            }
+            self.baked_theme = Some(theme.id);
+            self.baked_size = (physical_w, physical_h);
+            self.baked_scale = scale;
+            return;
+        }
         let saved = app.load_saved_background();
         let (custom, params) = app.centered_background_layer(saved.as_deref(), theme.is_dark());
         let builtin = custom.is_none().then(shared_wallpaper).flatten();
@@ -195,7 +199,7 @@ impl PanelView {
         let source = if let Some(source) = custom.or(builtin.as_deref()) {
             source
         } else {
-            fallback = fallback_wallpaper(theme);
+            fallback = crate::views::fallback_wallpaper(theme);
             &fallback
         };
         let texture = glass::bake_window(source, &theme, physical_w, physical_h, scale, params);
@@ -209,14 +213,709 @@ impl PanelView {
     }
 }
 
-impl Render for PanelView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (theme, settings, statuses, refresh_started, base_metrics) = {
+
+impl PanelView {
+    fn render_minimal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (theme_id, settings, statuses, last_refresh, refresh_started, base_metrics, surface, mode) = {
             let app = self.state.read(cx);
             let key = match self.mode {
                 PanelMode::Preview => "display_popup",
                 PanelMode::Hover => "display_tip",
             };
+            let base_metrics = match self.mode {
+                PanelMode::Preview => {
+                    Metrics::surface(SurfaceId::Popup, app.store.popup_scale() as f32)
+                }
+                PanelMode::Hover => {
+                    Metrics::surface(SurfaceId::Tooltip, app.store.tip_scale() as f32)
+                }
+            };
+            let surface = match self.mode {
+                PanelMode::Preview => SurfaceId::Popup,
+                PanelMode::Hover => SurfaceId::Tooltip,
+            };
+            (
+                app.theme,
+                PanelSettings::from_state(app, key),
+                app.statuses.clone(),
+                app.last_refresh.clone(),
+                app.refresh_started,
+                base_metrics,
+                surface,
+                self.mode,
+            )
+        };
+        let motion = window_motion::frame(self.state.read(cx), surface);
+        let metrics = window_motion::metrics(base_metrics, &motion);
+        let pal = pal(theme_id);
+        let spin_ms = refresh_started.map(|start| start.elapsed().as_secs_f32() * 1000.0);
+        let reduce_motion = cx.reduce_motion();
+        let spin_active = !reduce_motion && spin_ms.is_some_and(|ms| ms < 1330.0);
+        let spin_deg = if reduce_motion {
+            0.0
+        } else {
+            spin_ms
+                .map(vxe_ui::motion::refresh_spin_rotation)
+                .unwrap_or(0.0)
+        };
+        self.anim_orbs = false;
+        self.anim_spin = spin_active;
+        self.anim_ripple = false;
+        let card = match mode {
+            PanelMode::Preview => minimal_preview_card(
+                &statuses,
+                &settings,
+                pal,
+                metrics,
+                spin_active,
+                spin_deg,
+            ),
+            PanelMode::Hover => {
+                minimal_hover_card(&statuses, &settings, last_refresh.as_deref(), pal, metrics)
+            }
+        };
+        if self.anim_spin {
+            window.request_animation_frame();
+        }
+        window_motion::wrap(card, &motion, metrics)
+    }
+}
+
+fn min_txt(
+    text: impl Into<SharedString>,
+    size: f32,
+    weight: FontWeight,
+    color: Hsla,
+    metrics: Metrics,
+) -> Div {
+    div()
+        .flex_none()
+        .font_family(FONT_BODY)
+        .text_size(px(metrics.s(size)))
+        .line_height(px(metrics.s(size) * 1.25))
+        .font_weight(weight)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn min_num(
+    text: impl Into<SharedString>,
+    size: f32,
+    weight: FontWeight,
+    color: Hsla,
+    metrics: Metrics,
+) -> Div {
+    div()
+        .flex_none()
+        .font_family(FONT_NUM)
+        .text_size(px(metrics.s(size)))
+        .line_height(px(metrics.s(size) * 1.15))
+        .font_weight(weight)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn min_icon_btn(
+    id: &'static str,
+    icon: LineIconName,
+    glyph_design: f32,
+    pal: Pal,
+    metrics: Metrics,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(metrics.s(26.0)))
+        .rounded(px(metrics.s(7.0)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.hover))
+        .on_click(on_click)
+        .child(line_icon(icon, metrics.s(glyph_design), pal.ink2))
+        .into_any_element()
+}
+
+fn level_of_status(status: &DeviceStatus) -> Option<f32> {
+    let mapped = to_logic(status);
+    logic::level_of(&mapped).level.map(|value| value as f32)
+}
+
+fn min_dot(color: Hsla, metrics: Metrics) -> Div {
+    div()
+        .flex_none()
+        .size(px(metrics.s(5.0)))
+        .rounded_full()
+        .bg(color)
+}
+
+fn minimal_status_line(status: &DeviceStatus, pal: Pal, metrics: Metrics) -> Div {
+    let (color, label, _) = status_visual(status, pal);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(metrics.s(5.0)))
+        .child(min_dot(color, metrics))
+        .child(min_txt(label, 11.5, FontWeight::NORMAL, pal.ink3, metrics))
+}
+
+fn minimal_preview_card(
+    statuses: &[DeviceStatus],
+    settings: &PanelSettings,
+    pal: Pal,
+    metrics: Metrics,
+    spin_active: bool,
+    spin_deg: f32,
+) -> Div {
+    let shown = popup_statuses(statuses, settings.display);
+    let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
+    let more = shown.len().saturating_sub(visible.len());
+    let summary = summary_figures(statuses);
+    let avg = summary.avg;
+    let avg_color = band_color(Some(avg as f32), settings.good, settings.warn, pal);
+    let avg_fill = (avg as f32 / 100.0).clamp(0.0, 1.0);
+    let min_color = band_color(
+        summary.min.map(|value| value as f32),
+        settings.good,
+        settings.warn,
+        pal,
+    );
+    let min_low = is_low(
+        summary.min.map(|value| value as f32),
+        settings.good,
+        settings.warn,
+    );
+    let min_text = logic::percent(summary.min);
+
+    let mut rows = div().flex_none().flex().flex_col();
+    if visible.is_empty() {
+        rows = rows.child(
+            div()
+                .h(px(metrics.s(72.0)))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(metrics.s(6.0)))
+                .child(min_txt(
+                    "还没有添加设备",
+                    12.0,
+                    FontWeight::SEMIBOLD,
+                    pal.ink,
+                    metrics,
+                ))
+                .child(min_txt(
+                    "点下面的「添加设备」开始",
+                    11.0,
+                    FontWeight::NORMAL,
+                    pal.ink3,
+                    metrics,
+                )),
+        );
+    } else {
+        let count = visible.len();
+        for (index, status) in visible.iter().enumerate() {
+            let level = level_of_status(status);
+            let band = band_color(level, settings.good, settings.warn, pal);
+            let low = is_low(level, settings.good, settings.warn);
+            let (_, _, charging) = status_visual(status, pal);
+            let name = if status.label.is_empty() {
+                status.id.clone()
+            } else {
+                status.label.clone()
+            };
+            let fill = level.map_or(0.0, |value| (value / 100.0).clamp(0.0, 1.0));
+            let pct = level.map_or_else(
+                || "--".to_owned(),
+                |value| format!("{}", value.round() as i64),
+            );
+            let mut pct_row = div().flex().items_baseline().gap(px(metrics.s(1.0)));
+            if charging {
+                pct_row = pct_row.child(
+                    div().flex_none().mr(px(metrics.s(2.0))).child(line_icon(
+                        LineIconName::Bolt,
+                        metrics.s(9.0),
+                        pal.good,
+                    )),
+                );
+            }
+            pct_row = pct_row
+                .child(min_num(
+                    pct,
+                    14.5,
+                    FontWeight::BOLD,
+                    if low { pal.low } else { pal.ink },
+                    metrics,
+                ))
+                .when_some(level, |el, _| {
+                    el.child(min_txt("%", 10.5, FontWeight::SEMIBOLD, pal.ink3, metrics))
+                });
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics.s(10.0)))
+                    .h(px(metrics.s(54.0)))
+                    .when(index + 1 < count, |el| {
+                        el.border_b_1().border_color(pal.line)
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(metrics.s(30.0)))
+                            .rounded(px(metrics.s(8.0)))
+                            .bg(pal.surface2)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(device_icon(
+                                device_icon_of(status),
+                                metrics.s(16.0),
+                                pal.ink2,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                min_txt(name, 13.0, FontWeight::SEMIBOLD, pal.ink, metrics)
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .truncate(),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(metrics.s(2.0)))
+                                    .child(minimal_status_line(status, pal, metrics)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .child(pct_row)
+                            .child(
+                                div()
+                                    .mt(px(metrics.s(5.0)))
+                                    .w(px(metrics.s(54.0)))
+                                    .h(px(metrics.s(3.0)))
+                                    .rounded(px(metrics.s(2.0)))
+                                    .bg(pal.surface2)
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(fill))
+                                            .rounded(px(metrics.s(2.0)))
+                                            .bg(band),
+                                    ),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    div()
+        .relative()
+        .size_full()
+        .p(px(metrics.s(16.0)))
+        .pb(px(metrics.s(14.0)))
+        .rounded(px(metrics.s(14.0)))
+        .bg(pal.surface)
+        .border_1()
+        .border_color(pal.line)
+        .overflow_hidden()
+        .font_family(FONT_BODY)
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .h(px(metrics.s(26.0)))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(min_txt("VXE", 11.5, FontWeight::BOLD, pal.ink3, metrics))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(metrics.s(2.0)))
+                        .child(
+                            div()
+                                .id("min-panel-refresh")
+                                .flex_none()
+                                .size(px(metrics.s(26.0)))
+                                .rounded(px(metrics.s(7.0)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.hover))
+                                .on_click(|_, _, _| {
+                                    crate::state::send_global_action(AppAction::RefreshNow)
+                                })
+                                .child(caption_refresh_icon(
+                                    metrics.s(15.0),
+                                    metrics.s(1.5),
+                                    if spin_active { pal.accent } else { pal.ink2 },
+                                    spin_deg,
+                                )),
+                        )
+                        .child(min_icon_btn(
+                            "min-panel-close",
+                            LineIconName::Close,
+                            12.0,
+                            pal,
+                            metrics,
+                            |_, _, _| {
+                                crate::state::send_global_action(AppAction::Hide(SurfaceId::Popup))
+                            },
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_end()
+                .justify_between()
+                .pt(px(metrics.s(10.0)))
+                .pb(px(metrics.s(14.0)))
+                .border_b_1()
+                .border_color(pal.line)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(min_txt(
+                            "平均电量",
+                            11.5,
+                            FontWeight::NORMAL,
+                            pal.ink3,
+                            metrics,
+                        ))
+                        .child(
+                            div()
+                                .mt(px(metrics.s(6.0)))
+                                .flex()
+                                .items_baseline()
+                                .gap(px(metrics.s(2.0)))
+                                .child(min_num(
+                                    format!("{avg}"),
+                                    36.0,
+                                    FontWeight::BOLD,
+                                    pal.ink,
+                                    metrics,
+                                ))
+                                .child(min_txt(
+                                    "%",
+                                    16.0,
+                                    FontWeight::SEMIBOLD,
+                                    pal.ink3,
+                                    metrics,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .mt(px(metrics.s(12.0)))
+                                .w(px(metrics.s(168.0)))
+                                .h(px(metrics.s(4.0)))
+                                .rounded(px(metrics.s(2.0)))
+                                .bg(pal.surface2)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(avg_fill))
+                                        .rounded(px(metrics.s(2.0)))
+                                        .bg(avg_color),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(metrics.s(7.0)))
+                        .pb(px(metrics.s(2.0)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .child(min_txt("在线", 12.0, FontWeight::NORMAL, pal.ink3, metrics))
+                                .child(div().ml(px(metrics.s(5.0))).child(min_num(
+                                    format!("{} / {}", summary.online, summary.total),
+                                    12.5,
+                                    FontWeight::SEMIBOLD,
+                                    pal.ink,
+                                    metrics,
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .child(min_txt("最低", 12.0, FontWeight::NORMAL, pal.ink3, metrics))
+                                .child(div().ml(px(metrics.s(5.0))).child(min_num(
+                                    min_text,
+                                    12.5,
+                                    FontWeight::SEMIBOLD,
+                                    if min_low { min_color } else { pal.ink },
+                                    metrics,
+                                ))),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .mt(px(metrics.s(14.0)))
+                .mb(px(metrics.s(4.0)))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(min_txt("设备", 12.0, FontWeight::SEMIBOLD, pal.ink3, metrics))
+                .child(min_txt(
+                    format!("{} 台", shown.len()),
+                    12.0,
+                    FontWeight::NORMAL,
+                    pal.ink3,
+                    metrics,
+                )),
+        )
+        .child(rows)
+        .when(more > 0, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .h(px(metrics.s(22.0)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(min_txt(
+                        format!("还有 {more} 台设备"),
+                        11.5,
+                        FontWeight::NORMAL,
+                        pal.ink3,
+                        metrics,
+                    )),
+            )
+        })
+        .child(
+            div()
+                .mt_auto()
+                .flex()
+                .gap(px(metrics.s(8.0)))
+                .child(
+                    div()
+                        .id("min-panel-add")
+                        .flex_1()
+                        .h(px(metrics.s(34.0)))
+                        .rounded(px(metrics.s(8.0)))
+                        .border_1()
+                        .border_color(pal.line)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(metrics.s(5.0)))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.hover))
+                        .on_click(|_, _, _| {
+                            crate::state::send_global_action(AppAction::Hide(SurfaceId::Popup));
+                            crate::state::send_global_action(AppAction::OpenAdd);
+                        })
+                        .child(line_icon(LineIconName::Plus, metrics.s(10.0), pal.ink))
+                        .child(min_txt("添加设备", 13.0, FontWeight::SEMIBOLD, pal.ink, metrics)),
+                )
+                .child(
+                    div()
+                        .id("min-panel-open")
+                        .flex_1()
+                        .h(px(metrics.s(34.0)))
+                        .rounded(px(metrics.s(8.0)))
+                        .bg(pal.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.opacity(0.88))
+                        .on_click(|_, _, _| {
+                            crate::state::send_global_action(AppAction::Hide(SurfaceId::Popup));
+                            crate::state::send_global_action(AppAction::OpenMain(Some(
+                                crate::state::MainPage::Summary,
+                            )));
+                        })
+                        .child(min_txt(
+                            "打开面板",
+                            13.0,
+                            FontWeight::SEMIBOLD,
+                            pal.on_accent,
+                            metrics,
+                        )),
+                ),
+        )
+}
+
+/// 极简悬停卡。布局高度（10 顶 + 18 头 + 每行 33 + 14 底 + 1px 边框 ×2）
+/// 与 `vxe_core::ui_logic::metrics::minimal_tooltip_design_height` 一一对应，
+/// 窗口按它定高；改动行高或内边距时两边要一起改。
+fn minimal_hover_card(
+    statuses: &[DeviceStatus],
+    settings: &PanelSettings,
+    last_refresh: Option<&str>,
+    pal: Pal,
+    metrics: Metrics,
+) -> Div {
+    let shown = popup_statuses(statuses, settings.display);
+    let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
+    let mut body = div()
+        .size_full()
+        .rounded(px(metrics.s(10.0)))
+        .bg(pal.surface)
+        .border_1()
+        .border_color(pal.line)
+        .overflow_hidden()
+        .font_family(FONT_BODY)
+        .p(px(metrics.s(14.0)))
+        .pt(px(metrics.s(10.0)))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .h(px(metrics.s(18.0)))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(min_txt("VXE", 10.5, FontWeight::NORMAL, pal.ink3, metrics))
+                .child(min_txt(
+                    format!("刷新 {}", last_refresh.unwrap_or("--:--")),
+                    10.5,
+                    FontWeight::NORMAL,
+                    pal.ink3,
+                    metrics,
+                )),
+        );
+    if visible.is_empty() {
+        return body.child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .child(min_txt(
+                    "还没有添加设备",
+                    11.5,
+                    FontWeight::NORMAL,
+                    pal.ink3,
+                    metrics,
+                )),
+        );
+    }
+    for status in visible {
+        let level = level_of_status(status);
+        let band = band_color(level, settings.good, settings.warn, pal);
+        let low = is_low(level, settings.good, settings.warn);
+        let (_, label, charging) = status_visual(status, pal);
+        let name = if status.label.is_empty() {
+            status.id.clone()
+        } else {
+            status.label.clone()
+        };
+        let fill = level.map_or(0.0, |value| (value / 100.0).clamp(0.0, 1.0));
+        let pct = level.map_or_else(
+            || "--".to_owned(),
+            |value| format!("{}%", value.round() as i64),
+        );
+        let mut pct_el = div().ml_auto().flex().items_center().gap(px(metrics.s(1.0)));
+        if charging {
+            pct_el = pct_el.child(line_icon(LineIconName::Bolt, metrics.s(8.0), pal.good));
+        }
+        pct_el = pct_el.child(min_num(
+            pct,
+            12.0,
+            FontWeight::BOLD,
+            if low { pal.low } else { pal.ink },
+            metrics,
+        ));
+        body = body.child(
+            div()
+                .flex_none()
+                .pt(px(metrics.s(8.0)))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(metrics.s(5.0)))
+                        .child(
+                            min_txt(name, 12.0, FontWeight::SEMIBOLD, pal.ink, metrics)
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .truncate(),
+                        )
+                        .child(min_txt(label, 11.0, FontWeight::NORMAL, pal.ink3, metrics))
+                        .child(pct_el),
+                )
+                .child(
+                    div()
+                        .mt(px(metrics.s(7.0)))
+                        .w_full()
+                        .h(px(metrics.s(3.0)))
+                        .rounded(px(metrics.s(2.0)))
+                        .bg(pal.surface2)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(fill))
+                                .rounded(px(metrics.s(2.0)))
+                                .bg(band),
+                        ),
+                ),
+        );
+    }
+    body
+}
+
+impl Render for PanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let minimal = {
+            let app = self.state.read(cx);
+            let minimal = crate::views::minimal_style::is_minimal(&app.store);
+            crate::views::minimal_style::sync_button_motion(minimal);
+            minimal
+        };
+        if minimal {
+            return self.render_minimal(window, cx);
+        }
+        let (
+            theme,
+            settings,
+            statuses,
+            refresh_started,
+            base_metrics,
+            refreshing,
+            refresh_age,
+            refresh_finish_age,
+        ) = {
+            let app = self.state.read(cx);
+            let key = match self.mode {
+                PanelMode::Preview => "display_popup",
+                PanelMode::Hover => "display_tip",
+            };
+            let (refreshing, refresh_age, refresh_finish_age) =
+                app.refresh_clock(Instant::now());
             (
                 Theme::from_id(app.theme),
                 PanelSettings::from_state(app, key),
@@ -230,20 +929,39 @@ impl Render for PanelView {
                         Metrics::surface(SurfaceId::Tooltip, app.store.tip_scale() as f32)
                     }
                 },
+                refreshing,
+                refresh_age,
+                refresh_finish_age,
             )
         };
         self.ensure_textures(theme, window, base_metrics.zoom, cx);
         let viewport = window.viewport_size();
         let window_size = (f32::from(viewport.width), f32::from(viewport.height));
         let tokens = theme.tokens;
+        let reduce_motion = cx.reduce_motion();
+        let refresh_fx = veil::refresh_fx(
+            refreshing,
+            refresh_age,
+            refresh_finish_age,
+            reduce_motion,
+        );
+        let bump_w = refresh_fx.bump_weight();
         let spin_ms = refresh_started.map(|start| start.elapsed().as_secs_f32() * 1000.0);
-        let spin_active = spin_ms.is_some_and(|ms| ms < 1330.0);
-        let spin_deg = spin_ms
-            .map(vxe_ui::motion::refresh_spin_rotation)
-            .unwrap_or(0.0);
+        let spin_active = !reduce_motion && spin_ms.is_some_and(|ms| ms < 1330.0);
+        let spin_deg = if reduce_motion {
+            0.0
+        } else {
+            spin_ms
+                .map(vxe_ui::motion::refresh_spin_rotation)
+                .unwrap_or(0.0)
+        };
         self.anim_orbs = self.mode == PanelMode::Preview;
         self.anim_spin = spin_active;
         self.marquee_active = self.marquee.take();
+        self.anim_ripple = refresh_fx.active;
+        if self.anim_ripple || self.anim_spin {
+            window.request_animation_frame();
+        }
         if !self.anim_ticker {
             self.anim_ticker = true;
             cx.spawn_in(window, async move |weak, cx| {
@@ -252,18 +970,29 @@ impl Render for PanelView {
                         break;
                     };
                     let visible = cx.update(|window, _| window.is_visible()).unwrap_or(false);
+                    // The tooltip window never activates; poll the global refresh
+                    // clock so its ripple starts without waiting for a state-triggered draw.
                     let wanted = cx
-                        .update(|_, app| entity.read(app).anim_wanted())
+                        .update(|_, app| {
+                            let view = entity.read(app);
+                            if view.anim_wanted() {
+                                return true;
+                            }
+                            let (refreshing, age, finish) =
+                                view.state.read(app).refresh_clock(Instant::now());
+                            veil::refresh_fx(refreshing, age, finish, false).active
+                        })
                         .unwrap_or(false);
                     if visible && wanted {
-                        cx.update(|_, app| {
+                        cx.update(|window, app| {
                             entity.update(app, |_, cx| cx.notify());
+                            window.refresh();
                         })
                         .ok();
                         cx.background_executor().timer(vxe_win::vsync::frame_interval()).await;
                     } else {
                         cx.background_executor()
-                            .timer(Duration::from_millis(150))
+                            .timer(Duration::from_millis(60))
                             .await;
                     }
                 }
@@ -279,43 +1008,88 @@ impl Render for PanelView {
         let metrics = window_motion::metrics(base_metrics, &motion);
         let style = ControlStyle::new(theme, metrics);
         let texture = self.texture.clone();
+        let ripple_image = (!reduce_motion && refresh_fx.active)
+            .then(|| self.ripple_ring.get_or_insert_with(veil::ripple_ring_texture).clone());
 
         window_motion::wrap(
             match self.mode {
-                PanelMode::Preview => preview_root(
-                    texture,
-                    preview_card(
-                        &statuses,
-                        theme,
+                PanelMode::Preview => {
+                    let origin = popup_refresh_origin(self.refresh_bounds.get(), window_size, metrics);
+                    let ripple = ripple_image.map(|image| {
+                        veil::ripple_layer(origin, metrics.zoom, refresh_fx.rings, image)
+                    });
+                    preview_root(
+                        texture,
+                        preview_card(
+                            &statuses,
+                            theme,
+                            tokens,
+                            metrics,
+                            style,
+                            &settings,
+                            &self.state,
+                            spin_active,
+                            spin_deg,
+                            &self.marquee,
+                            self.refresh_bounds.clone(),
+                            bump_w,
+                        )
+                        .into_any_element(),
                         tokens,
                         metrics,
-                        style,
-                        &settings,
-                        &self.state,
-                        spin_active,
-                        spin_deg,
-                        &self.marquee,
+                        window_size,
+                        ripple,
                     )
-                    .into_any_element(),
-                    tokens,
-                    metrics,
-                    window_size,
-                )
-                .into_any_element(),
-                PanelMode::Hover => hover_root(
-                    texture,
-                    hover_card(&statuses, tokens, metrics, &settings, &self.marquee)
-                        .into_any_element(),
-                    tokens,
-                    metrics,
-                    window_size,
-                )
-                .into_any_element(),
+                    .into_any_element()
+                }
+                PanelMode::Hover => {
+                    let origin = hover_refresh_origin(window_size, metrics);
+                    let ripple = ripple_image.map(|image| {
+                        let local = (origin.0, origin.1 - metrics.s(TOOLTIP_TOP));
+                        veil::ripple_layer(local, metrics.zoom, refresh_fx.rings, image)
+                    });
+                    hover_root(
+                        texture,
+                        hover_card(&statuses, tokens, metrics, &settings, &self.marquee, bump_w)
+                            .into_any_element(),
+                        tokens,
+                        metrics,
+                        window_size,
+                        ripple,
+                    )
+                    .into_any_element()
+                }
             },
             &motion,
             metrics,
         )
     }
+}
+
+fn popup_refresh_origin(
+    bounds: Option<Bounds<Pixels>>,
+    window_size: (f32, f32),
+    metrics: Metrics,
+) -> (f32, f32) {
+    bounds.map_or(
+        (
+            window_size.0 - metrics.s(POPUP_PAD_X + 33.0 + 3.0 + 16.5),
+            metrics.s(8.25 + 16.5),
+        ),
+        |b| {
+            (
+                f32::from(b.origin.x + b.size.width / 2.0),
+                f32::from(b.origin.y + b.size.height / 2.0),
+            )
+        },
+    )
+}
+
+fn hover_refresh_origin(window_size: (f32, f32), metrics: Metrics) -> (f32, f32) {
+    (
+        window_size.0 - metrics.s(TOOLTIP_PAD),
+        metrics.s(TOOLTIP_TOP + TOOLTIP_HEADER_H * 0.5),
+    )
 }
 
 fn preview_root(
@@ -324,6 +1098,7 @@ fn preview_root(
     tokens: &'static Tokens,
     metrics: Metrics,
     window_size: (f32, f32),
+    ripple: Option<Div>,
 ) -> impl IntoElement {
     let mut root = div()
         .relative()
@@ -341,6 +1116,7 @@ fn preview_root(
         root = root.child(window_texture(texture, window_size, POPUP_RADIUS, metrics));
     }
     root.child(div().relative().size_full().child(content))
+        .when_some(ripple, |el, layer| el.child(layer))
 }
 
 fn hover_root(
@@ -349,6 +1125,7 @@ fn hover_root(
     tokens: &'static Tokens,
     metrics: Metrics,
     window_size: (f32, f32),
+    ripple: Option<Div>,
 ) -> impl IntoElement {
     let card_line = tokens.color("card-line");
     let card = tokens.color("card");
@@ -377,7 +1154,7 @@ fn hover_root(
             metrics,
         ));
     }
-    div()
+    let mut root = div()
         .relative()
         .size_full()
         .font_family(FONT_BODY)
@@ -404,7 +1181,21 @@ fn hover_root(
                 .inset_0()
                 .pt(px(metrics.s(TOOLTIP_TOP)))
                 .child(content),
-        )
+        );
+    if let Some(layer) = ripple {
+        root = root.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(metrics.s(TOOLTIP_TOP)))
+                .bottom_0()
+                .rounded(px(metrics.s(TOOLTIP_CARD_RADIUS)))
+                .overflow_hidden()
+                .child(layer),
+        );
+    }
+    root
 }
 
 fn arrow_svg(card_line: gpui::Rgba, card: gpui::Rgba) -> String {
@@ -441,6 +1232,8 @@ fn preview_card(
     spin_active: bool,
     spin_deg: f32,
     marquee: &MarqueeActivity,
+    refresh_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    bump_w: f32,
 ) -> impl IntoElement {
     let shown = popup_statuses(statuses, settings.display);
     let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
@@ -449,7 +1242,6 @@ fn preview_card(
     let ink: Hsla = tokens.ink().into();
     let ink2: Hsla = tokens.ink2().into();
     let ink3: Hsla = tokens.ink3().into();
-    let accent: Hsla = tokens.accent().into();
 
     let hero_color: Hsla = if summary.total == 0 {
         tokens.color("faint").into()
@@ -491,12 +1283,12 @@ fn preview_card(
         None => tokens.color("gray").into(),
     };
     let track: Hsla = tokens.color("track").into();
-    let state_add = state.clone();
 
     let rows: Vec<gpui::AnyElement> = visible
         .iter()
         .map(|status| {
-            preview_row(status, theme, tokens, metrics, settings, marquee).into_any_element()
+            preview_row(status, theme, tokens, metrics, settings, marquee, bump_w)
+                .into_any_element()
         })
         .collect();
 
@@ -519,12 +1311,6 @@ fn preview_card(
                 .flex_col()
                 .justify_center()
                 .gap(px(metrics.s(7.5)))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    let app = state_add.read(cx);
-                    app.send_action(AppAction::Hide(SurfaceId::Popup));
-                    app.send_action(AppAction::OpenAdd);
-                })
                 .child(txt(
                     "还没有添加设备",
                     TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
@@ -534,13 +1320,11 @@ fn preview_card(
                     "点下面的「添加设备」开始",
                     TextSpec::new(FONT_BODY, 9.75, FontWeight::NORMAL).scaled(metrics),
                     ink3,
-                ))
-                .press_feedback(),
+                )),
         );
     }
 
     let more_row = (more > 0).then(|| {
-        let state_more = state.clone();
         div()
             .id("panel-more")
             .flex_none()
@@ -549,22 +1333,16 @@ fn preview_card(
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                let app = state_more.read(cx);
-                app.send_action(AppAction::Hide(SurfaceId::Popup));
-                app.send_action(AppAction::OpenMain(Some(MainPage::Summary)));
-            })
             .child(txt(
-                format!("还有 {more} 台设备 · 打开面板查看"),
+                format!("还有 {more} 台设备"),
                 TextSpec::new(FONT_BODY, 9.75, FontWeight::NORMAL).scaled(metrics),
                 ink3,
             ))
-            .press_feedback()
     });
 
     let state_add_footer = state.clone();
     let state_open_footer = state.clone();
+    let refresh_bounds_prepaint = refresh_bounds;
 
     div()
         .size_full()
@@ -602,26 +1380,34 @@ fn preview_card(
                         .flex()
                         .items_center()
                         .gap(px(metrics.s(3.0)))
-                        .child(icon_button_with_glyph(
-                            "panel-refresh",
-                            33,
-                            PillButtonVariant::Soft,
-                            false,
-                            move |color| {
-                                let data = vxe_ui::icons::refresh_svg(
-                                    metrics.s(9.75),
-                                    spin_active,
-                                    spin_deg,
-                                );
-                                svg()
-                                    .data(data.as_bytes())
-                                    .size(px(metrics.s(9.75)))
-                                    .text_color(color)
-                                    .into_any_element()
-                            },
-                            |_, _, _| crate::state::send_global_action(AppAction::RefreshNow),
-                            style,
-                        ))
+                        .child(
+                            div()
+                                .flex_none()
+                                .on_children_prepainted(move |bounds, _, _| {
+                                    if let Some(bounds) = bounds.first() {
+                                        refresh_bounds_prepaint.set(Some(*bounds));
+                                    }
+                                })
+                                .child(icon_button_with_glyph(
+                                    "panel-refresh",
+                                    33,
+                                    PillButtonVariant::Soft,
+                                    false,
+                                    move |color| {
+                                        vxe_ui::icons::refresh_icon_with_stroke(
+                                            metrics.s(17.0),
+                                            metrics.s(1.3),
+                                            color,
+                                            if spin_active { spin_deg } else { 0.0 },
+                                        )
+                                        .into_any_element()
+                                    },
+                                    |_, _, _| {
+                                        crate::state::send_global_action(AppAction::RefreshNow)
+                                    },
+                                    style,
+                                )),
+                        )
                         .child(icon_button_with_glyph(
                             "panel-close",
                             33,
@@ -671,7 +1457,7 @@ fn preview_card(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(battery_orb(
+                                .child(photo_card_orb(
                                     &theme,
                                     metrics,
                                     tone,
@@ -738,7 +1524,7 @@ fn preview_card(
                         )),
                 ),
         )
-        // 设备 / + 添加
+        // 设备
         .child(
             div()
                 .flex_none()
@@ -751,22 +1537,7 @@ fn preview_card(
                     "设备",
                     TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
                     ink,
-                ))
-                .child(
-                    div()
-                        .id("panel-add-link")
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_click(|_, _, _| crate::state::send_global_action(AppAction::OpenAdd))
-                        .child(txt(
-                            "+ 添加",
-                            TextSpec::new(FONT_BODY, 11.25, FontWeight::MEDIUM).scaled(metrics),
-                            accent,
-                        ))
-                        .press_feedback(),
-                ),
+                )),
         )
         .child(
             div()
@@ -852,6 +1623,7 @@ fn preview_row(
     metrics: Metrics,
     settings: &PanelSettings,
     marquee: &MarqueeActivity,
+    bump_w: f32,
 ) -> impl IntoElement {
     let mapped = to_logic(status);
     let display = logic::level_of(&mapped);
@@ -898,6 +1670,9 @@ fn preview_row(
     let bolt_color = base;
     let track: Hsla = tokens.color("track").into();
     let state_devices = status.id.clone();
+    let accent: Hsla = tokens.accent().into();
+    let num_color = crate::views::main::bumped_pct_color(num_color, accent, bump_w);
+    let pct_color = crate::views::main::bumped_pct_color(pct_color, accent, bump_w);
 
     div()
         .id(format!("panel-row-{state_devices}"))
@@ -908,15 +1683,6 @@ fn preview_row(
         .rounded(px(metrics.s(14.0)))
         .border_1()
         .border_color(tokens.color("card-line"))
-        .cursor_pointer()
-        .hover(move |el| {
-            el.border_color(tokens.color("card-line-hover"))
-                .top(px(-metrics.s(1.0)))
-        })
-        .on_click(|_, _, _| {
-            crate::state::send_global_action(AppAction::Hide(SurfaceId::Popup));
-            crate::state::send_global_action(AppAction::OpenMain(Some(MainPage::Devices)));
-        })
         .child(
             div()
                 .absolute()
@@ -977,7 +1743,7 @@ fn preview_row(
         .child(
             div()
                 .absolute()
-                .top(px(metrics.s(12.75)))
+                .top(px(metrics.s(12.75 + crate::views::main::bump_lift(bump_w))))
                 .right(px(metrics.s(12.0)))
                 .flex()
                 .items_center()
@@ -1000,7 +1766,6 @@ fn preview_row(
                     pct_color,
                 )),
         )
-        .press_feedback()
 }
 
 fn hover_card(
@@ -1009,6 +1774,7 @@ fn hover_card(
     metrics: Metrics,
     settings: &PanelSettings,
     marquee: &MarqueeActivity,
+    bump_w: f32,
 ) -> impl IntoElement {
     let shown = popup_statuses(statuses, settings.display);
     let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
@@ -1020,7 +1786,7 @@ fn hover_card(
 
     let rows: Vec<gpui::AnyElement> = visible
         .iter()
-        .map(|status| hover_row(status, tokens, metrics, settings, marquee).into_any_element())
+        .map(|status| hover_row(status, tokens, metrics, settings, marquee, bump_w).into_any_element())
         .collect();
 
     let mut body = div()
@@ -1071,6 +1837,7 @@ fn hover_row(
     metrics: Metrics,
     settings: &PanelSettings,
     marquee: &MarqueeActivity,
+    bump_w: f32,
 ) -> impl IntoElement {
     let mapped = to_logic(status);
     let display = logic::level_of(&mapped);
@@ -1151,11 +1918,22 @@ fn hover_row(
                                 tokens.color("good"),
                             ))
                         })
-                        .child(txt(
-                            percent_text(display.level),
-                            TextSpec::new(FONT_NUM, 11.05, FontWeight::MEDIUM).scaled(metrics),
-                            level_color,
-                        )),
+                        .child({
+                            let color = crate::views::main::bumped_pct_color(
+                                level_color,
+                                tokens.accent().into(),
+                                bump_w,
+                            );
+                            div()
+                                .relative()
+                                .top(px(metrics.s(crate::views::main::bump_lift(bump_w))))
+                                .child(txt(
+                                    percent_text(display.level),
+                                    TextSpec::new(FONT_NUM, 11.05, FontWeight::MEDIUM)
+                                        .scaled(metrics),
+                                    color,
+                                ))
+                        }),
                 ),
         )
         .child(
@@ -1352,14 +2130,15 @@ fn state_color(tokens: &'static Tokens, status: &DeviceStatus) -> Hsla {
 }
 
 fn state_label(status: &DeviceStatus) -> &'static str {
-    match status.state {
-        BatteryState::Ok if status.charging => "充电中",
-        BatteryState::Ok => "已连接",
-        BatteryState::Sleep if status.charging => "充电中",
-        BatteryState::Sleep => "休眠",
-        BatteryState::Absent => "未连接",
-        BatteryState::Error => "读取失败",
-    }
+    logic::state_text(
+        Some(match status.state {
+            BatteryState::Ok => logic::BatteryState::Ok,
+            BatteryState::Sleep => logic::BatteryState::Sleep,
+            BatteryState::Absent => logic::BatteryState::Absent,
+            BatteryState::Error => logic::BatteryState::Error,
+        }),
+        status.charging,
+    )
 }
 
 fn level_text(level: Option<f64>) -> String {
@@ -1376,6 +2155,7 @@ fn percent_text(level: Option<f64>) -> String {
     }
 }
 
+#[cfg(test)]
 fn clamp_rows(mode: PanelMode, rows: usize) -> usize {
     match mode {
         PanelMode::Preview => rows.clamp(0, POPUP_MAX_ROWS),
@@ -1388,16 +2168,6 @@ const BOLT_SVG: &str = concat!(
     r#"<path d="M13.5 2.5 L6 13.5 H11 L10 21.5 L18 10.5 H12.5 L13.5 2.5 Z" "#,
     r#"fill="currentColor" stroke="none"/></svg>"#
 );
-
-fn fallback_wallpaper(theme: Theme) -> RgbaImage {
-    let bg = theme.tokens.color("bg");
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    RgbaImage::from_pixel(
-        256,
-        256,
-        image::Rgba([channel(bg.r), channel(bg.g), channel(bg.b), channel(bg.a)]),
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -1422,16 +2192,6 @@ mod tests {
             icon: "mouse".into(),
             last: Some(level),
             channels: Vec::new(),
-        }
-    }
-
-    fn settings() -> PanelSettings {
-        PanelSettings {
-            display: logic::DeviceDisplay::All,
-            band_colors: logic::BandColors::FACTORY,
-            good: 80,
-            warn: 20,
-            last_refresh: None,
         }
     }
 

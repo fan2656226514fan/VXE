@@ -1,7 +1,8 @@
 use super::super::{
     BatteryStatus, Div, FONT_BODY, FONT_NUM, FontWeight, Hsla, MarqueeActivity, Metrics,
-    RingGaugeSpec, Snapshot, TextSpec, Theme, Tokens, band_rgba, card_display, div, logic,
-    marquee_text, photo_band_rgba, px, ring_gauge, summary_figures_for, text_el,
+    RingGaugeSpec, Snapshot, TextSpec, Theme, Tokens, band_rgba, bump_lift, bumped_pct_color,
+    card_display, div, logic, marquee_text, photo_band_rgba, px, ring_gauge, summary_figures_for,
+    text_el,
 };
 use super::motion::{ease, slots};
 use gpui::prelude::*;
@@ -121,6 +122,8 @@ pub(super) fn render(
     let muted: Hsla = tokens.ink3().into();
     let tone: Hsla = band_rgba(stats.avg_level(), snap, tokens).into();
     let track: Hsla = tokens.color("track").into();
+    let bump_w = snap.refresh_fx.bump_weight();
+    let num_color = bumped_pct_color(ink, tokens.accent().into(), bump_w);
     let label = |s: String, size| {
         text_el(
             s,
@@ -132,8 +135,10 @@ pub(super) fn render(
         text_el(
             s,
             TextSpec::new(FONT_NUM, size, FontWeight::SEMIBOLD).scaled(m),
-            ink,
+            num_color,
         )
+        .relative()
+        .top(p(bump_lift(bump_w)))
     };
     let dot = |color: gpui::Rgba, size: f32| div().flex_none().size(p(size)).rounded_full().bg(color);
     let divider = || div().flex_none().w(px(m.s(1.))).h(p(34.)).bg(muted.opacity(0.16));
