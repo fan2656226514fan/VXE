@@ -3447,22 +3447,19 @@ fn header(
         .when(show_grid_edit, |el| {
             el.child(
                 div()
+                    .occlude()
                     .absolute()
                     .left(style.px(78.0))
                     .top(style.px(24.0))
+                    .flex()
+                    .items_center()
+                    .gap(style.px(8.0))
                     .child(photo_grid_button(
                         snap.photo_editing,
                         grid_scales,
                         style,
                         edit_view,
-                    )),
-            )
-            .child(
-                div()
-                    .occlude()
-                    .absolute()
-                    .left(style.px(120.0))
-                    .top(style.px(25.0))
+                    ))
                     .child(photo_columns_toggle(snap.photo_cols, style, &cols_state)),
             )
         })
