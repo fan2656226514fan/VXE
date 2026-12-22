@@ -21,7 +21,6 @@ use serde_json::{Map, Value, json};
 
 pub const CONFIG_NAME: &str = "config.json";
 
-const DEFAULT_PHOTO_COLS: u8 = 3;
 
 /// 强调色顺序：新设备按 index 取色，与 `theme.PALETTE` 一致。
 pub const PALETTE: [&str; 6] = ["blue", "red", "green", "purple", "amber", "cyan"];
@@ -52,7 +51,6 @@ pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
         "indicator_style": "ring",
         "summary_gallery": true,
         "ui_style": "gallery",
-        "photo_cols": DEFAULT_PHOTO_COLS,
         "sidebar_collapsed": true,
         "display_summary": "all",
         "display_devices": "all",
@@ -339,15 +337,6 @@ impl Store {
             value
         } else {
             1.0
-        }
-    }
-
-    /// Photo-grid columns; only the saved integers 2 and 3 are supported.
-    pub fn photo_cols(&self) -> u8 {
-        match self.get("photo_cols").and_then(Value::as_u64) {
-            Some(3) => 3,
-            Some(2) => 2,
-            _ => DEFAULT_PHOTO_COLS,
         }
     }
 

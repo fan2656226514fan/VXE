@@ -339,8 +339,6 @@ pub struct AppState {
     pub motion_freeze: Option<f32>,
     /// Active main-window page.
     pub page: MainPage,
-    /// Photo-card columns (2 or 3, clamped).
-    pub photo_cols: u8,
     /// Sidebar collapsed to the 60 px icon rail.
     pub sidebar_collapsed: bool,
     /// A refresh is in flight (drives the header spinner).
@@ -413,7 +411,6 @@ impl AppState {
         self.settings_reset_revision = self.settings_reset_revision.wrapping_add(1);
         self.theme = ThemeId::Light;
         self.theme_recheck = true;
-        self.photo_cols = self.store.photo_cols();
         self.sidebar_collapsed = true;
         self.hotkey_rebind_error = None;
         self.low_notify.clear();
@@ -600,7 +597,6 @@ impl AppState {
             crate::services::refresh::pseudo_statuses(&devices, &last_levels),
         );
         let theme = store.ui_theme();
-        let photo_cols = store.photo_cols();
         let sidebar_collapsed = store
             .get("sidebar_collapsed")
             .and_then(Value::as_bool)
@@ -620,7 +616,6 @@ impl AppState {
             theme_recheck: false,
             motion_freeze: None,
             page: MainPage::Summary,
-            photo_cols,
             sidebar_collapsed,
             refreshing: false,
             hotkey_rebind_error: None,
@@ -946,19 +941,6 @@ impl AppState {
             .set("sidebar_collapsed", Value::Bool(self.sidebar_collapsed))
         {
             eprintln!("[state] persist sidebar_collapsed failed: {error}");
-        }
-        true
-    }
-
-    /// Set the photo-card column count (clamped to 2..=3) and persist it.
-    pub fn set_photo_cols(&mut self, cols: u8) -> bool {
-        let next = cols.clamp(2, 3);
-        if next == self.photo_cols {
-            return false;
-        }
-        self.photo_cols = next;
-        if let Err(error) = self.store.set("photo_cols", Value::from(next)) {
-            eprintln!("[state] persist photo_cols failed: {error}");
         }
         true
     }

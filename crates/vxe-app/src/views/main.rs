@@ -2681,7 +2681,6 @@ impl std::ops::Deref for Snapshot {
 struct SnapshotData {
     theme: ThemeId,
     page: MainPage,
-    photo_cols: u8,
     collapsed: bool,
     refreshing: bool,
     last_refresh: Option<String>,
@@ -2739,7 +2738,6 @@ fn snapshot(state: &AppState) -> Snapshot {
     let data = SnapshotData {
         theme: state.theme,
         page,
-        photo_cols: state.photo_cols,
         collapsed: state.sidebar_collapsed,
         refreshing: state.refreshing,
         last_refresh: state.last_refresh.clone(),
@@ -3311,7 +3309,6 @@ fn header(
     let theme_bounds_prepaint = theme_button_bounds.clone();
     let theme_bounds_click = theme_button_bounds.clone();
     let refresh_bounds_prepaint = refresh_button_bounds.clone();
-    let cols_state = state.clone();
     let edit_view = view.clone();
     let refresh_view = view.clone();
 
@@ -3451,16 +3448,12 @@ fn header(
                     .absolute()
                     .left(style.px(78.0))
                     .top(style.px(24.0))
-                    .flex()
-                    .items_center()
-                    .gap(style.px(8.0))
                     .child(photo_grid_button(
                         snap.photo_editing,
                         grid_scales,
                         style,
                         edit_view,
-                    ))
-                    .child(photo_columns_toggle(snap.photo_cols, style, &cols_state)),
+                    )),
             )
         })
         .when(snap.page == MainPage::Summary, |el| {
@@ -3814,95 +3807,6 @@ fn summary_display_toggle(
                 )
                 .children(items),
         )
-}
-
-fn photo_columns_toggle(
-    selected: u8,
-    style: ControlStyle,
-    state: &Entity<AppState>,
-) -> impl IntoElement {
-    let metrics = style.metrics;
-    let ink = style.color("ink");
-    let ink3 = style.color("ink-3");
-    let options: Vec<(u8, SharedString)> = vec![(2, "2 张".into()), (3, "3 张".into())];
-    let items: Vec<AnyElement> = options
-        .into_iter()
-        .map(|(value, label)| {
-            let active = selected == value;
-            let color: Hsla = if active {
-                Hsla::from(Rgba {
-                    r: 22.0 / 255.0,
-                    g: 24.0 / 255.0,
-                    b: 29.0 / 255.0,
-                    a: 1.0,
-                })
-            } else {
-                ink3
-            };
-            let state = state.clone();
-            div()
-                .id(gpui::ElementId::named_usize("header-cols", value as usize))
-                .flex_none()
-                .h(px(metrics.s(22.0)))
-                .px(px(metrics.s(8.0)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(metrics.s(7.0)))
-                .when(active, |el| {
-                    el.bg(solid_background(Rgba {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: 1.0,
-                    }))
-                    .shadow(vec![
-                        BoxShadow::new(
-                            px(0.0),
-                            px(metrics.s(1.0)),
-                            Hsla::from(Rgba {
-                                r: 20.0 / 255.0,
-                                g: 20.0 / 255.0,
-                                b: 45.0 / 255.0,
-                                a: 0.20,
-                            }),
-                        )
-                        .blur_radius(px(metrics.s(3.0))),
-                    ])
-                })
-                .text_color(color)
-                .cursor_pointer()
-                .when(!active, |el| el.hover(move |el| el.text_color(ink)))
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |app, cx| {
-                        if app.set_photo_cols(value) {
-                            cx.notify();
-                            println!("[main] photo cols -> {value}");
-                        }
-                    });
-                })
-                .font_family(FONT_BODY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(metrics.font(12.5)))
-                .line_height(px(metrics.font(12.5)))
-                .whitespace_nowrap()
-                .child(label)
-                .press_feedback()
-                .into_any_element()
-        })
-        .collect();
-    div()
-        .flex()
-        .items_center()
-        .gap(style.px(2.0))
-        .h(style.px(26.0))
-        .p(style.px(2.0))
-        .rounded(style.px(8.0))
-        .border(style.px(1.0))
-        .border_color(style.color("ctrl-line"))
-        .bg(style.background("ctrl-bg", "card-hi"))
-        .shadow(style.shadows("ctrl-shadow"))
-        .children(items)
 }
 
 // ---------------------------------------------------------------------------
