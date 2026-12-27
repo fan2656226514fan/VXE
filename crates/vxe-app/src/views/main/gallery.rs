@@ -10,12 +10,18 @@ use super::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Task,
-    Transformation, Window, canvas, div, px, radians, svg,
+    AnyElement, Context, Easing, Entity, FontWeight, Hsla, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Task, TimedTransformation, Transformation, Window, canvas, div, px, radians, svg,
 };
 use image::RgbaImage;
 use motion::{Motion, Pose, slots};
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use vxe_core::ui_logic as logic;
 
 /// `Send` snapshot of one card's render inputs, for background theme pre-baking.
@@ -29,15 +35,69 @@ pub(super) struct BakeCard {
 pub(super) type BakeStamp = (ThemeId, u64, u32);
 
 /// A finished background tile set, ready for the foreground to adopt.
-pub(super) type PrebakedTiles = (BakeStamp, HashMap<usize, Vec<Layer>>);
+pub(super) type PrebakedTiles = (BakeStamp, HashMap<usize, TileSet>);
+
+pub(super) struct TileSet {
+    layers: Vec<Layer>,
+    ripple: Option<gpui::Rgba>,
+}
 
 fn rgba(color: gpui::Rgba) -> image::Rgba<u8> {
     image::Rgba([color.r, color.g, color.b, color.a].map(|v| (v * 255.0).round() as u8))
 }
 
+fn gpui_rgba(color: image::Rgba<u8>) -> gpui::Rgba {
+    gpui::Rgba {
+        r: f32::from(color[0]) / 255.,
+        g: f32::from(color[1]) / 255.,
+        b: f32::from(color[2]) / 255.,
+        a: f32::from(color[3]) / 255.,
+    }
+}
+
+const RIPPLE_TILE: f32 = 161.6;
+
+/// Ring SVG at the 1.6× orb ceiling; scene animation scales and fades it
+/// without repainting the gallery view.
+fn ripple_tile_svg() -> &'static str {
+    static SVG: OnceLock<String> = OnceLock::new();
+    SVG.get_or_init(|| {
+        let outer = 86.0 * 1.6;
+        let stroke = 1.5 * 1.6;
+        let radius = 30.96 * 1.6 - stroke / 2.0;
+        let inset = 12.0 + stroke / 2.0;
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {RIPPLE_TILE:.3} {RIPPLE_TILE:.3}"><rect x="{inset:.3}" y="{inset:.3}" width="{w:.3}" height="{w:.3}" rx="{radius:.3}" fill="none" stroke="currentColor" stroke-width="{stroke:.3}"/></svg>"#,
+            w = outer - stroke,
+        )
+    })
+}
+
+fn ripple_ring_animation(
+    pose_scale: f32,
+    pose_angle: f32,
+    delay_ms: f32,
+    active_ms: f32,
+    period_ms: f32,
+) -> TimedTransformation {
+    let turn = radians(pose_angle.to_radians());
+    let start = Transformation::scale(gpui::size(pose_scale * 0.5, pose_scale * 0.5))
+        .with_alpha(0.85)
+        .with_rotation(turn);
+    let end = Transformation::scale(gpui::size(pose_scale, pose_scale))
+        .with_alpha(0.0)
+        .with_rotation(turn);
+    TimedTransformation::new(Duration::from_millis(period_ms.max(0.0) as u64))
+        .from(start)
+        .to(end)
+        .with_easing(Easing::CubicBezier(0.2, 0.6, 0.4, 1.0))
+        .with_active_duration(Duration::from_millis(active_ms.max(0.0) as u64))
+        .with_start_delay(Duration::from_millis(delay_ms.max(0.0) as u64))
+}
+
 /// Assemble the painted layers of one card (shared by live render and pre-bake).
-fn build_layers(images: card::Layers, density: f32) -> Vec<Layer> {
-    let mut layers = Vec::with_capacity(5);
+fn build_layers(images: card::Layers, density: f32) -> TileSet {
+    let mut layers = Vec::with_capacity(4);
     layers.push(Layer::new(images.face, (-12., -12.), density, Part::Face));
     if let Some(art) = images.artwork {
         layers.push(Layer {
@@ -51,10 +111,10 @@ fn build_layers(images: card::Layers, density: f32) -> Vec<Layer> {
         layers.push(Layer::new(link, images.link_origin, density, Part::Link));
     }
     layers.push(Layer::new(images.chip, images.chip_origin, density, Part::Chip));
-    if let Some(ripple) = images.ripple {
-        layers.push(Layer::new(ripple, (0., 0.), density, Part::Ripple));
+    TileSet {
+        layers,
+        ripple: images.ripple.map(gpui_rgba),
     }
-    layers
 }
 
 /// Bake every visible card's layers for `theme` on a background thread. Returns
@@ -66,7 +126,7 @@ pub(super) fn prebake_tiles(
     band_colors: logic::BandColors,
     theme: ThemeId,
     density: f32,
-) -> HashMap<usize, Vec<Layer>> {
+) -> HashMap<usize, TileSet> {
     let tokens = super::theme_static(theme).tokens();
     let mut tiles = HashMap::new();
     for (index, card) in cards.iter().enumerate() {
@@ -99,7 +159,7 @@ pub(super) struct Gallery {
     hover: Option<usize>,
     active: bool,
     timer: Option<Task<()>>,
-    tiles: HashMap<usize, Rc<Vec<Layer>>>,
+    tiles: HashMap<usize, Rc<TileSet>>,
     stamp: Option<(ThemeId, u64, u32)>,
     readings: Vec<Reading>,
     density: f32,
@@ -151,8 +211,6 @@ enum Part {
     Photo(f32),
     Link,
     Chip,
-    /// Static ripple-ring texture; painted separately with live scale/opacity.
-    Ripple,
 }
 
 impl Layer {
@@ -176,7 +234,7 @@ impl Layer {
     fn transform(&self, angle: f32, inset: f32) -> (f32, f32, f32) {
         let shift = match self.part {
             Part::Photo(tilt) => return (0., 0., angle + tilt),
-            Part::Face | Part::Ripple => 0.,
+            Part::Face => 0.,
             Part::Link => inset.max(0.),
             Part::Chip => inset.min(0.),
         };
@@ -222,8 +280,8 @@ impl Drop for Gallery {
 
 impl Gallery {
     fn clear(&mut self, window: &mut Window) {
-        for (_, layers) in self.tiles.drain() {
-            drop_layers(&layers, window);
+        for (_, tile) in self.tiles.drain() {
+            drop_layers(&tile.layers, window);
         }
     }
     pub(super) fn stop(&mut self, window: &mut Window) {
@@ -261,7 +319,7 @@ impl Gallery {
         revision: u64,
         now: f64,
         reduced: bool,
-        prebaked: Option<(BakeStamp, HashMap<usize, Vec<Layer>>)>,
+        prebaked: Option<(BakeStamp, HashMap<usize, TileSet>)>,
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) {
@@ -295,7 +353,7 @@ impl Gallery {
             {
                 self.tiles = tiles
                     .into_iter()
-                    .map(|(index, layers)| (index, Rc::new(layers)))
+                    .map(|(index, tile)| (index, Rc::new(tile)))
                     .collect();
             }
         }
@@ -322,11 +380,11 @@ impl Gallery {
                 }
             })
             .collect();
-        self.tiles.retain(|index, layers| {
+        self.tiles.retain(|index, tile| {
             if self.readings.get(*index) == readings.get(*index) {
                 return true;
             }
-            drop_layers(layers, window);
+            drop_layers(&tile.layers, window);
             false
         });
         self.readings = readings;
@@ -372,7 +430,7 @@ impl Gallery {
         m: Metrics,
     ) -> AnyElement {
         let density = self.density.max(1.);
-        let layers = self
+        let tile = self
             .tiles
             .entry(pose.index)
             .or_insert_with(|| {
@@ -385,10 +443,7 @@ impl Gallery {
                 Rc::new(build_layers(images, density))
             })
             .clone();
-        let ripple = layers
-            .iter()
-            .find(|layer| matches!(layer.part, Part::Ripple))
-            .map(|layer| (layer.image.clone(), layer.size.0));
+        let layers = tile.clone();
         let mut card = div()
             .absolute()
             .inset_0()
@@ -397,63 +452,40 @@ impl Gallery {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
-                        for layer in layers.iter() {
-                            if matches!(layer.part, Part::Ripple) {
-                                continue;
-                            }
+                        for layer in layers.layers.iter() {
                             layer.paint(pose, bounds.origin, m, window);
                         }
                     },
                 )
                 .size_full(),
             );
-        // Static rest frame of the ripple rings, rotated with the card. Live
-        // rings forced a full gallery repaint every frame while idle.
-        if let Some((image, design_w)) = ripple
-            && !self.reduced
-        {
-            for ring in vxe_ui::motion::photo_card_rings(0.0) {
-                if ring.opacity <= 0.0 {
-                    continue;
-                }
-                let image = image.clone();
-                let ring_scale = ring.scale / 1.6;
-                card = card.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .opacity(ring.opacity)
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, (), window, _| {
-                                    let w = design_w * ring_scale;
-                                    // Orb centre in card coordinates: (81, 140).
-                                    let (cx, cy) = rotate::center(
-                                        (81. - w / 2., 140. - w / 2.),
-                                        (w, w),
-                                        pose.angle,
-                                    );
-                                    let scale = m.zoom * pose.scale;
-                                    let rect = gpui::Bounds::new(
-                                        bounds.origin
-                                            + gpui::point(
-                                                px(m.s(408. + pose.x) + (cx - w / 2.) * scale),
-                                                px(m.s(pose.y) + (cy - w / 2.) * scale),
-                                            ),
-                                        gpui::size(px(w * scale), px(w * scale)),
-                                    );
-                                    let _ = window.paint_rotated_image(
-                                        rect,
-                                        pose.angle.to_radians(),
-                                        &image,
-                                    );
-                                },
-                            )
-                            .size_full(),
-                        ),
+        if let Some(color) = tile.ripple && !self.reduced {
+            let scale = m.zoom * pose.scale;
+            let (sin, cos) = pose.angle.to_radians().sin_cos();
+            let (rx, ry) = (-18.5 * sin, 18.5 * cos);
+            let base = m.s(RIPPLE_TILE);
+            let left = m.s(408. + pose.x) + rx * scale - base * 0.5;
+            let top = m.s(pose.y) + ry * scale - base * 0.5;
+            let svg_data = ripple_tile_svg();
+            let mut rings = div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .size(px(base));
+            for (delay_ms, active_ms, period_ms) in vxe_ui::motion::photo_card_ring_schedule() {
+                let timed =
+                    ripple_ring_animation(pose.scale, pose.angle, delay_ms, active_ms, period_ms);
+                rings = rings.child(
+                    div().absolute().inset_0().child(
+                        svg()
+                            .data(svg_data.as_bytes())
+                            .size_full()
+                            .text_color(color)
+                            .with_timed_transformation(timed),
+                    ),
                 );
             }
+            card = card.child(rings);
         }
         card.into_any_element()
     }
@@ -479,14 +511,14 @@ impl Gallery {
         };
         let p = |v| px(m.s(v));
         let poses = motion::frame(n, self.motion.pos, self.motion.speed);
-        self.tiles.retain(|&index, layers| {
+        self.tiles.retain(|&index, tile| {
             if poses.iter().any(|p| {
                 let d = index.abs_diff(p.index);
                 d <= 1 || d == n - 1
             }) {
                 return true;
             }
-            drop_layers(layers, window);
+            drop_layers(&tile.layers, window);
             false
         });
         let origin = Rc::new(Cell::new(gpui::Point::<gpui::Pixels>::default()));
@@ -838,6 +870,18 @@ mod tests {
         g.set_direction(1, 6000.);
         assert_eq!(g.notice_dir(6000.), Some(1));
         assert_eq!(g.notice_dir(9000.), None);
+    }
+    #[test]
+    fn ripple_ring_svg_keeps_the_baked_geometry_and_animation_staggers() {
+        let data = ripple_tile_svg();
+        assert!(data.contains(r#"viewBox="0 0 161.600 161.600""#), "{data}");
+        assert!(data.contains(r#"width="135.200""#), "{data}");
+        assert!(data.contains(r#"rx="48.336""#), "{data}");
+        assert!(data.contains(r#"stroke-width="2.400""#), "{data}");
+        assert!(data.contains(r#"stroke="currentColor""#), "{data}");
+        let first = ripple_ring_animation(1., 20., 0., 4000., 8000.);
+        let second = ripple_ring_animation(1., 20., 2600., 4000., 8000.);
+        assert_ne!(first, second);
     }
     #[test]
     fn arrows_point_along_the_flow() {

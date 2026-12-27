@@ -4574,7 +4574,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "20BC",
         "pid": "515C",
-        "wired_pid": ""
+        "wired_pid": "515B"
       },
       {
         "vid": "20BC",
@@ -4589,12 +4589,12 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "20BC",
         "pid": "5166",
-        "wired_pid": ""
+        "wired_pid": "5165"
       },
       {
         "vid": "20BC",
         "pid": "5164",
-        "wired_pid": ""
+        "wired_pid": "5163"
       },
       {
         "vid": "20BC",
@@ -8102,6 +8102,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "35BB",
         "pid": "D3FD",
         "wired_pid": ""
+      },
+      {
+        "vid": "35BB",
+        "pid": "D019",
+        "wired_pid": "D018"
       }
     ],
     "products": [
@@ -16913,7 +16918,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "369B",
         "pid": "0044",
-        "wired_pid": ""
+        "wired_pid": "0043"
       }
     ],
     "products": [],
@@ -26026,17 +26031,12 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "vendor": "北通 BETOP",
     "icon": "gamepad",
     "link": "2.4G",
-    "profile": "beitop-kp-series",
+    "profile": "beitong-kp40a",
     "known_ids": [
       {
         "vid": "20BC",
-        "pid": "5145",
-        "wired_pid": ""
-      },
-      {
-        "vid": "20BC",
         "pid": "5146",
-        "wired_pid": ""
+        "wired_pid": "5145"
       }
     ],
     "products": [
@@ -26050,17 +26050,12 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "vendor": "北通 BETOP",
     "icon": "gamepad",
     "link": "2.4G",
-    "profile": "beitop-kp-series",
+    "profile": "beitong-kp40a",
     "known_ids": [
       {
         "vid": "20BC",
-        "pid": "5145",
-        "wired_pid": ""
-      },
-      {
-        "vid": "20BC",
         "pid": "5146",
-        "wired_pid": ""
+        "wired_pid": "5145"
       }
     ],
     "products": [
@@ -31782,6 +31777,437 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "products": [],
     "keywords": "赛睿 SteelSeries Arctis 7 (2018) 耳机 1038 12AD",
     "id": "steelseries-arctis7-2018"
+  },
+  "p12g-rongyuan-keyboard-374a-a272": {
+    "label": "瓦尔基里 Valkyrie VK 87 Max V2 键盘",
+    "vendor": "瓦尔基里 Valkyrie",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-keyboard",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A272",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "vk 87 max v2",
+      "vk87 max v2",
+      "vk87"
+    ],
+    "keywords": "瓦尔基里 Valkyrie VK 87 Max V2 键盘 瓦尔基里 Valkyrie 374A A272",
+    "id": "p12g-rongyuan-keyboard-374a-a272"
+  },
+  "langtu-t87-2g4": {
+    "label": "狼途 LANGTU T87 2.4G 键盘",
+    "vendor": "狼途 Langtu",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "langtu-t87-2g4",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "FEFE",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "langtu t87",
+      "t87-2.4g"
+    ],
+    "keywords": "狼途 LANGTU T87 2.4G 键盘 狼途 Langtu 0C45 FEFE",
+    "id": "langtu-t87-2g4"
+  },
+  "rapoo-vpr8-dock-145a": {
+    "label": "雷柏 Rapoo VPR8 RT MASTER 底座（24AE:145A）",
+    "vendor": "雷柏 Rapoo",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "rapoo-vpr8-dock-passive",
+    "known_ids": [
+      {
+        "vid": "24AE",
+        "pid": "145A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "vpr8",
+      "vpr8 rt master"
+    ],
+    "keywords": "雷柏 Rapoo VPR8 RT MASTER 底座 145A 鼠标 2.4G 底座",
+    "id": "rapoo-vpr8-dock-145a"
+  },
+  "eweadn-8k-3554": {
+    "label": "前行者 EWEADN S9 V2 Master 鼠标",
+    "vendor": "前行者 EWEADN",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "scyrox-8k-eweadn-8k",
+    "known_ids": [
+      {
+        "vid": "3554",
+        "pid": "F517",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "eweadn 8k"
+    ],
+    "keywords": "前行者 EWEADN S9 V2 Master 鼠标 EWEADN 8K 鼠标 3554 F517 接收器 电压查表 s9 pro v2 s9 ultra v2",
+    "id": "eweadn-8k-3554"
+  },
+  "fl-esports-cmk98": {
+    "label": "腹灵 FL-ESPORTS CMK98 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "fl-esports-kb-fb",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "cmk98"
+    ],
+    "keywords": "腹灵 FL-ESPORTS CMK98 键盘 05AC 024F 旧接收器"
+  },
+  "fl-esports-cmk98-pro": {
+    "label": "腹灵 FL-ESPORTS CMK98 Pro 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "fl-esports-kb-fb",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "cmk98 pro"
+    ],
+    "keywords": "腹灵 FL-ESPORTS CMK98 Pro 键盘 05AC 024F"
+  },
+  "fl-esports-fl980-v2": {
+    "label": "腹灵 FL-ESPORTS FL980 V2 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "fl-esports-kb-fb",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "fl980 v2"
+    ],
+    "keywords": "腹灵 FL-ESPORTS FL980 V2 键盘 05AC 024F"
+  },
+  "fl-esports-fl980-v2-pro": {
+    "label": "腹灵 FL-ESPORTS FL980 V2 Pro 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "fl-esports-kb-fb",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "fl980 v2 pro"
+    ],
+    "keywords": "腹灵 FL-ESPORTS FL980 V2 Pro 键盘 05AC 024F"
+  },
+  "fl-esports-fl750": {
+    "label": "腹灵 FL-ESPORTS FL750 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "fl-esports-kb-fb",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "fl750"
+    ],
+    "keywords": "腹灵 FL-ESPORTS FL750 键盘 05AC 024F"
+  },
+  "fl-esports-cmk75": {
+    "label": "腹灵 FL-ESPORTS CMK75 键盘",
+    "vendor": "腹灵 FL-ESPORTS",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-keyboard",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "4011",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "cmk75"
+    ],
+    "keywords": "腹灵 FL-ESPORTS CMK75 键盘 3151 4011"
+  },
+  "lenovo-legion-m600": {
+    "label": "联想拯救者 Legion M600 鼠标",
+    "vendor": "联想 拯救者",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "lenovo-legion-m600",
+    "known_ids": [
+      {
+        "vid": "17EF",
+        "pid": "60E6",
+        "wired_pid": "60E5"
+      }
+    ],
+    "products": [
+      "m600"
+    ],
+    "keywords": "联想拯救者 Lenovo Legion M600 鼠标 17EF 60E6 60E5"
+  },
+  "lenovo-legion-m600s": {
+    "label": "联想拯救者 Legion M600s 鼠标",
+    "vendor": "联想 拯救者",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "lenovo-legion-m600s",
+    "known_ids": [
+      {
+        "vid": "17EF",
+        "pid": "6135",
+        "wired_pid": "6133"
+      },
+      {
+        "vid": "17EF",
+        "pid": "6140",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "m600s"
+    ],
+    "keywords": "联想拯救者 Lenovo Legion M600s 鼠标 17EF 6135 6133 6140"
+  },
+  "lenovo-legion-m600s-qi": {
+    "label": "联想拯救者 Legion M600s Qi 鼠标",
+    "vendor": "联想 拯救者",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "lenovo-legion-m600s",
+    "known_ids": [
+      {
+        "vid": "17EF",
+        "pid": "6138",
+        "wired_pid": "6136"
+      },
+      {
+        "vid": "17EF",
+        "pid": "6141",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "m600s qi"
+    ],
+    "keywords": "联想拯救者 Lenovo Legion M600s Qi 鼠标 17EF 6138 6136 6141"
+  },
+  "lingbao-m9": {
+    "label": "凌豹 LEOBOG M9 鼠标",
+    "vendor": "凌豹 LEOBOG",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "lingbao-m9-passive",
+    "known_ids": [
+      {
+        "vid": "379A",
+        "pid": "0CF0",
+        "wired_pid": "0CEF"
+      },
+      {
+        "vid": "248A",
+        "pid": "5B4A",
+        "wired_pid": "5B49"
+      },
+      {
+        "vid": "093A",
+        "pid": "522C",
+        "wired_pid": "622C"
+      }
+    ],
+    "products": [
+      "lingbao m9",
+      "m9"
+    ],
+    "keywords": "凌豹 LEOBOG M9 鼠标 379A 0CF0 248A 5B4A 093A 522C"
+  },
+  "lingbao-m9-pro": {
+    "label": "凌豹 LEOBOG M9 Pro 鼠标",
+    "vendor": "凌豹 LEOBOG",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "lingbao-m9-passive",
+    "known_ids": [
+      {
+        "vid": "379A",
+        "pid": "0CF0",
+        "wired_pid": "0CEF"
+      },
+      {
+        "vid": "248A",
+        "pid": "5B4A",
+        "wired_pid": "5B49"
+      },
+      {
+        "vid": "093A",
+        "pid": "522C",
+        "wired_pid": "622C"
+      }
+    ],
+    "products": [
+      "lingbao m9 pro",
+      "m9 pro"
+    ],
+    "keywords": "凌豹 LEOBOG M9 Pro 鼠标 379A 0CF0 248A 5B4A 093A 522C"
+  },
+  "zd-ultimate-legend": {
+    "label": "致动 ZD 终极传奇 手柄",
+    "vendor": "致动 ZD",
+    "icon": "gamepad",
+    "link": "USB",
+    "profile": "zd-ultimate-legend",
+    "known_ids": [
+      {
+        "vid": "413D",
+        "pid": "2104",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ultimate legend",
+      "终极传奇"
+    ],
+    "keywords": "致动 ZD 终极传奇 手柄 413D 2104"
+  },
+  "beitong-kp40a-batch": {
+    "label": "北通 BETOP 鲲鹏 40 KP40 手柄（KP40A 批次）",
+    "vendor": "北通 BETOP",
+    "icon": "gamepad",
+    "link": "2.4G",
+    "profile": "beitong-kp40a",
+    "known_ids": [
+      {
+        "vid": "20BC",
+        "pid": "5155",
+        "wired_pid": "5154"
+      },
+      {
+        "vid": "20BC",
+        "pid": "515E",
+        "wired_pid": "515D"
+      },
+      {
+        "vid": "20BC",
+        "pid": "516A",
+        "wired_pid": "5169"
+      }
+    ],
+    "products": [
+      "kp40"
+    ],
+    "keywords": "北通 BETOP 鲲鹏 40 KP40D KP40 KP40A 手柄 20BC 5154 5155 515D 515E 5169 516A"
+  },
+  "hecate-g2-max-standard": {
+    "label": "漫步者 HECATE G2 MAX Standard 耳机",
+    "vendor": "漫步者 HECATE",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "hecate-headset-ff02",
+    "known_ids": [
+      {
+        "vid": "35BB",
+        "pid": "A24A",
+        "wired_pid": "A249"
+      }
+    ],
+    "products": [
+      "g2 max standard"
+    ],
+    "keywords": "漫步者 HECATE G2 MAX Standard 耳机 35BB A24A A249"
+  },
+  "hecate-gx07-ultra": {
+    "label": "漫步者 HECATE GX07 ULTRA 真无线耳机",
+    "vendor": "漫步者 HECATE",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "hecate-headset-ff02",
+    "known_ids": [
+      {
+        "vid": "35BB",
+        "pid": "A22F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "gx07"
+    ],
+    "keywords": "漫步者 HECATE GX07 ULTRA 真无线耳机 35BB A22F"
+  },
+  "inphic-in7-pro": {
+    "label": "英菲克 Inphic IN7 Pro 鼠标",
+    "vendor": "英菲克 Inphic",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "havit-dexp-ff0f",
+    "known_ids": [
+      {
+        "vid": "32C2",
+        "pid": "0027",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "in7 pro",
+      "in7"
+    ],
+    "keywords": "英菲克 Inphic IN7 Pro 鼠标 32C2 0027 HS6219"
+  },
+  "jamesdonkey-rsr5s": {
+    "label": "贱驴 JamesDonkey RSR5S 鼠标",
+    "vendor": "贱驴 JamesDonkey",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "jamesdonkey-rsr5s",
+    "known_ids": [
+      {
+        "vid": "362D",
+        "pid": "D028",
+        "wired_pid": "D204"
+      }
+    ],
+    "products": [
+      "rsr5s",
+      "jamesdonkey"
+    ],
+    "keywords": "贱驴 JamesDonkey RSR5S 鼠标 362D D028 D204"
   }
 }
 "#;
@@ -34542,5 +34968,181 @@ mod tests {
             models["mchose-g3-v2-pro"].profile, "mchose-gmouse",
             "既有 G3 V2 Pro 映射不得被抢"
         );
+    }
+
+    #[test]
+    fn myfinder_43ea590_models_select_by_product_without_stealing_shared_pids() {
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profiles);
+        let vk87 = &models["p12g-rongyuan-keyboard-374a-a272"];
+        assert_eq!(vk87.label, "瓦尔基里 Valkyrie VK 87 Max V2 键盘");
+        assert_eq!(vk87.vendor, "瓦尔基里 Valkyrie");
+        assert_eq!(vk87.icon, "keyboard");
+        assert_eq!(vk87.profile, "rongyuan-keyboard");
+        assert_eq!(
+            pick("374A", "A272", "", None, "VK 87 Max V2", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("p12g-rongyuan-keyboard-374a-a272")
+        );
+        assert_eq!(
+            pick("374A", "A281", "", None, "VK 99 Max V2", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("p12g-rongyuan-keyboard-374a-a281")
+        );
+
+        let langtu = &models["langtu-t87-2g4"];
+        assert_eq!(langtu.label, "狼途 LANGTU T87 2.4G 键盘");
+        assert_eq!(langtu.profile, "langtu-t87-2g4");
+        assert_eq!(
+            pick("0C45", "FEFE", "", None, "Langtu T87-2.4G", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("langtu-t87-2g4")
+        );
+        assert_eq!(
+            pick("0C45", "FEFE", "", None, "EWEADN X87 Pro", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("eweadn-x87-pro")
+        );
+        assert!(
+            pick("0C45", "FEFE", "", None, "", &models).selected.is_none(),
+            "共享 PID 且协议不同，未知产品串必须手选"
+        );
+
+        let dock = &models["rapoo-vpr8-dock-145a"];
+        assert_eq!(dock.label, "雷柏 Rapoo VPR8 RT MASTER 底座（24AE:145A）");
+        assert_eq!(dock.profile, "rapoo-vpr8-dock-passive");
+        assert_eq!(
+            pick("24AE", "145A", "", None, "", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("rapoo-vpr8-dock-145a")
+        );
+        assert_eq!(
+            pick("24AE", "1410", "", None, "VT0", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("rapoo-vt0")
+        );
+
+        let eweadn = &models["eweadn-8k-3554"];
+        assert_eq!(eweadn.label, "前行者 EWEADN S9 V2 Master 鼠标");
+        assert_eq!(eweadn.profile, "scyrox-8k-eweadn-8k");
+        assert_eq!(eweadn.products, vec!["eweadn 8k"]);
+        assert!(
+            eweadn.keywords.contains("s9 v2 master")
+                && eweadn.keywords.contains("s9 pro v2")
+                && eweadn.keywords.contains("s9 ultra v2"),
+            "{}",
+            eweadn.keywords
+        );
+        assert!(eweadn.matches_product("EWEADN 8K"));
+        assert!(
+            !eweadn.matches_product("前行者 EWEADN S9 PRO V2"),
+            "产品串门控保持精确，S9 只是搜索别名"
+        );
+        assert_eq!(
+            pick("3554", "F517", "", None, "EWEADN 8K", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("eweadn-8k-3554")
+        );
+        assert_eq!(
+            pick("3554", "F517", "", None, "Scyrox V8S Turbo 8K", &models)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("scyrox-v8s-turbo-8k")
+        );
+        assert!(
+            pick("3554", "F517", "", None, "", &models).selected.is_none(),
+            "同 PID 多协议型号未知产品串不得盲选"
+        );
+        assert!(for_ids("3554", "F517", "", &models)
+            .iter()
+            .any(|model| model.id == "scyrox-8k"));
+    }
+
+    #[test]
+    fn octans_20261227_models_resolve_to_new_profiles() {
+        let (profile_table, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profile_table);
+
+        for (vid, pid, product, expected) in [
+            ("05AC", "024F", "FL-ESPORTS CMK98", "fl-esports-cmk98"),
+            ("05AC", "024F", "FL-ESPORTS CMK98 Pro", "fl-esports-cmk98-pro"),
+            ("05AC", "024F", "FL-ESPORTS FL980 V2", "fl-esports-fl980-v2"),
+            ("05AC", "024F", "FL-ESPORTS FL980 V2 Pro", "fl-esports-fl980-v2-pro"),
+            ("05AC", "024F", "FL-ESPORTS FL750", "fl-esports-fl750"),
+            ("3151", "4011", "FL-ESPORTS CMK75", "fl-esports-cmk75"),
+            ("17EF", "60E6", "Legion M600", "lenovo-legion-m600"),
+            ("17EF", "6135", "Legion M600s", "lenovo-legion-m600s"),
+            ("17EF", "6138", "Legion M600s Qi", "lenovo-legion-m600s-qi"),
+            ("379A", "0CF0", "LEOBOG M9", "lingbao-m9"),
+            ("379A", "0CF0", "LEOBOG M9 Pro", "lingbao-m9-pro"),
+            ("413D", "2104", "ZD Ultimate Legend", "zd-ultimate-legend"),
+            ("20BC", "5155", "BETOP KP40", "beitong-kp40a-batch"),
+            ("20BC", "5146", "BETOP KP40A", "beitop-kp40a"),
+            ("35BB", "A24A", "HECATE G2 MAX Standard", "hecate-g2-max-standard"),
+            ("35BB", "A22F", "HECATE GX07 ULTRA", "hecate-gx07-ultra"),
+            ("32C2", "0027", "Inphic IN7 Pro", "inphic-in7-pro"),
+            ("362D", "D028", "JamesDonkey RSR5S", "jamesdonkey-rsr5s"),
+        ] {
+            let picked = pick(vid, pid, "", None, product, &models);
+            let model = picked
+                .selected
+                .unwrap_or_else(|| panic!("{vid}:{pid} {product} 未被选中"));
+            assert_eq!(model.id, expected, "{vid}:{pid} {product}");
+        }
+
+        for (vid, pid, profile) in [
+            ("05AC", "024F", "fl-esports-kb-fb"),
+            ("17EF", "60E6", "lenovo-legion-m600"),
+            ("17EF", "6135", "lenovo-legion-m600s"),
+            ("17EF", "6133", "lenovo-legion-m600s"),
+            ("379A", "0CF0", "lingbao-m9-passive"),
+            ("093A", "522C", "lingbao-m9-passive"),
+            ("413D", "2104", "zd-ultimate-legend"),
+            ("20BC", "5155", "beitong-kp40a"),
+            ("20BC", "5145", "beitong-kp40a"),
+            ("35BB", "A24A", "hecate-headset-ff02"),
+            ("35BB", "A249", "hecate-headset-ff02"),
+            ("35BB", "A22F", "hecate-headset-ff02"),
+            ("35BB", "D019", "compx-report8"),
+            ("35BB", "D018", "compx-report8"),
+            ("362D", "D028", "jamesdonkey-rsr5s"),
+            ("362D", "D204", "jamesdonkey-rsr5s"),
+            ("369B", "0044", "thunderobot-ml903"),
+            ("369B", "0043", "thunderobot-ml903"),
+        ] {
+            let matched: Vec<&str> =
+                crate::battery::profiles::exact_matches(vid, pid, "", &profile_table)
+                    .into_iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect();
+            assert!(
+                matched.contains(&profile),
+                "{vid}:{pid} 应由 {profile} 认领，实际 {matched:?}"
+            );
+        }
+
+        assert_eq!(
+            models["fl-esports-cmk98-pro"].profile,
+            "fl-esports-kb-fb"
+        );
+        assert_eq!(models["lenovo-legion-m600s-qi"].profile, "lenovo-legion-m600s");
+        assert_eq!(
+            models["hecate-g2-max-standard"].known_ids[0].wired_pid,
+            "A249"
+        );
+        assert_eq!(models["inphic-in7-pro"].profile, "havit-dexp-ff0f");
+        assert_eq!(models["jamesdonkey-rsr5s"].profile, "jamesdonkey-rsr5s");
+        assert_eq!(models["beitop-kp40a"].profile, "beitong-kp40a");
+        assert_eq!(models["beitop-kp40a"].known_ids[0].pid, "5146");
+        assert_eq!(models["beitop-kp40a"].known_ids[0].wired_pid, "5145");
     }
 }

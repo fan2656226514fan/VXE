@@ -2548,7 +2548,7 @@
     {
       "vid": "20BC",
       "pid": "515C",
-      "wired_pid": ""
+      "wired_pid": "515B"
     },
     {
       "vid": "20BC",
@@ -2563,12 +2563,12 @@
     {
       "vid": "20BC",
       "pid": "5166",
-      "wired_pid": ""
+      "wired_pid": "5165"
     },
     {
       "vid": "20BC",
       "pid": "5164",
-      "wired_pid": ""
+      "wired_pid": "5163"
     },
     {
       "vid": "20BC",
@@ -3270,7 +3270,7 @@
   "schema_version": 1,
   "source": "builtin-snapshot",
   "enabled": true,
-  "notes": "myfinder：1D57:FA60/FA65 被动 5B，03 <model> <event> <power> <percent>。Attack Shark 清单有线变体 FA61/212C，VXE 侧未实机验证。",
+  "notes": "来源 wushuai0802 myfinder 43ea590 fa6x_passive.py（AGPL-3.0，仅取协议事实；C 级待实机验证）：1D57:FA60/FA65 被动 5B（000A:0000），03 <model> <event> <percent>，event 40/41；8K 接收器（model 0x10/0x91/0x95 等）与 KP 8K 要求非 0x02/0x03 合成态，0x73/0x74 要求 41/01，常规型号接受 40/41+状态 0/1；有线 FA2A 保留 40/03 充电帧；充电未知。攻击鲨清单有线变体 FA61/212C，VXE 侧未实机验证。",
   "known_ids": [
     {
       "vid": "1D57",
@@ -3349,19 +3349,31 @@
     "exact_length": null,
     "min_length": 5,
     "transform": "none",
-    "any_markers": [],
+    "any_markers": [
+      [
+        [
+          2,
+          64
+        ]
+      ],
+      [
+        [
+          2,
+          65
+        ]
+      ]
+    ],
     "status": {
       "offset": 3,
       "ok_values": [
-        1,
-        2,
-        3
+        0,
+        1
       ]
     },
     "level": {
       "offset": 4,
       "encoding": "u8",
-      "min": 0,
+      "min": 1,
       "max": 100,
       "scale": 1.0,
       "add": 0.0,
@@ -10010,7 +10022,7 @@
   "schema_version": 1,
   "source": "builtin-snapshot",
   "enabled": true,
-  "notes": "ferloom：3151 系列，FFFF:0002，interface 2，Feature 0/65B，F7；键盘槽 level[2]、在线[4]=0。清单另列 3151:4011/502B/5055、391D:2A05/2A07，VXE 侧未实机验证。",
+  "notes": "来源 ferloom（GPL-3.0，仅取协议事实）与 wushuai0802 myfinder 43ea590 rongyuan.json（AGPL-3.0，仅取协议事实；C 级待实机验证）：3151 系列与 374A:A281/A272，FFFF:0002，interface 2，Feature 0/65B，00 F7；回包 [0]=0、[1]&0xFE=0、[9]&0x01=0；键盘槽 [7]∈{1,3}（level[2]，在线 [4]==0 / 休眠 [4]==1）、鼠标槽 [7]==2（另一 profile）。清单另列 3151:4011/502B/5055、391D:2A05/2A07。VXE 侧未实机验证。",
   "known_ids": [
     {
       "vid": "3151",
@@ -10116,6 +10128,11 @@
       "vid": "374A",
       "pid": "A281",
       "wired_pid": ""
+    },
+    {
+      "vid": "374A",
+      "pid": "A272",
+      "wired_pid": ""
     }
   ],
   "match": {
@@ -10210,18 +10227,27 @@
         0
       ],
       [
-        7,
-        1
-      ],
-      [
         4,
         0
       ]
     ],
     "exact_length": null,
-    "min_length": 7,
+    "min_length": 10,
     "transform": "none",
-    "any_markers": [],
+    "any_markers": [
+      [
+        [
+          7,
+          1
+        ]
+      ],
+      [
+        [
+          7,
+          3
+        ]
+      ]
+    ],
     "status": {
       "offset": null,
       "ok_values": [

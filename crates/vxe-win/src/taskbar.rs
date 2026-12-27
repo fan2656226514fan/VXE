@@ -51,20 +51,22 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetSystemMetrics, HWND_TOPMOST,
-    IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MSGFLT_ALLOW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, SW_HIDE,
-    SW_SHOWNOACTIVATE,
+    EVENT_OBJECT_LOCATIONCHANGE, FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG,
+    MSGFLT_ALLOW, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA,
+    UpdateLayeredWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_HIDE, SW_SHOWNOACTIVATE,
 };
 use windows::core::{PCWSTR, w};
 
@@ -81,6 +83,8 @@ const ZORDER_TIMER_MS: u32 = 100;
 const DRAG_TIMER_ID: usize = 3;
 const DRAG_TIMER_MS: u32 = 16;
 const WM_APP_WAKE: u32 = WM_APP + 0x31;
+/// `Shell_TrayWnd` 位置变化（自动隐藏滑入/滑出）唤醒消息。
+const WM_APP_TRACK: u32 = WM_APP + 0x32;
 const START_TIMEOUT: Duration = Duration::from_millis(2000);
 const SCRATCH_W: u32 = 512;
 const SCRATCH_H: u32 = 96;
@@ -1173,6 +1177,10 @@ thread_local! {
     static OVERLAY: RefCell<Option<OverlayState>> = const { RefCell::new(None) };
     /// Main overlay HWND on this thread; messages before it is published fall through.
     static OVERLAY_HWND: Cell<isize> = const { Cell::new(0) };
+    /// `Shell_TrayWnd` HWND watched by this thread's location-change hook.
+    static TRACK_TASKBAR: Cell<isize> = const { Cell::new(0) };
+    /// Coalesces bursts of location events into one pending `WM_APP_TRACK`.
+    static TRACK_QUEUED: Cell<bool> = const { Cell::new(false) };
 }
 
 struct DragState {
@@ -1233,6 +1241,8 @@ struct OverlayState {
     shown: bool,
     vertical: bool,
     drag: Option<DragState>,
+    track_hook: Option<HWINEVENTHOOK>,
+    tracked_taskbar: Option<isize>,
 }
 
 impl OverlayState {
@@ -1325,7 +1335,7 @@ impl OverlayState {
         unsafe {
             let _ = SetTimer(Some(hwnd), ZORDER_TIMER_ID, ZORDER_TIMER_MS, None);
         }
-        Ok(Self {
+        let mut state = Self {
             hwnd,
             hinstance,
             class_name,
@@ -1341,11 +1351,69 @@ impl OverlayState {
             shown: false,
             vertical: false,
             drag: None,
-        })
+            track_hook: None,
+            tracked_taskbar: None,
+        };
+        state.sync_track_hook();
+        Ok(state)
     }
 
     fn emit(&self, event: TaskbarEvent) {
         let _ = self.events.send(event);
+    }
+
+    fn uninstall_track_hook(&mut self) {
+        if let Some(hook) = self.track_hook.take() {
+            // SAFETY: hook was installed on this thread; unhooking is idempotent.
+            unsafe {
+                let _ = UnhookWinEvent(hook);
+            }
+        }
+        TRACK_TASKBAR.with(|cell| cell.set(0));
+        TRACK_QUEUED.with(|cell| cell.set(false));
+    }
+
+    /// Keep a `Shell_TrayWnd` location-change hook installed for the current explorer.
+    fn sync_track_hook(&mut self) {
+        // SAFETY: FindWindowW only queries the shell window.
+        let current = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }
+            .ok()
+            .map(|hwnd| hwnd.0 as isize)
+            .filter(|&value| value != 0);
+        if self.tracked_taskbar == current && (current.is_none() || self.track_hook.is_some()) {
+            return;
+        }
+        self.uninstall_track_hook();
+        TRACK_TASKBAR.with(|cell| cell.set(current.unwrap_or(0)));
+        self.tracked_taskbar = current;
+        let Some(value) = current else {
+            return;
+        };
+        let taskbar = HWND(value as *mut c_void);
+        let mut process_id = 0u32;
+        // SAFETY: the taskbar HWND is live for the query.
+        unsafe {
+            GetWindowThreadProcessId(taskbar, Some(&mut process_id));
+        }
+        if process_id == 0 {
+            return;
+        }
+        // SAFETY: out-of-context hook delivered on this thread's message loop;
+        // the callback only posts to this thread's overlay window.
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(track_event_proc),
+                process_id,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        };
+        if !hook.is_invalid() {
+            self.track_hook = Some(hook);
+        }
     }
 
     fn drain_commands(&mut self) -> bool {
@@ -1422,6 +1490,22 @@ impl OverlayState {
         ok
     }
 
+    /// 保证当前 update 的帧已画进表面并返回是否重绘。收起/全屏隐藏时也调用，
+    /// 避免首次滑入在显示路径上做 Direct2D/DirectWrite 初始化而掉帧。
+    fn ensure_frame(&mut self, update: &TaskbarUpdate, vertical: bool) -> Option<bool> {
+        let visual_key = (update.clone(), vertical);
+        if self.visual_key.as_ref() == Some(&visual_key) {
+            return Some(false);
+        }
+        let frame = build_frame(&mut self.gfx, update, vertical)?;
+        if !self.gfx.draw_frame(&frame) {
+            return None;
+        }
+        self.window_size = (frame.width, frame.height);
+        self.visual_key = Some(visual_key);
+        Some(true)
+    }
+
     fn revalidate(&mut self, force_present: bool) {
         if self.drag.is_some() {
             return;
@@ -1438,31 +1522,19 @@ impl OverlayState {
             self.hide();
             return;
         };
-        if state.collapsed {
-            self.hide();
-            return;
-        }
-        if foreground_fullscreen() {
-            self.hide();
-            return;
-        }
         self.vertical = state.vertical;
-        let scale = (update.scale_percent.max(10) as f32) / 100.0;
-        let visual_key = (update.clone(), state.vertical);
-        let mut redrawn = false;
-        if self.visual_key.as_ref() != Some(&visual_key) {
-            let Some(frame) = build_frame(&mut self.gfx, &update, state.vertical) else {
-                self.hide();
-                return;
-            };
-            if !self.gfx.draw_frame(&frame) {
+        let redrawn = match self.ensure_frame(&update, state.vertical) {
+            Some(redrawn) => redrawn,
+            None => {
                 self.hide();
                 return;
             }
-            self.window_size = (frame.width, frame.height);
-            self.visual_key = Some(visual_key);
-            redrawn = true;
+        };
+        if state.collapsed || foreground_fullscreen() {
+            self.hide();
+            return;
         }
+        let scale = (update.scale_percent.max(10) as f32) / 100.0;
         let size = (self.window_size.0 as i32, self.window_size.1 as i32);
         let pos = if state.vertical {
             place_vertical(
@@ -1487,6 +1559,7 @@ impl OverlayState {
             if self.present(pos) {
                 self.pos = pos;
                 self.shown = true;
+                self.ensure_above_taskbar();
             } else {
                 self.hide();
             }
@@ -1646,6 +1719,7 @@ impl OverlayState {
 
 impl Drop for OverlayState {
     fn drop(&mut self) {
+        self.uninstall_track_hook();
         // SAFETY: window is already destroyed or being torn down on its own thread.
         if self.class_registered {
             self.class_registered = false;
@@ -1693,6 +1767,49 @@ fn overlay_thread(
     OVERLAY_HWND.with(|cell| cell.set(0));
 }
 
+/// `Shell_TrayWnd` location-change hook (auto-hide slide animation).
+///
+/// The taskbar translates out of/into the screen without changing its size, so
+/// collapsed detection must track where it currently sits. The callback only
+/// coalesces a wake-up message back to the overlay thread, where
+/// [`OverlayState::revalidate`] re-reads the live rectangles.
+///
+/// SAFETY: invoked by Win32 on the registering overlay thread's message loop.
+unsafe extern "system" fn track_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if event != EVENT_OBJECT_LOCATIONCHANGE || id_object != OBJID_WINDOW.0 {
+        return;
+    }
+    let taskbar = TRACK_TASKBAR.with(|cell| cell.get());
+    if taskbar == 0 || hwnd.0 as isize != taskbar {
+        return;
+    }
+    let overlay = OVERLAY_HWND.with(|cell| cell.get());
+    if overlay == 0 || TRACK_QUEUED.with(|queued| queued.replace(true)) {
+        return;
+    }
+    // SAFETY: PostMessageW is thread-safe; a stale overlay HWND only fails the post.
+    if unsafe {
+        PostMessageW(
+            Some(HWND(overlay as *mut c_void)),
+            WM_APP_TRACK,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    }
+    .is_err()
+    {
+        TRACK_QUEUED.with(|queued| queued.set(false));
+    }
+}
+
 unsafe extern "system" fn overlay_proc(
     hwnd: HWND,
     msg: u32,
@@ -1725,6 +1842,7 @@ unsafe extern "system" fn overlay_proc(
     };
     let mut keep = true;
     let result = if state.taskbar_created != 0 && msg == state.taskbar_created {
+        state.sync_track_hook();
         state.revalidate(true);
         LRESULT(0)
     } else {
@@ -1738,6 +1856,7 @@ unsafe extern "system" fn overlay_proc(
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == OVERLAY_TIMER_ID => {
+                state.sync_track_hook();
                 state.revalidate(false);
                 LRESULT(0)
             }
@@ -1757,6 +1876,11 @@ unsafe extern "system" fn overlay_proc(
                     }
                     keep = false;
                 }
+                LRESULT(0)
+            }
+            WM_APP_TRACK => {
+                TRACK_QUEUED.with(|queued| queued.set(false));
+                state.revalidate(false);
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {

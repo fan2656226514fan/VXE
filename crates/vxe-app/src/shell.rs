@@ -1640,7 +1640,7 @@ impl Shell {
         }?;
         let (left, top, right, bottom) = anchor;
         let (cx, cy) = ((left + right) / 2, (top + bottom) / 2);
-        let (monitor, work) = winutil::monitor_and_work_area_for_point(cx, cy)?;
+        let (work, edge) = winutil::anchor_area(cx, cy)?;
         let dpi = winutil::scale_for_point(cx, cy);
         let factor = f64::from(dpi);
         let (w, h, gap) = (
@@ -1658,7 +1658,7 @@ impl Shell {
             w,
             h,
             gap,
-            monitor,
+            edge,
             work,
         );
         Some(Placement {
@@ -1687,7 +1687,7 @@ impl Shell {
         } else {
             winutil::cursor_pos()
         }?;
-        let (monitor, work) = winutil::monitor_and_work_area_for_point(cursor.0, cursor.1)?;
+        let (work, edge) = winutil::anchor_area(cursor.0, cursor.1)?;
         let dpi = winutil::scale_for_point(cursor.0, cursor.1);
         let factor = f64::from(dpi);
         let (w, h, gap) = (
@@ -1695,7 +1695,7 @@ impl Shell {
             (height * factor).round().max(1.0) as i32,
             (gap * factor).round() as i32,
         );
-        let (x, y) = winutil::anchor_for_cursor(cursor, w, h, gap, monitor, work);
+        let (x, y) = winutil::anchor_for_cursor(cursor, w, h, gap, edge, work);
         Some(Placement {
             x,
             y,

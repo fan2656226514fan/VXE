@@ -24,8 +24,8 @@ pub(super) struct Layers {
     pub chip: RgbaImage,
     pub link_origin: (f32, f32),
     pub chip_origin: (f32, f32),
-    /// Expanding ripple ring (1.6× orb ceiling), only when no device picture.
-    pub ripple: Option<RgbaImage>,
+    /// Ripple ring colour (tone mixed toward the card line), only when no device picture.
+    pub ripple: Option<Rgba<u8>>,
 }
 
 pub(super) fn render(
@@ -104,7 +104,7 @@ pub(super) fn compose(
     let artwork = source.and_then(|source| layout::prepare(source, icon, d));
     let ripple = if artwork.is_none() {
         face.orb(tone, fields.low);
-        Some(ripple_tile(tone, tokens, d, fields))
+        Some(ripple_color(tone, tokens, fields))
     } else {
         None
     };
@@ -178,10 +178,9 @@ pub(super) fn compose(
     }
 }
 
-/// One ripple ring baked at the 1.6× orb ceiling (the photo-card animation
-/// scales a fixed stroke; baking at the ceiling keeps the stroke crisp). The
-/// gallery paints it three times per frame with the live ring scale/opacity.
-fn ripple_tile(tone: Rgba<u8>, tokens: &'static Tokens, d: f32, fields: &CardDisplay) -> RgbaImage {
+/// Ripple ring colour at the 1.6× orb ceiling; the gallery animates it with
+/// scene-driven SVG transforms without repainting the view.
+fn ripple_color(tone: Rgba<u8>, tokens: &'static Tokens, fields: &CardDisplay) -> Rgba<u8> {
     let k = if fields.level.is_none() {
         0.45
     } else if fields.low {
@@ -191,16 +190,12 @@ fn ripple_tile(tone: Rgba<u8>, tokens: &'static Tokens, d: f32, fields: &CardDis
     };
     let line = rgba(tokens.color("card-line"));
     let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - k) + f32::from(b) * k).round() as u8;
-    let color = Rgba([
+    Rgba([
         mix(tone[0], line[0]),
         mix(tone[1], line[1]),
         mix(tone[2], line[2]),
         255,
-    ]);
-    let side = 86.0 * 1.6;
-    let mut face = Face::tile(side, side, d);
-    face.round_rect([0.0, 0.0, side, side], 30.96 * 1.6, color, 1.5 * 1.6);
-    face.image
+    ])
 }
 
 struct Face {

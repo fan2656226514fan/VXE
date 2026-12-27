@@ -4399,7 +4399,7 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "20BC",
         "pid": "515C",
-        "wired_pid": ""
+        "wired_pid": "515B"
       },
       {
         "vid": "20BC",
@@ -4414,12 +4414,12 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "20BC",
         "pid": "5166",
-        "wired_pid": ""
+        "wired_pid": "5165"
       },
       {
         "vid": "20BC",
         "pid": "5164",
-        "wired_pid": ""
+        "wired_pid": "5163"
       },
       {
         "vid": "20BC",
@@ -6606,7 +6606,7 @@ const COMMUNITY_JSON: &str = r#"
     "label": "多彩 / 英菲克 2.4G 鼠标",
     "vendor": "多彩 / 英菲克",
     "keywords": "DELUX Inphic Attack Shark 鼠标 2.4G",
-    "notes": "myfinder：1D57:FA60/FA65 被动 5B，03 <model> <event> <power> <percent>。Attack Shark 清单有线变体 FA61/212C，VXE 侧未实机验证。",
+    "notes": "来源 wushuai0802 myfinder 43ea590 fa6x_passive.py（AGPL-3.0，仅取协议事实；C 级待实机验证）：1D57:FA60/FA65 被动 5B（000A:0000），03 <model> <event> <percent>，event 40/41；8K 接收器（model 0x10/0x91/0x95 等）与 KP 8K 要求非 0x02/0x03 合成态，0x73/0x74 要求 41/01，常规型号接受 40/41+状态 0/1；有线 FA2A 保留 40/03 充电帧；充电未知。攻击鲨清单有线变体 FA61/212C，VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "1D57",
@@ -6675,16 +6675,34 @@ const COMMUNITY_JSON: &str = r#"
           3
         ]
       ],
+      "any_markers": [
+        [
+          [
+            2,
+            64
+          ]
+        ],
+        [
+          [
+            2,
+            65
+          ]
+        ]
+      ],
       "status": {
         "offset": 3,
         "ok_values": [
-          1,
-          2,
-          3
+          0,
+          1
         ]
       },
       "level": {
-        "offset": 4
+        "offset": 4,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
       }
     }
   },
@@ -7668,7 +7686,7 @@ const COMMUNITY2_JSON: &str = r#"{
     "label": "容源 Rongyuan 2.4G 键盘接收器",
     "vendor": "容源 Rongyuan",
     "keywords": "Rongyuan 容源 接收器 键盘 2.4G 键盘接收器",
-    "notes": "ferloom：3151 系列，FFFF:0002，interface 2，Feature 0/65B，F7；键盘槽 level[2]、在线[4]=0。清单另列 3151:4011/502B/5055、391D:2A05/2A07，VXE 侧未实机验证。",
+    "notes": "来源 ferloom（GPL-3.0，仅取协议事实）与 wushuai0802 myfinder 43ea590 rongyuan.json（AGPL-3.0，仅取协议事实；C 级待实机验证）：3151 系列与 374A:A281/A272，FFFF:0002，interface 2，Feature 0/65B，00 F7；回包 [0]=0、[1]&0xFE=0、[9]&0x01=0；键盘槽 [7]∈{1,3}（level[2]，在线 [4]==0 / 休眠 [4]==1）、鼠标槽 [7]==2（另一 profile）。清单另列 3151:4011/502B/5055、391D:2A05/2A07。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "3151",
@@ -7774,6 +7792,11 @@ const COMMUNITY2_JSON: &str = r#"{
         "vid": "374A",
         "pid": "A281",
         "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A272",
+        "wired_pid": ""
       }
     ],
     "match": {
@@ -7791,19 +7814,29 @@ const COMMUNITY2_JSON: &str = r#"{
       "report_id": 0
     },
     "response": {
-      "min_length": 7,
+      "min_length": 10,
       "markers": [
         [
           0,
           0
         ],
         [
-          7,
-          1
-        ],
-        [
           4,
           0
+        ]
+      ],
+      "any_markers": [
+        [
+          [
+            7,
+            1
+          ]
+        ],
+        [
+          [
+            7,
+            3
+          ]
         ]
       ],
       "level": {
@@ -9930,7 +9963,7 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "369B",
         "pid": "0044",
-        "wired_pid": ""
+        "wired_pid": "0043"
       },
       {
         "vid": "369B",
@@ -11506,16 +11539,6 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "20BC",
         "pid": "518D",
-        "wired_pid": ""
-      },
-      {
-        "vid": "20BC",
-        "pid": "5146",
-        "wired_pid": ""
-      },
-      {
-        "vid": "20BC",
-        "pid": "5145",
         "wired_pid": ""
       }
     ],
@@ -14181,8 +14204,8 @@ const COMMUNITY7_JSON: &str = r#"{
     "notes": "来源：ferloom/Wireless-Device-Battery-Monitor（GPL-3.0，仅取协议事实），上游 WWWyyy452/GamesirBatteryTray 与 AJAY0406/Gamesir-Nova-2-Lite-Battery-Detection（MIT）交叉核对。充电帧 0xFF 不猜百分比。VXE 侧未实机验证。",
     "known_ids": [{ "vid": "3537", "pid": "1098" }, { "vid": "3537", "pid": "100F" }],
     "match": { "usage_page": "0xFF7A" },
-    "request": { "transport": "write_read", "payload_hex": "00 01 01", "out_len": 64, "in_len": 64, "read_matching": true },
-    "response": { "min_length": 19, "markers": [[0, 1]], "level": { "offset": 18 } },
+    "request": { "transport": "write_read", "payload_hex": "00 01 01", "out_len": 65, "in_len": 65, "read_matching": true },
+    "response": { "min_length": 20, "markers": [[1, 1]], "level": { "offset": 19 } },
     "sampling": { "attempts": 1, "stable_count": 1, "request_timeout_ms": 1000, "total_timeout_s": 3 }
   },
   "gamesir-g7-pro": {
@@ -15029,6 +15052,11 @@ const COMMUNITY8_JSON: &str = r#"
         "vid": "3554",
         "pid": "FB63",
         "wired_pid": ""
+      },
+      {
+        "vid": "35BB",
+        "pid": "D019",
+        "wired_pid": "D018"
       }
     ],
     "match": {
@@ -26312,6 +26340,770 @@ const COMMUNITY14_JSON: &str = r#"{
       "total_timeout_s": 4.5,
       "pick": "last"
     }
+  },
+  "langtu-t87-2g4": {
+    "schema_version": 1,
+    "label": "狼途 LANGTU T87 2.4G 键盘",
+    "vendor": "狼途 Langtu",
+    "keywords": "Langtu 狼途 T87 2.4G 键盘 0C45 FEFE",
+    "notes": "来源 wushuai0802 myfinder 43ea590 aula_keyboard.py（AGPL-3.0，仅取协议事实；参考 BakulBd/OpenKey MIT，#4000；C 级待实机验证）：0C45:FEFE 精确产品串 Langtu T87-2.4G，MI_03 FF60:0061 双向 33/33B 无编号报告；单发 AA 10 18 00（33B 补零），不重试、不探 0xA0；回包 55 10 18 00 …，电量 [25]（1..100，0 视为休眠/不产生读数），充电未知。同 PID 的 AULA/前行者 X87 使用 00 20 01，由接口 3 + 产品串门控严格隔离。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "FEFE",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF60",
+      "usage": "0x0061",
+      "interface": 3,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 AA 10 18 00",
+      "out_len": 33,
+      "in_len": 33,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 27,
+      "markers": [
+        [
+          0,
+          85
+        ],
+        [
+          1,
+          16
+        ],
+        [
+          2,
+          24
+        ],
+        [
+          3,
+          0
+        ]
+      ],
+      "level": {
+        "offset": 25,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 750,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "rapoo-vpr8-dock-passive": {
+    "schema_version": 1,
+    "label": "雷柏 Rapoo VPR8 RT MASTER 底座",
+    "vendor": "雷柏 Rapoo",
+    "keywords": "Rapoo 雷柏 VPR8 RT MASTER 底座 145A 鼠标",
+    "notes": "来源 wushuai0802 myfinder 43ea590 rapoo.py（AGPL-3.0，仅取协议事实；C 级待实机验证）：24AE:145A，MI_01 FF00:0002 被动 Input Report 07 恰 19B；零写入。仅接受首数据字节低 4 位为 0 的帧（低 4 位为 2 表示鼠标离开底座）；[8] 电量 0..100、[7] 状态（2/3 充电）。与 24AE 通配的 raptoo-vt-passive 隔离，避免低 4 位过滤影响既有 VT 型号。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "24AE",
+        "pid": "145A",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF00",
+      "usage": "0x0002",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "passive",
+      "in_len": 19
+    },
+    "passive": {
+      "stale_after_s": 15,
+      "initial_wait_ms": 2500
+    },
+    "response": {
+      "min_length": 9,
+      "markers": [
+        [
+          0,
+          7
+        ]
+      ],
+      "status": {
+        "offset": 7,
+        "ok_values": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "level": {
+        "offset": 8,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 7,
+        "when_charging": 2
+      }
+    }
+  },
+  "scyrox-8k-eweadn-8k": {
+    "schema_version": 1,
+    "label": "前行者 EWEADN S9 V2 Master 鼠标",
+    "vendor": "前行者 EWEADN",
+    "keywords": "EWEADN 前行者 S9 V2 Master 8K 鼠标 3554 F517 Scyrox 电压查表",
+    "notes": "来源 wushuai0802 myfinder 43ea590 pulsar.py（AGPL-3.0，仅取协议事实；C 级待实机验证）：前行者 S9 V2 Master 对应 3554:F517 接收器精确产品串 EWEADN 8K，CompX FF02:0002 17B，08 04…49（校验 0x55-sum）；回包 [6] 电量、[7] 非零充电、[8..9] 电压 mV；有电压时按官方 EWEADN Hub 的 VGN Y2 同表 y0(voltage) 换算（充电无 99% 上限），充电未知；同 PID 的 Scyrox 仍走 scyrox-8k 不换算。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "3554",
+        "pid": "F517",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF02",
+      "usage": "0x0002",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 17,
+      "in_len": 17,
+      "read_matching": true,
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      }
+    },
+    "response": {
+      "min_length": 17,
+      "exact_length": 17,
+      "markers": [
+        [
+          0,
+          8
+        ],
+        [
+          1,
+          4
+        ]
+      ],
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
+      "level": {
+        "offset": 6,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 7,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 2,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "mode_nonzero"
+    }
+  },
+  "fl-esports-kb-fb": {
+    "schema_version": 1,
+    "label": "腹灵 FL-ESPORTS 2.4G 无线键盘（CMK98 / FL980 V2 / FL750）",
+    "vendor": "腹灵 FL-ESPORTS",
+    "keywords": "腹灵 FL-ESPORTS CMK98 CMK98 Pro FL980 V2 FL980 V2 Pro FL750 键盘 05AC 024F",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：官方 F.L_setup_2.1.101（RongYuan IoT 驱动）实证，05AC:024F，UP=0001:0006 MI_00 Feature 65B；先 00 FD 确认接收器，回包 [0]=00 [1]=AA [2]=55，再 00 FB 读电量；回包 [0]=00、[1]<=1、[3]<=1、[4]<=1，[3]=1 为休眠，[2] 为 0..100 电量，[2]>100 或 [1]=[2]=[4]=0 拒绝；不解析充电。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0x0001",
+      "usage": "0x0006",
+      "interface": 0,
+      "feature_len": 65,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "feature_write_read",
+      "out_len": 65,
+      "in_len": 65,
+      "report_id": 0,
+      "steps": [
+        {
+          "action": "set_feature",
+          "payload_hex": "00 FD 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "wait_ms": 40
+        },
+        {
+          "action": "get_feature",
+          "in_len": 65,
+          "wait_ms": 0,
+          "expect": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              170
+            ],
+            [
+              2,
+              85
+            ]
+          ]
+        },
+        {
+          "action": "set_feature",
+          "payload_hex": "00 FB 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "wait_ms": 40
+        },
+        {
+          "action": "get_feature",
+          "in_len": 65,
+          "wait_ms": 0,
+          "expect": [
+            [
+              0,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "response": {
+      "min_length": 5,
+      "markers": [
+        [
+          0,
+          0
+        ]
+      ],
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": null,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1000,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "lenovo-legion-m600": {
+    "schema_version": 1,
+    "label": "联想拯救者 Legion M600 无线鼠标",
+    "vendor": "联想 拯救者",
+    "keywords": "联想 Lenovo 拯救者 Legion M600 M600s M600s Qi 鼠标 17EF",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：17EF:60E6（2.4G）/ 60E5（有线），MI_02 UP=0001:0000 65B Output 00 0B；回包 00 0B <mvLE> <pct>…（mv=[2..3]，pct=[4]）或 00 0E … [2]=0 休眠；有线按电压分档估算（60E5/60E6 表），无线直接 [4]；[4]=0 且 mv=0 休眠。不解析充电。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "17EF",
+        "pid": "60E6",
+        "wired_pid": "60E5"
+      }
+    ],
+    "match": {
+      "usage_page": "0x0001",
+      "usage": "0x0000",
+      "interface": 2,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 0B",
+      "out_len": 65,
+      "in_len": 65,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 3,
+      "markers": [
+        [
+          1,
+          11
+        ]
+      ],
+      "level": {
+        "offset": 4,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": null,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "lenovo-legion-m600s": {
+    "schema_version": 1,
+    "label": "联想拯救者 Legion M600s / M600s Qi 无线鼠标",
+    "vendor": "联想 拯救者",
+    "keywords": "联想 Lenovo 拯救者 Legion M600 M600s M600s Qi 鼠标 17EF",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：17EF:6135/6140（M600s）、6138/6141（M600s Qi）2.4G 与 6133/6136 有线，MI_02 UP=0001:0000 65B Output 00 0B；回包 00 0B <mvLE> <pct>… 或 00 0E … [2]=0 休眠；有线按电压分档估算（其余 PID 表），无线直接 [4]。不解析充电。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "17EF",
+        "pid": "6135",
+        "wired_pid": "6133"
+      },
+      {
+        "vid": "17EF",
+        "pid": "6140",
+        "wired_pid": ""
+      },
+      {
+        "vid": "17EF",
+        "pid": "6138",
+        "wired_pid": "6136"
+      },
+      {
+        "vid": "17EF",
+        "pid": "6141",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0x0001",
+      "usage": "0x0000",
+      "interface": 2,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 0B",
+      "out_len": 65,
+      "in_len": 65,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 3,
+      "markers": [
+        [
+          1,
+          11
+        ]
+      ],
+      "level": {
+        "offset": 4,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": null,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "lingbao-m9-passive": {
+    "schema_version": 1,
+    "label": "凌豹 LEOBOG M9 / M9 Pro 鼠标（被动 0x09）",
+    "vendor": "凌豹 LEOBOG",
+    "keywords": "凌豹 LEOBOG Lingbao M9 M9 Pro 鼠标 379A 0CF0 0CEF 248A 5B4A 5B49 093A 522C 622C",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：官方 LINGBAO.exe 1.0.1 / GamingMouse-2862 实证，33B Input Report 0x09 被动监听（FF05 usage 1 或 4）：[1] bit7 充电、低 7 位电量，[2]=(dpi<<4)|rate 且 dpi<6、rate<=6；379A:0CF0/0CEF、248A:5B4A/5B49 与 Cosmic Byte/他牌共用 PID，093A:522C/622C 需产品串 LINGBAO。零写入。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "379A",
+        "pid": "0CF0",
+        "wired_pid": "0CEF"
+      },
+      {
+        "vid": "248A",
+        "pid": "5B4A",
+        "wired_pid": "5B49"
+      },
+      {
+        "vid": "093A",
+        "pid": "522C",
+        "wired_pid": "622C"
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF05",
+      "usage": null,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "passive",
+      "in_len": 33
+    },
+    "passive": {
+      "stale_after_s": 60,
+      "initial_wait_ms": 2500
+    },
+    "response": {
+      "min_length": 3,
+      "markers": [
+        [
+          0,
+          9
+        ]
+      ],
+      "level": {
+        "offset": 1,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0,
+        "mask": 127
+      },
+      "charging": {
+        "offset": 1,
+        "mask": 128,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 2500,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "zd-ultimate-legend": {
+    "schema_version": 1,
+    "label": "致动 ZD 终极传奇 手柄（USB 有线）",
+    "vendor": "致动 ZD",
+    "keywords": "致动 ZD 终极传奇 Ultimate Legend 手柄 413D 2104",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：413D:2104，MI_02 FF7A:0001 65B Output，请求 00 10 55 AA 50 01；回包 00 30 55 AA D0 01 … [11] 电量 0..100；仅 USB 有线。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "413D",
+        "pid": "2104",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF7A",
+      "usage": "0x0001",
+      "interface": 2,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 10 55 AA 50 01",
+      "out_len": 65,
+      "in_len": 65,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 12,
+      "markers": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          48
+        ],
+        [
+          2,
+          85
+        ],
+        [
+          3,
+          170
+        ],
+        [
+          4,
+          208
+        ],
+        [
+          5,
+          1
+        ]
+      ],
+      "level": {
+        "offset": 11,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": null,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "beitong-kp40a": {
+    "schema_version": 1,
+    "label": "北通 BETOP KP40 / KP40D 手柄（KP40A 编码批次）",
+    "vendor": "北通 BETOP",
+    "keywords": "北通 BETOP 鲲鹏 40 KP40D KP40 KP40A KP40B 手柄 20BC",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：iControl kp40b* 批次（20BC:5146/5145、5155/5154、515E/515D、516A/5169），00FF:0003 64B Output 02 AD + 62×08（SetHidWriteEnc，高半字节查表反编码 + bit3 翻转）；回包 02 AD 后 [2] 编码电量、[4] 编码充电（1 充电），非法值拒绝。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "20BC",
+        "pid": "5146",
+        "wired_pid": "5145"
+      },
+      {
+        "vid": "20BC",
+        "pid": "5155",
+        "wired_pid": "5154"
+      },
+      {
+        "vid": "20BC",
+        "pid": "515E",
+        "wired_pid": "515D"
+      },
+      {
+        "vid": "20BC",
+        "pid": "516A",
+        "wired_pid": "5169"
+      }
+    ],
+    "match": {
+      "usage_page": "0x00FF",
+      "usage": "0x0003",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "02 AD 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08 08",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 5,
+      "markers": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          173
+        ]
+      ],
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 4,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "jamesdonkey-rsr5s": {
+    "schema_version": 1,
+    "label": "贱驴 JamesDonkey RSR5S 鼠标",
+    "vendor": "贱驴 JamesDonkey",
+    "keywords": "贱驴 JamesDonkey RSR5S 鼠标 362D D028 D204",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 ✅/🧪 2.4G 有社区实测，有线与双模合并待复测）：362D:D028（2.4G）/ D204（有线），MI_04 FFC1:0001 64B；先 B5 03（2.4G 槽位，回 B6 03 [7]=在线）或 B5 02（有线自报 VID:PID，回 B6 02），等待 50ms 后 B3 06 → B4 06，电量 [20] 低 7 位、bit7 充电；未在线或空帧跳过。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "362D",
+        "pid": "D028",
+        "wired_pid": "D204"
+      }
+    ],
+    "match": {
+      "usage_page": "0xFFC1",
+      "usage": "0x0001",
+      "interface": 4,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "B3 06",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 21,
+      "markers": [
+        [
+          0,
+          180
+        ],
+        [
+          1,
+          6
+        ]
+      ],
+      "level": {
+        "offset": 20,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0,
+        "mask": 127
+      },
+      "charging": {
+        "offset": 20,
+        "mask": 128,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "hecate-headset-ff02": {
+    "schema_version": 1,
+    "label": "漫步者 HECATE G2 MAX Standard / GX07 ULTRA 耳机（FF02 64B）",
+    "vendor": "漫步者 HECATE",
+    "keywords": "漫步者 HECATE G2 MAX Standard GX07 ULTRA 耳机 35BB A24A A249 A22F",
+    "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游协议内置待真机复测）：35BB:A24A（2.4G 0xD0）/ A249（有线 0xE0）为单耳机 D0/E0 35 BB 01 00 cmd 0x00 回包 [6] 电量、[7] 充电（0/1/2）；A22F 为 TWS GX07 ULTRA，回包 [5] 双耳掩码 bit0/bit1，[6]/[7] 低 7 位电量 bit7 充电，取双耳较低电量。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "35BB",
+        "pid": "A24A",
+        "wired_pid": "A249"
+      },
+      {
+        "vid": "35BB",
+        "pid": "A22F",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF02",
+      "usage": "0x0002",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "D0 35 BB 01 00",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 7,
+      "markers": [
+        [
+          0,
+          208
+        ],
+        [
+          1,
+          53
+        ],
+        [
+          2,
+          187
+        ]
+      ],
+      "level": {
+        "offset": 6,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 7,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 2,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
   }
 }"#;
 
@@ -28207,7 +28999,7 @@ mod tests {
     fn community12_all_known_ids_resolve() {
         let (table, errors) = load(&[]);
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(table.len(), 317, "内置协议总数应为 317");
+        assert_eq!(table.len(), 328, "内置协议总数应为 328");
         // 虚拟设备全量清点：43 条新协议的每个 known_id 都必须被精确认领，不做抽样。
         let ids = [
             "fractal-scape",
@@ -28371,8 +29163,8 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
             table.len(),
-            317,
-            "57 builtin + 17 community + 24 community2 + 7 community3 + 22 community4 + 15 community5 + 10 community6 + 19 community7 + 13 community8 + 12 community9 + 4 community10 + 25 community11 + 43 community12 + 40 community13 + 9 community14"
+            328,
+            "57 builtin + 17 community + 24 community2 + 7 community3 + 22 community4 + 15 community5 + 10 community6 + 19 community7 + 13 community8 + 12 community9 + 4 community10 + 25 community11 + 43 community12 + 40 community13 + 20 community14"
         );
         assert!(table.contains_key("mchose-kb-ff04"));
         assert!(table.contains_key("nzxt-lift-elite"));
@@ -29099,8 +29891,8 @@ mod tests {
         );
         assert_eq!(
             builtin_profiles().0.len(),
-            317,
-            "外置协议不影响内置协议（317 = 98 原始 + 219 新增）"
+            328,
+            "外置协议不影响内置协议（328 = 98 原始 + 230 新增）"
         );
     }
 
@@ -29320,7 +30112,7 @@ mod tests {
             ("054C", "0EC0", "sony-pulse-passive"),
             ("0B05", "1C0C", "asus-rog-mouse"),
             ("0B05", "1B67", "asus-rog-mouse"),
-            ("20BC", "5146", "beitop-kp-series"),
+            ("20BC", "5146", "beitong-kp40a"),
             ("1915", "AE8A", "ninjutso-sora-v2"),
             ("248A", "FA02", "niceboy-zircon"),
             ("25A7", "FA0A", "areson-25a7"),
@@ -29918,5 +30710,80 @@ mod tests {
         let owners = exact_matches("3837", "4042", "", &table);
         assert!(owners.iter().any(|profile| profile.id == "mchose-a7-v3"));
         assert!(owners.iter().any(|profile| profile.id == "mchose-gmouse"));
+    }
+
+    #[test]
+    fn myfinder_43ea590_profiles_resolve_without_breaking_shared_pids() {
+        let (table, errors) = load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        for id in [
+            "rongyuan-keyboard",
+            "langtu-t87-2g4",
+            "rapoo-vpr8-dock-passive",
+            "scyrox-8k-eweadn-8k",
+        ] {
+            let profile = table.get(id).unwrap_or_else(|| panic!("缺少协议 {id}"));
+            assert!(
+                profile.notes.contains("myfinder 43ea590"),
+                "{id} 缺来源"
+            );
+            assert!(
+                profile.notes.contains("未实机验证") || profile.notes.contains("待实机验证"),
+                "{id} 缺未实机验证标注"
+            );
+        }
+        assert_eq!(
+            for_ids("374A", "A272", "", &table).map(|profile| profile.id.as_str()),
+            Some("rongyuan-keyboard")
+        );
+        let rongyuan = &table["rongyuan-keyboard"];
+        assert!(rongyuan.known_ids.iter().any(|known| {
+            known.vid == "374A" && known.pid == "A272"
+        }));
+        assert_eq!(rongyuan.response.markers, vec![(0, 0), (4, 0)]);
+        assert_eq!(
+            rongyuan.response.any_markers,
+            vec![vec![(7, 1)], vec![(7, 3)]]
+        );
+        assert_eq!(
+            for_ids("0C45", "FEFE", "", &table).map(|profile| profile.id.as_str()),
+            Some("eweadn-x87")
+        );
+        let langtu = &table["langtu-t87-2g4"];
+        assert_eq!(langtu.match_rule.interface, Some(3));
+        assert_eq!(langtu.request.payload, vec![0x00, 0xAA, 0x10, 0x18, 0x00]);
+        assert_eq!((langtu.request.out_len, langtu.request.in_len), (Some(33), Some(33)));
+        assert_eq!(langtu.response.level.offset, 25);
+        assert_eq!((langtu.response.level.min, langtu.response.level.max), (1, 100));
+        assert_eq!(
+            for_ids("24AE", "145A", "", &table).map(|profile| profile.id.as_str()),
+            Some("rapoo-vpr8-dock-passive")
+        );
+        assert_eq!(
+            for_ids("24AE", "1411", "", &table).map(|profile| profile.id.as_str()),
+            Some("raptoo-vt-passive")
+        );
+        assert_eq!(
+            for_ids("3554", "F517", "", &table).map(|profile| profile.id.as_str()),
+            Some("scyrox-8k")
+        );
+        assert!(table["scyrox-8k"]
+            .known_ids
+            .iter()
+            .any(|known| known.vid == "3554" && known.pid == "F517"));
+        assert!(table["scyrox-8k-eweadn-8k"]
+            .known_ids
+            .iter()
+            .any(|known| known.vid == "3554" && known.pid == "F517"));
+        let eweadn = &table["scyrox-8k-eweadn-8k"];
+        assert_eq!(eweadn.response.exact_length, Some(17));
+        assert_eq!((eweadn.request.out_len, eweadn.request.in_len), (Some(17), Some(17)));
+        let delux = &table["delux-inphic-passive"];
+        assert_eq!(delux.response.status.ok_values, vec![0, 1]);
+        assert!(delux.response.markers.contains(&(0, 3)));
+        assert_eq!(
+            delux.response.any_markers,
+            vec![vec![(2, 0x40)], vec![(2, 0x41)]]
+        );
     }
 }

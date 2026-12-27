@@ -816,11 +816,64 @@ fn resolve_selected_routing(
     } else {
         ConnectionFields::from_device(device).with_existing_preferred(existing)
     };
-    SelectedRouting {
+    let mut routing = SelectedRouting {
         protocol,
         model,
         link,
         connection,
+    };
+    if let Some(choice) = edit_detected_choice(device, existing) {
+        routing.model = choice.id.clone();
+        if !choice.profile.is_empty() {
+            routing.protocol = choice.profile.clone();
+        }
+        if !choice.link.is_empty() {
+            routing.link = choice.link.clone();
+        }
+        routing.connection =
+            ConnectionFields::from_model_choice(&choice).with_existing_preferred(existing);
+    }
+    routing
+}
+
+/// 更新模式：扫描自动识别出的型号与当前配置型号不同时返回对应候选。
+fn edit_detected_choice(device: &DiscoveredDevice, existing: Option<&Value>) -> Option<ModelChoice> {
+    let existing = existing?;
+    if is_system_channel_device(device) {
+        return None;
+    }
+    let configured = existing
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let detected = device.detected_model.trim();
+    if detected.is_empty() || detected.eq_ignore_ascii_case(configured) {
+        return None;
+    }
+    device
+        .model_candidates
+        .iter()
+        .find(|choice| choice.id == detected)
+        .cloned()
+}
+
+/// 更新模式预填新型号名称：仅当旧名称是空/中性/旧型号默认名时跟随新型号。
+fn edit_detected_name(current: &str, device: &DiscoveredDevice, choice: &ModelChoice) -> Option<String> {
+    let current = current.trim();
+    (current.is_empty()
+        || neutral_label(current, device)
+        || current == device.profile_label
+        || current == device.model_label)
+        .then(|| choice.label.clone())
+}
+
+fn detected_model_footer_hint(label: &str) -> String {
+    let label = label.trim();
+    if label.is_empty() {
+        "检测到新型号，点更新将替换旧型号".to_owned()
+    } else {
+        format!("检测到新型号「{label}」，点更新将替换旧型号")
     }
 }
 
@@ -1178,6 +1231,21 @@ impl AddView {
             .map(str::to_owned)
     }
 
+    /// 更新模式且表单仍选中扫描检测出的新型号时的底部提示。
+    fn edit_detected_hint(&self, cx: &Context<Self>) -> Option<String> {
+        if self.mode != AddMode::Edit {
+            return None;
+        }
+        let device = self.selected_device()?;
+        let config = self.configured(cx);
+        let existing = config.iter().find(|entry| same_hardware(entry, device))?;
+        let choice = edit_detected_choice(device, Some(existing))?;
+        if self.model.trim() != choice.id {
+            return None;
+        }
+        Some(detected_model_footer_hint(&choice.label))
+    }
+
     /// Full model rows: placeholder + the whole model catalog (+ current fallback).
     fn model_rows(&self) -> Vec<Choice> {
         let label = self.current_model_label();
@@ -1475,7 +1543,7 @@ impl AddView {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let (label, color, mut icon) = match existing {
+        let (mut label, color, mut icon) = match existing {
             Some(entry) => (
                 preferred_name(Some(entry), device),
                 text(entry, "color"),
@@ -1494,6 +1562,14 @@ impl AddView {
             mut link,
             mut connection,
         } = resolve_selected_routing(device, existing);
+        if let Some(choice) = edit_detected_choice(device, existing) {
+            if is_device_icon_key(&choice.icon) {
+                icon = choice.icon.clone();
+            }
+            if let Some(name) = edit_detected_name(&label, device, &choice) {
+                label = name;
+            }
+        }
         // 共用 VID:PID 的设备记住上次点选的型号；选中别的再切回来不丢。
         if existing.is_none()
             && let Some(pick) = self
@@ -1652,6 +1728,11 @@ impl AddView {
         let Some(device) = self.selected_device().cloned() else {
             return;
         };
+        let existing = self
+            .configured(cx)
+            .into_iter()
+            .find(|entry| same_hardware(entry, &device));
+        let detected = edit_detected_choice(&device, existing.as_ref());
         self.draft_name = device.label.clone();
         self.protocol = system_channel_profile(&device.profile)
             .map(str::to_owned)
@@ -1659,6 +1740,20 @@ impl AddView {
         self.model = device.model.clone();
         self.link = device.link.clone();
         self.connection = ConnectionFields::from_device(&device);
+        if let Some(choice) = &detected {
+            self.model = choice.id.clone();
+            if !choice.profile.is_empty() {
+                self.protocol = choice.profile.clone();
+            }
+            if !choice.link.is_empty() {
+                self.link = choice.link.clone();
+            }
+            self.connection = ConnectionFields::from_model_choice(choice)
+                .with_existing_preferred(existing.as_ref());
+            if let Some(name) = edit_detected_name(&self.draft_name, &device, choice) {
+                self.draft_name = name;
+            }
+        }
         // 与 `select_device` 一致：共用 VID:PID 且协议冲突时不自动取第一个候选。
         if self.model.trim().is_empty()
             && let Some(first) = auto_model_choice(&device)
@@ -1671,7 +1766,11 @@ impl AddView {
         }
         self.color =
             ColorKey::from_str(&device.color).unwrap_or_else(|| pick_color(&self.configured(cx)));
-        self.icon = ui_device_icon(&device.icon);
+        self.icon = detected
+            .as_ref()
+            .filter(|choice| is_device_icon_key(&choice.icon))
+            .map(|choice| ui_device_icon(&choice.icon))
+            .unwrap_or_else(|| ui_device_icon(&device.icon));
         self.probe = device.level.map(|_| (true, hit_text(&device)));
         self.status = None;
         let name = self.draft_name.clone();
@@ -2601,9 +2700,16 @@ impl Render for AddView {
             }
             parts.join(" · ")
         };
+        let detected_hint = if bulk_add {
+            None
+        } else {
+            self.edit_detected_hint(cx)
+        };
         let footer_hint = footer_status.clone().unwrap_or_else(|| {
             if bulk_add {
                 format!("已选 {} 台 · 表单只编辑当前高亮设备", self.checked.len())
+            } else if let Some(hint) = detected_hint.clone() {
+                hint
             } else if page_hint.is_empty() {
                 if self.selected_blocked() {
                     format!("{} · 电量暂读不到", self.mode.footer_hint())
@@ -2641,11 +2747,26 @@ impl Render for AddView {
             .flex()
             .items_center()
             .gap(px(metrics.s(10.2)))
-            .child(div().flex_1().min_w(px(0.0)).truncate().child(text_el(
-                footer_hint,
-                TextSpec::new(FONT_BODY, 11.9, FontWeight::NORMAL),
-                footer_color,
-            )))
+            .child(if detected_hint.is_some() && footer_status.is_none() {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_normal()
+                    .font_family(FONT_BODY)
+                    .text_size(px(metrics.s(11.9)))
+                    .line_height(px(metrics.s(13.6)))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(footer_color)
+                    .line_clamp(2)
+                    .child(footer_hint)
+            } else {
+                div().flex_1().min_w(px(0.0)).truncate().child(text_el(
+                    footer_hint,
+                    TextSpec::new(FONT_BODY, 11.9, FontWeight::NORMAL),
+                    footer_color,
+                ))
+            })
             .child(pill_button(
                 "add-cancel",
                 "取消",
@@ -3463,6 +3584,7 @@ mod tests {
             profile_label: "P1".to_owned(),
             model: String::new(),
             model_label: String::new(),
+            detected_model: String::new(),
             model_candidates: Vec::new(),
             shared_conflict: false,
             instance: String::new(),
@@ -4503,5 +4625,112 @@ mod tests {
         assert_eq!(merged_spec.profile, "wgi");
         assert_eq!(merged_spec.pid, "0");
         assert_eq!(merged_spec.link, "手柄");
+    }
+
+    #[test]
+    fn update_mode_detection_prefills_new_model_and_keeps_id() {
+        let new_choice = ModelChoice {
+            id: "eweadn-8k-3554".to_owned(),
+            label: "前行者 EWEADN S9 V2 Master 鼠标".to_owned(),
+            vendor: "前行者 EWEADN".to_owned(),
+            keywords: "s9 v2 master s9 pro v2 s9 ultra v2".to_owned(),
+            profile: "scyrox-8k-eweadn-8k".to_owned(),
+            icon: "mouse".to_owned(),
+            link: "2.4G".to_owned(),
+            wired_vid: String::new(),
+            wired_pid: String::new(),
+            wired_match: String::new(),
+            wireless_vid: String::new(),
+            wireless_pid: String::new(),
+            bt_match: String::new(),
+            search: String::new(),
+        };
+        let old_choice = ModelChoice {
+            id: "scyrox-8k".to_owned(),
+            label: "赛洛斯 Scyrox V8 8K 鼠标".to_owned(),
+            vendor: "赛洛斯 Scyrox".to_owned(),
+            profile: "scyrox-8k".to_owned(),
+            ..new_choice.clone()
+        };
+        let mut candidate = device("3554f517", "3554", "F517");
+        candidate.label = "赛洛斯 Scyrox V8 8K 鼠标".to_owned();
+        candidate.model = "scyrox-8k".to_owned();
+        candidate.model_label = "赛洛斯 Scyrox V8 8K 鼠标".to_owned();
+        candidate.profile = "scyrox-8k".to_owned();
+        candidate.profile_label = "赛洛斯 Scyrox 8K 鼠标".to_owned();
+        candidate.model_candidates = vec![old_choice, new_choice.clone()];
+        candidate.detected_model = "eweadn-8k-3554".to_owned();
+        candidate.instance = "7&2f1a9b3c&0&0000".to_owned();
+        let existing = json!({
+            "id": "3554f517",
+            "key": "3554f517",
+            "label": "赛洛斯 Scyrox V8 8K 鼠标",
+            "model": "scyrox-8k",
+            "profile": "scyrox-8k",
+            "link": "2.4G",
+            "instance": "7&2f1a9b3c&0&0000",
+            "color": "blue",
+            "icon": "mouse",
+            "wired_vid": "20DD"
+        });
+        assert_eq!(
+            edit_detected_choice(&candidate, Some(&existing)).map(|choice| choice.id),
+            Some("eweadn-8k-3554".to_owned())
+        );
+        let routing = resolve_selected_routing(&candidate, Some(&existing));
+        assert_eq!(routing.model, "eweadn-8k-3554");
+        assert_eq!(routing.protocol, "scyrox-8k-eweadn-8k");
+        assert_eq!(routing.link, "2.4G");
+        assert_eq!(routing.connection.wired_vid, "20DD", "已有非空连接字段保留");
+        let preferred = preferred_name(Some(&existing), &candidate);
+        let name = edit_detected_name(&preferred, &candidate, &new_choice)
+            .expect("旧的默认型号名应替换为新型号名");
+        assert_eq!(name, new_choice.label);
+        let hint = detected_model_footer_hint(&new_choice.label);
+        assert!(hint.contains(&new_choice.label), "{hint}");
+        assert!(hint.contains("点更新将替换旧型号"), "{hint}");
+
+        let form = AddForm {
+            name: name.clone(),
+            protocol: routing.protocol.clone(),
+            model: routing.model.clone(),
+            link: routing.link.clone(),
+            color: "blue".to_owned(),
+            icon: "mouse".to_owned(),
+            wired_vid: routing.connection.wired_vid.clone(),
+            wired_pid: routing.connection.wired_pid.clone(),
+            wired_match: routing.connection.wired_match.clone(),
+            wireless_vid: routing.connection.wireless_vid.clone(),
+            wireless_pid: routing.connection.wireless_pid.clone(),
+            bt_match: routing.connection.bt_match.clone(),
+        };
+        let fields = update_fields(&candidate, &form);
+        assert_eq!(fields["model"], "eweadn-8k-3554");
+        assert_eq!(fields["profile"], "scyrox-8k-eweadn-8k");
+        assert_eq!(fields["label"], new_choice.label);
+        assert_eq!(fields["wired_vid"], "20DD");
+        assert!(!fields.contains_key("id") && !fields.contains_key("key"));
+        let mut merged = existing.clone();
+        let object = merged.as_object_mut().expect("object");
+        for (key, value) in &fields {
+            object.insert(key.clone(), value.clone());
+        }
+        assert_eq!(merged["id"], "3554f517");
+        assert_eq!(merged["key"], "3554f517");
+
+        // 自定义名称保留；检测一致、无候选（共享冲突未解析）或系统通道不预填。
+        assert_eq!(edit_detected_name("我的鼠标", &candidate, &new_choice), None);
+        let mut same = existing.clone();
+        same["model"] = json!("eweadn-8k-3554");
+        assert!(edit_detected_choice(&candidate, Some(&same)).is_none());
+        let mut no_candidates = candidate.clone();
+        no_candidates.model_candidates.clear();
+        assert!(
+            edit_detected_choice(&no_candidates, Some(&existing)).is_none(),
+            "未自动识别型号时不得自动选号"
+        );
+        let mut channel = candidate.clone();
+        channel.profile = "wgi".to_owned();
+        assert!(edit_detected_choice(&channel, Some(&existing)).is_none());
     }
 }

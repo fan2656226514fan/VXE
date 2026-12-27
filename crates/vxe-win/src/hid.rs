@@ -1166,12 +1166,39 @@ fn profile_needs_product_strings(profile: &Profile) -> bool {
             | "nuphy-io"
             | "sony-pulse-explore"
             | "io-graphite-2-pro"
+            | "langtu-t87-2g4"
+            | "scyrox-8k-eweadn-8k"
+            | "lingbao-m9-passive"
     )
 }
 
 /// 协议私有接口门控：按报告长度、usage 和产品串排除同 VID:PID 下的错误集合。
 fn profile_interface_ok(profile: &Profile, interface: &Interface) -> bool {
     match profile.id.as_str() {
+        "fl-esports-kb-fb" => interface.feat_len == 65,
+        "lenovo-legion-m600" | "lenovo-legion-m600s" => {
+            interface.in_len == 65 && interface.out_len == 65 && interface.feat_len == 0
+        }
+        "lingbao-m9-passive" => {
+            if interface.in_len != 33
+                || interface.dev.usage_page != 0xFF05
+                || !matches!(interface.dev.usage, 1 | 4)
+            {
+                return false;
+            }
+            if matches!(interface.dev.pid.to_ascii_uppercase().as_str(), "522C" | "622C") {
+                return interface.dev.product.to_lowercase().contains("lingbao");
+            }
+            true
+        }
+        "zd-ultimate-legend" => {
+            interface.in_len == 65 && interface.out_len == 65 && interface.feat_len == 0
+        }
+        "hecate-headset-ff02" => interface.in_len >= 64 && interface.out_len >= 64,
+        "beitong-kp40a" => {
+            interface.in_len == 64 && interface.out_len == 64 && interface.feat_len == 0
+        }
+        "jamesdonkey-rsr5s" => interface.in_len == 64 && interface.out_len == 64,
         "mchose-qhw-0900-keyboard" => interface.in_len == 64 && interface.out_len == 64,
         "mchose-v9-headset" => {
             if interface.in_len != 64 || interface.out_len != 64 {
@@ -1309,6 +1336,7 @@ fn profile_interface_ok(profile: &Profile, interface: &Interface) -> bool {
         "pulsar-fusion2" => interface.feat_len >= 65,
         "pulsar-b4" => interface.in_len >= 65 && interface.out_len >= 65,
         "8bitdo-retro87" => interface.in_len >= 64 && interface.out_len >= 64,
+        "gamesir-nova" => interface.in_len == 65 && interface.out_len == 65,
         "gamesir-sapjoy" => {
             interface.out_len == 32 && interface.in_len == 64 && interface.feat_len == 0
         }
@@ -1355,6 +1383,21 @@ fn profile_interface_ok(profile: &Profile, interface: &Interface) -> bool {
                     .trim()
                     .to_ascii_lowercase()
                     .contains("graphite 2 pro")
+        }
+        "langtu-t87-2g4" => {
+            interface.dev.interface_no == Some(3)
+                && interface.in_len == 33
+                && interface.out_len == 33
+                && interface
+                    .dev
+                    .product
+                    .trim()
+                    .eq_ignore_ascii_case("Langtu T87-2.4G")
+        }
+        "scyrox-8k-eweadn-8k" => {
+            interface.in_len == 17
+                && interface.out_len == 17
+                && interface.dev.product.trim() == "EWEADN 8K"
         }
         "pulsar-es" => interface.feat_len == 64,
         "powercolor-am10" => interface.in_len >= 10 && interface.out_len >= 65,
@@ -2399,6 +2442,79 @@ fn parse_rapoo_v700diy(raw: &[u8]) -> (Option<i64>, bool) {
     (None, false)
 }
 
+fn parse_delux_inphic_passive(raw: &[u8]) -> (Option<i64>, bool) {
+    if raw.len() < 5 || raw[0] != 0x03 || !(1..=100).contains(&raw[4]) {
+        return (None, false);
+    }
+    let (model, event, state) = (raw[1], raw[2], raw[3]);
+    let valid = match model {
+        0x73 | 0x74 => event == 0x41 && state == 0x01,
+        0x10 | 0x91 | 0x95 | 0x21 | 0x29 | 0x30 | 0x32 | 0x34 | 0x37 | 0x38 | 0x39
+        | 0x3A | 0x3D | 0x3F | 0x50 | 0x56 | 0x8E | 0x42 => event == 0x40 && state == 0x01,
+        0x2A => event == 0x40 && matches!(state, 0x01 | 0x03),
+        0x93 => matches!(event, 0x40 | 0x41) && !matches!(state, 0x02 | 0x03),
+        _ => matches!(event, 0x40 | 0x41) && matches!(state, 0x00 | 0x01),
+    };
+    if valid {
+        (Some(i64::from(raw[4])), false)
+    } else {
+        (None, false)
+    }
+}
+
+fn parse_rapoo_vpr8_dock(raw: &[u8]) -> (Option<i64>, bool) {
+    if raw.len() < 9 || raw[0] != 0x07 || raw[1] & 0x0F != 0 {
+        return (None, false);
+    }
+    let state = raw[7];
+    let level = raw[8];
+    if state > 3 || level > 100 {
+        return (None, false);
+    }
+    (Some(i64::from(level)), matches!(state, 2 | 3))
+}
+
+fn vgn_y2_voltage_percent(mv: i64, charging: bool) -> Option<i64> {
+    const TABLE: [i64; 21] = [
+        3050, 3420, 3480, 3540, 3600, 3660, 3720, 3760, 3800, 3840, 3880, 3920, 3940, 3960,
+        3980, 4000, 4020, 4040, 4060, 4080, 4110,
+    ];
+    if !(2500..=4500).contains(&mv) {
+        return None;
+    }
+    if mv >= TABLE[TABLE.len() - 1] {
+        return Some(if charging { 99 } else { 100 });
+    }
+    let mut pct = 0.0f64;
+    for (idx, edge) in TABLE.iter().enumerate() {
+        if mv < *edge {
+            if idx == 0 {
+                pct = 0.0;
+            } else {
+                let prev = TABLE[idx - 1];
+                pct = (mv - prev) as f64 / ((*edge - prev) as f64 / 5.0)
+                    + 5.0 * (idx as f64 - 1.0);
+            }
+            if pct == 0.0 || pct == 15.0 {
+                pct += 1.0;
+            }
+            break;
+        }
+    }
+    Some(((pct + 0.5).floor() as i64).clamp(0, 100))
+}
+
+fn parse_eweadn_8k(raw: &[u8]) -> (Option<i64>, bool) {
+    if raw.len() < 17 || raw[0] != 0x08 || raw[1] != 0x04 || raw[6] > 100 {
+        return (None, false);
+    }
+    let level = i64::from(raw[6]);
+    let charging = raw[7] != 0;
+    let mv = i64::from(u16::from_be_bytes([raw[8], raw[9]]));
+    let level = vgn_y2_voltage_percent(mv, false).unwrap_or(level);
+    (Some(level), charging)
+}
+
 fn parse_dareu_2033(raw: &[u8]) -> (Option<i64>, bool) {
     if raw.len() >= 5
         && raw[0] == 0x02
@@ -2706,6 +2822,143 @@ fn parse_level_reject_reason(
     }
 }
 
+fn parse_fl_esports_kb_fb(raw: &[u8]) -> (Option<i64>, bool) {
+    if raw.len() < 5 || raw[0] != 0x00 || raw[1] > 1 || raw[3] > 1 || raw[4] > 1 {
+        return (None, false);
+    }
+    if raw[3] != 0 {
+        return (Some(0), false);
+    }
+    if raw[2] > 100 || (raw[1] == 0 && raw[2] == 0 && raw[4] == 0) {
+        return (None, false);
+    }
+    (Some(i64::from(raw[2])), false)
+}
+
+fn parse_lenovo_m600(raw: &[u8], wired: bool, first_table: bool) -> (Option<i64>, bool) {
+    let p = if raw.len() >= 65 && raw[0] == 0x00 {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if p.len() < 3 {
+        return (None, false);
+    }
+    if p[0] == 0x0E {
+        return (None, false);
+    }
+    if p[0] != 0x0B || p.len() < 5 {
+        return (None, false);
+    }
+    let mv = i64::from(u16::from_le_bytes([p[2], p[3]]));
+    let raw_pct = i64::from(p[4]);
+    if raw_pct > 100 || (raw_pct == 0 && mv == 0) {
+        return (None, false);
+    }
+    let mut pct = raw_pct;
+    if wired && raw_pct != 0 && mv > 0 {
+        pct = if first_table {
+            if mv <= 0x0E92 {
+                20
+            } else if mv <= 0x0ECD {
+                40
+            } else if mv <= 0x0F29 {
+                60
+            } else if mv <= 0x100D {
+                80
+            } else {
+                100
+            }
+        } else if mv <= 0x0ED8 {
+            20
+        } else if mv <= 0x0F3C {
+            60
+        } else if mv < 0x1004 {
+            80
+        } else {
+            100
+        };
+    }
+    (Some(pct), wired && pct < 100)
+}
+
+fn parse_lingbao_m9(raw: &[u8]) -> (Option<i64>, bool) {
+    if raw.len() < 3 || raw[0] != 0x09 || (raw[2] >> 4) >= 6 || (raw[2] & 0x0F) > 6 {
+        return (None, false);
+    }
+    let pct = raw[1] & 0x7F;
+    if pct > 100 {
+        return (None, false);
+    }
+    (Some(i64::from(pct)), raw[1] & 0x80 != 0)
+}
+
+fn parse_beitong_kp40a(raw: &[u8]) -> (Option<i64>, bool) {
+    const HI: [u8; 16] = [0, 4, 6, 9, 12, 14, 2, 10, 15, 7, 1, 13, 5, 11, 8, 3];
+    let decode = |byte: u8| (HI[usize::from(byte >> 4)] << 4) | ((byte ^ 8) & 0x0F);
+    if raw.len() < 5 || raw[0] != 0x02 || raw[1] != 0xAD {
+        return (None, false);
+    }
+    let pct = decode(raw[2]);
+    let charging = decode(raw[4]);
+    if pct == 0 || pct > 100 || charging > 1 {
+        return (None, false);
+    }
+    (Some(i64::from(pct)), charging == 1)
+}
+
+fn parse_hecate_headset_reply(raw: &[u8], wired: bool) -> Option<(u8, bool)> {
+    let expected = if wired { 0xE0 } else { 0xD0 };
+    if raw.len() < 7 || raw[0] != expected || raw[1] != 0x35 || raw[2] != 0xBB {
+        return None;
+    }
+    let plen = raw[3];
+    let cmd = raw[4];
+    let (pct, chg) = if cmd == 0x00 && plen >= 3 {
+        if !wired && raw[5] != 1 {
+            return None;
+        }
+        let chg = if plen >= 4 && raw.len() >= 8 { raw[7] } else { 0 };
+        (raw[6], chg)
+    } else if cmd == 0x01 && plen >= 3 {
+        (raw[5], raw[6])
+    } else {
+        return None;
+    };
+    if pct > 100 || chg > 2 {
+        return None;
+    }
+    Some((pct, chg == 1))
+}
+
+fn parse_hecate_tws_reply(raw: &[u8]) -> Option<(u8, bool)> {
+    if raw.len() < 8
+        || raw[0] != 0xD0
+        || raw[1] != 0x35
+        || raw[2] != 0xBB
+        || raw[3] < 3
+        || !matches!(raw[4], 0x00 | 0x01)
+    {
+        return None;
+    }
+    let mask = raw[5];
+    let mut buds: Vec<(u8, bool)> = Vec::new();
+    if mask & 0x01 != 0 {
+        let pct = raw[6] & 0x7F;
+        if pct <= 100 {
+            buds.push((pct, raw[6] & 0x80 != 0));
+        }
+    }
+    if mask & 0x02 != 0 {
+        let pct = raw[7] & 0x7F;
+        if pct <= 100 {
+            buds.push((pct, raw[7] & 0x80 != 0));
+        }
+    }
+    let &(pct, _) = buds.iter().min_by_key(|(pct, _)| *pct)?;
+    Some((pct, buds.iter().any(|(_, charging)| *charging)))
+}
+
 fn parse_report(profile: &Profile, raw: &[u8], wired: bool) -> (Option<i64>, bool) {
     parse_report_with_level_offset(profile, raw, wired, None)
 }
@@ -2779,6 +3032,30 @@ fn parse_report_with_level_offset(
     }
     if profile.id == "dareu-eh925-passive" {
         special!(parse_dareu_2033(raw));
+    }
+    if profile.id == "delux-inphic-passive" {
+        special!(parse_delux_inphic_passive(raw));
+    }
+    if profile.id == "rapoo-vpr8-dock-passive" {
+        special!(parse_rapoo_vpr8_dock(raw));
+    }
+    if profile.id == "scyrox-8k-eweadn-8k" {
+        special!(parse_eweadn_8k(raw));
+    }
+    if profile.id == "fl-esports-kb-fb" {
+        special!(parse_fl_esports_kb_fb(raw));
+    }
+    if profile.id == "lenovo-legion-m600" {
+        special!(parse_lenovo_m600(raw, wired, true));
+    }
+    if profile.id == "lenovo-legion-m600s" {
+        special!(parse_lenovo_m600(raw, wired, false));
+    }
+    if profile.id == "lingbao-m9-passive" {
+        special!(parse_lingbao_m9(raw));
+    }
+    if profile.id == "beitong-kp40a" {
+        special!(parse_beitong_kp40a(raw));
     }
     if profile.id == "jabra-gnp-headset" {
         special!(parse_jabra_gnp(raw));
@@ -2897,6 +3174,11 @@ fn parse_report_with_level_offset(
             length
         ));
     }
+    if profile.id == "rongyuan-keyboard"
+        && (raw.len() < 10 || raw[1] & 0xFE != 0 || raw[9] & 0x01 != 0)
+    {
+        reject!("标记不符（容源 F7 回包 [1]&0xFE 或 [9]&0x01 非 0）");
+    }
     if let Some((offset, expected)) = response
         .markers
         .iter()
@@ -3011,7 +3293,15 @@ fn parse_report_with_level_offset(
         );
     }
     if profile.id == "gamesir-nova" {
-        let level = raw[18];
+        let r = strip_report_zero(raw);
+        if r.len() < 19 || r[0] != 0x01 || r[2..7].iter().all(|&b| b == 0) {
+            diag::parse_reject(
+                &profile.id,
+                "长度/标记不符（需 ≥19 字节、[0]=0x01 且接收器地址非全零）",
+            );
+            return (None, wired);
+        }
+        let level = r[18];
         return match level {
             0xFF => {
                 diag::parse_reject(&profile.id, "状态/电量不可用（0xFF）");
@@ -8074,6 +8364,189 @@ fn read_aula_hfd(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
     None
 }
 
+fn parse_langtu_t87_reply(raw: &[u8]) -> Option<(u8, bool)> {
+    let r = strip_report_zero(raw);
+    let r = if r.len() == 33 && r[0] == 0x55 {
+        &r[..32]
+    } else {
+        r
+    };
+    if r.len() != 32 || r[0] != 0x55 || r[1] != 0x10 || r[2] != 0x18 || r[3] != 0x00 {
+        return None;
+    }
+    let level = r[25];
+    (1..=100).contains(&level).then_some((level, false))
+}
+
+fn read_langtu_t87(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
+    for interface in custom_interfaces(dev, profile) {
+        if interface.in_len != 33 || interface.out_len != 33 {
+            continue;
+        }
+        let Some(handle) = open_path_with(&interface.dev.path, Access::Write, true) else {
+            continue;
+        };
+        let mut request = [0u8; 33];
+        request[1] = 0xAA;
+        request[2] = 0x10;
+        request[3] = 0x18;
+        if !handle_write(&handle, &request, 300) {
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_millis(750);
+        while Instant::now() < deadline && !read_should_abort() {
+            let left = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .clamp(1, 200) as u32;
+            if let Some(raw) = handle_read(&handle, 33, left)
+                && let Some((level, charging)) = parse_langtu_t87_reply(&raw)
+            {
+                return Some(ok_reading(level, charging));
+            }
+        }
+    }
+    None
+}
+
+fn read_jamesdonkey_rsr5s(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
+    let mut interfaces = custom_interfaces(dev, profile);
+    interfaces.sort_by_key(|interface| interface.dev.pid != "D204");
+    for interface in interfaces {
+        if interface.in_len != 64 || interface.out_len != 64 {
+            continue;
+        }
+        let cable = interface.dev.pid.eq_ignore_ascii_case("D204");
+        let mode = if cable { 2u8 } else { 3u8 };
+        let Some(handle) = open_path_with(&interface.dev.path, Access::Write, true) else {
+            continue;
+        };
+        let mut req = [0u8; 64];
+        req[0] = 0xB5;
+        req[1] = mode;
+        if !handle_write(&handle, &req, 300) {
+            continue;
+        }
+        let mut linked = false;
+        let mut asleep = false;
+        let deadline = Instant::now() + Duration::from_millis(700);
+        while Instant::now() < deadline && !read_should_abort() {
+            let left = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .clamp(1, 200) as u32;
+            let Some(raw) = handle_read(&handle, 64, left) else {
+                continue;
+            };
+            if raw.len() < 8 || raw[0] != 0xB6 || raw[1] != mode {
+                continue;
+            }
+            if cable {
+                if raw[4] == 0x2D && raw[5] == 0x36 && raw[6] == 0x04 && raw[7] == 0xD2 {
+                    linked = true;
+                    break;
+                }
+            } else {
+                if raw[7] > 1 {
+                    continue;
+                }
+                linked = raw[7] == 1;
+                asleep = raw[7] == 0;
+                break;
+            }
+        }
+        if asleep {
+            return Some(ReadResult {
+                state: BatteryState::Sleep,
+                level: None,
+                charging: false,
+            });
+        }
+        if !linked {
+            continue;
+        }
+        thread::sleep(Duration::from_millis(50));
+        let mut battery = [0u8; 64];
+        battery[0] = 0xB3;
+        battery[1] = 0x06;
+        if !handle_write(&handle, &battery, 300) {
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_millis(650);
+        while Instant::now() < deadline && !read_should_abort() {
+            let left = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .clamp(1, 200) as u32;
+            if let Some(raw) = handle_read(&handle, 64, left)
+                && raw.len() >= 21
+                && raw[0] == 0xB4
+                && raw[1] == 0x06
+                && let (Some(level), charging) = parse_skn_qinglong(&raw)
+                && level > 0
+            {
+                return Some(ok_reading(level.clamp(0, 100) as u8, charging));
+            }
+        }
+    }
+    None
+}
+
+fn read_hecate_headset(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
+    for interface in custom_interfaces(dev, profile) {
+        let in_len = usize::from(interface.in_len);
+        let out_len = usize::from(interface.out_len);
+        if in_len < 64 || out_len < 64 {
+            continue;
+        }
+        let pid = interface.dev.pid.to_ascii_uppercase();
+        let wired = pid == "A249";
+        let tws = pid == "A22F";
+        let report_id = if wired { 0xE0 } else { 0xD0 };
+        let Some(handle) = open_path_with(&interface.dev.path, Access::Write, true) else {
+            continue;
+        };
+        for cmd in [0x00u8, 0x01u8] {
+            let mut request = [0u8; 64];
+            request[0] = report_id;
+            request[1] = 0x35;
+            request[2] = 0xBB;
+            request[3] = 0x01;
+            request[4] = cmd;
+            if !handle_write_sized(&handle, &request, 64, 300) {
+                break;
+            }
+            let deadline = Instant::now() + Duration::from_millis(1320);
+            let mut answered = false;
+            for _ in 0..6 {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() || read_should_abort() {
+                    break;
+                }
+                let left = remaining.as_millis().clamp(1, 220) as u32;
+                let Some(raw) = handle_read(&handle, in_len, left) else {
+                    continue;
+                };
+                let parsed = if tws {
+                    parse_hecate_tws_reply(&raw)
+                } else {
+                    parse_hecate_headset_reply(&raw, wired)
+                };
+                if let Some((level, charging)) = parsed {
+                    return Some(ok_reading(level, charging));
+                }
+                if raw.len() >= 7 && raw[0] == report_id && raw[1] == 0x35 && raw[2] == 0xBB {
+                    answered = true;
+                }
+            }
+            if answered {
+                break;
+            }
+        }
+    }
+    None
+}
+
 fn gamebooster_selector(dev: &DeviceSpec) -> u8 {
     if dev.vid.eq_ignore_ascii_case("B832") {
         0x10
@@ -11464,6 +11937,7 @@ fn read_once(dev: &DeviceSpec, profile: &Profile) -> ReadResult {
         "razer-blackshark-v3x" => Some(read_razer_v3x),
         "hecate-g5m-pro-dual8k" => Some(read_hecate_dual8k),
         "aula-hfd-2g4-keyboard" => Some(read_aula_hfd),
+        "langtu-t87-2g4" => Some(read_langtu_t87),
         "gamebooster-gb" => Some(read_gamebooster),
         "scuf-blitzwave" => Some(read_scuf),
         "akko-hfd-receiver" => Some(read_akko_2420),
@@ -11472,6 +11946,8 @@ fn read_once(dev: &DeviceSpec, profile: &Profile) -> ReadResult {
         "zhuaudio-dailing" => Some(read_zhuaudio),
         "turtle-beach-stealth600" => Some(read_turtle_beach_600),
         "cosmic-byte-orbit" => Some(read_cosmic_byte),
+        "jamesdonkey-rsr5s" => Some(read_jamesdonkey_rsr5s),
+        "hecate-headset-ff02" => Some(read_hecate_headset),
         "io-graphite-2-pro" => Some(read_graphite),
         "sony-inzone-mouse-a" => Some(read_sony_inzone_mouse),
         "sony-pulse-explore" => Some(read_sony_pulse_explore),
@@ -12873,6 +13349,7 @@ mod tests {
         parse_dareu_2033, parse_vgn_siren, pulsar_fusion2_request, parse_rawm_stream,
         parse_turtle_gsi_stream, rawm_info_request, rawm_status_request, prepare_request_frame,
         BatteryState, parse_durgod_k330w, parse_hecate_dual8k_reply, parse_aula_hfd_reply,
+        parse_langtu_t87_reply, vgn_y2_voltage_percent,
         parse_razer_mtk_reply, scuf_build_frame, scuf_parse_frame, parse_gamebooster_reply,
         parse_xiaomi_mouse4_reply, parse_atk_nearlink_reply, parse_zhuaudio_level,
         parse_nuphy_dongle, turtle_find_charging, sony_mouse_parse, sabre_v3_reply,
@@ -12893,6 +13370,8 @@ mod tests {
         centurion_payload, centurion_read, centurion_soc, logitech_centurion_is_bridged,
         step_write_frame, decode_pelta_reply, is_pelta_nak, PeltaReply,
         hidpp_response_matches,
+        parse_beitong_kp40a, parse_fl_esports_kb_fb, parse_hecate_headset_reply,
+        parse_hecate_tws_reply, parse_lenovo_m600, parse_lingbao_m9,
     };
     use crate::util::{crc16_modbus, crc16_xmodem};
     use vxe_core::battery::profiles::{self, Access, ByteTransform, ChargingRule, Transport, for_ids};
@@ -13412,46 +13891,43 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         let nova = &table["gamesir-nova"];
         assert_eq!(nova.request.payload, [0, 1, 1]);
+        assert_eq!((nova.request.out_len, nova.request.in_len), (Some(65), Some(65)));
+        assert!(profile_interface_ok(
+            nova,
+            &virtual_interface("3537", "1098", "", 0xFF7A, 0x0001, 65, 65)
+        ));
+        assert!(!profile_interface_ok(
+            nova,
+            &virtual_interface("3537", "1098", "", 0xFF7A, 0x0001, 64, 64)
+        ));
+        let reply = |level: u8| {
+            let mut r = [0u8; 65];
+            r[1] = 0x01;
+            r[2..8].copy_from_slice(&[0xC1, 0x77, 0xAB, 0x55, 0x03, 0x01]);
+            r[19] = level;
+            r
+        };
+        let mut stream = reply(80);
+        stream[0] = 0xF4;
+        let mut echo = [0u8; 65];
+        echo[0] = 0x00;
+        echo[1] = 0x01;
+        echo[2] = 0x01;
+        let mut unlinked = reply(80);
+        unlinked[2..8].fill(0);
         for (frame, want) in [
-            (
-                {
-                    let mut r = [0; 19];
-                    r[0] = 1;
-                    r[18] = 80;
-                    r
-                },
-                (Some(80), false),
-            ),
-            (
-                {
-                    let mut r = [0; 19];
-                    r[0] = 1;
-                    r[18] = 255;
-                    r
-                },
-                (None, true),
-            ),
-            (
-                {
-                    let mut r = [0; 19];
-                    r[0] = 1;
-                    r[18] = 101;
-                    r
-                },
-                (None, false),
-            ),
-            (
-                {
-                    let mut r = [0; 19];
-                    r[0] = 0xf4;
-                    r[18] = 80;
-                    r
-                },
-                (None, false),
-            ),
+            (reply(80), (Some(80), false)),
+            (reply(255), (None, true)),
+            (reply(101), (None, false)),
+            (reply(0), (Some(0), false)),
+            (stream, (None, false)),
+            (echo, (None, false)),
+            (unlinked, (None, false)),
         ] {
             assert_eq!(parse_report(nova, &frame, false), want, "{frame:02X?}");
         }
+        let short = reply(80);
+        assert_eq!(parse_report(nova, &short[..19], false), (None, false));
         let g7 = &table["gamesir-g7-pro"];
         let mut frame = [0; 64];
         frame[0] = 0x12;
@@ -18944,5 +19420,420 @@ mod tests {
         assert_eq!(arctis7_2018_level_reply(&[0x06, 0x18, 0]), Some(None));
         assert_eq!(arctis7_2018_level_reply(&[0x06, 0x18, 85]), Some(Some(85)));
         assert_eq!(arctis7_2018_level_reply(&[0x06, 0x18, 0xFF]), Some(Some(100)));
+    }
+
+    #[test]
+    fn rongyuan_keyboard_accepts_slots_one_and_three_and_rejects_bad_bits() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["rongyuan-keyboard"];
+        let mut frame = [0u8; 65];
+        frame[2] = 55;
+        frame[4] = 0;
+        frame[7] = 1;
+        assert_eq!(parse_report(profile, &frame, false), (Some(55), false));
+        frame[7] = 3;
+        assert_eq!(parse_report(profile, &frame, false), (Some(55), false));
+        // [7]==2 为鼠标槽，键盘 profile 必须拒绝，鼠标 profile 读 [3]。
+        frame[7] = 2;
+        frame[3] = 66;
+        frame[5] = 0;
+        assert_eq!(parse_report(profile, &frame, false).0, None);
+        let mouse = &table["rongyuan-mouse"];
+        assert_eq!(parse_report(mouse, &frame, false), (Some(66), false));
+        frame[7] = 1;
+        frame[3] = 0;
+        // 休眠位 [4]==1、回显/0 值、[1]&0xFE、[9]&0x01 均拒绝。
+        frame[4] = 1;
+        assert_eq!(parse_report(profile, &frame, false).0, None);
+        frame[4] = 0;
+        frame[2] = 0;
+        assert_eq!(parse_report(profile, &frame, false).0, None);
+        frame[2] = 55;
+        frame[1] = 0x02;
+        assert_eq!(parse_report(profile, &frame, false).0, None);
+        frame[1] = 0x01;
+        assert_eq!(parse_report(profile, &frame, false), (Some(55), false));
+        frame[1] = 0;
+        frame[9] = 0x01;
+        assert_eq!(parse_report(profile, &frame, false).0, None);
+        frame[9] = 0x02;
+        assert_eq!(parse_report(profile, &frame, false), (Some(55), false));
+        let mut echo = [0u8; 65];
+        echo[1] = 0xF7;
+        assert_eq!(parse_report(profile, &echo, false).0, None);
+    }
+
+    #[test]
+    fn langtu_t87_reply_and_shared_pid_product_gate() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["langtu-t87-2g4"];
+        assert!(profile_needs_product_strings(profile));
+        assert!(profile_needs_product_strings(&table["scyrox-8k-eweadn-8k"]));
+        let mut raw = [0u8; 33];
+        raw[1..4].copy_from_slice(&[0x55, 0x10, 0x18]);
+        raw[26] = 56;
+        assert_eq!(parse_langtu_t87_reply(&raw), Some((56, false)));
+        let short = &raw[1..];
+        assert_eq!(parse_langtu_t87_reply(short), Some((56, false)));
+        raw[26] = 0;
+        assert_eq!(parse_langtu_t87_reply(&raw), None);
+        raw[26] = 101;
+        assert_eq!(parse_langtu_t87_reply(&raw), None);
+        raw[26] = 56;
+        raw[1] = 0xAA;
+        assert_eq!(parse_langtu_t87_reply(&raw), None);
+        // 同 PID 隔离：接口 3 + 双向 33B + 精确产品串，EWEADN/SONiX 产品不得触发 AA 10 18。
+        let mut good = virtual_interface(
+            "0C45",
+            "FEFE",
+            "Langtu T87-2.4G",
+            0xFF60,
+            0x0061,
+            33,
+            33,
+        );
+        good.dev.interface_no = Some(3);
+        assert!(profile_interface_ok(profile, &good));
+        for (product, interface_no, in_len, out_len) in [
+            ("EWEADN X87 Pro", Some(3), 33, 33),
+            ("AULA F87ProV2D Dongle", Some(3), 33, 33),
+            ("Langtu T87-2.4G", Some(2), 33, 33),
+            ("Langtu T87-2.4G", Some(3), 65, 65),
+        ] {
+            let mut bad = virtual_interface(
+                "0C45",
+                "FEFE",
+                product,
+                0xFF60,
+                0x0061,
+                in_len,
+                out_len,
+            );
+            bad.dev.interface_no = interface_no;
+            assert!(
+                !profile_interface_ok(profile, &bad),
+                "{product} iface {interface_no:?} {in_len}/{out_len}"
+            );
+        }
+    }
+
+    #[test]
+    fn rapoo_vpr8_dock_filters_low_nibble_without_touching_vt_passive() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let dock = &table["rapoo-vpr8-dock-passive"];
+        let mut frame = [0u8; 19];
+        frame[0] = 0x07;
+        frame[1] = 0x00;
+        frame[7] = 0x01;
+        frame[8] = 42;
+        assert_eq!(parse_report(dock, &frame, false), (Some(42), false));
+        frame[7] = 2;
+        assert_eq!(parse_report(dock, &frame, false), (Some(42), true));
+        frame[7] = 3;
+        assert_eq!(parse_report(dock, &frame, false), (Some(42), true));
+        frame[7] = 1;
+        frame[1] = 0x10;
+        assert_eq!(parse_report(dock, &frame, false), (Some(42), false));
+        frame[1] = 0x02;
+        assert_eq!(parse_report(dock, &frame, false).0, None);
+        frame[1] = 0x01;
+        assert_eq!(parse_report(dock, &frame, false).0, None);
+        frame[1] = 0;
+        frame[8] = 101;
+        assert_eq!(parse_report(dock, &frame, false).0, None);
+        frame[8] = 42;
+        frame[0] = 0x08;
+        assert_eq!(parse_report(dock, &frame, false).0, None);
+        // 既有 24AE 通配 VT profile 行为不变（raw[1] 低 4 位不参与过滤）。
+        let vt = &table["raptoo-vt-passive"];
+        let mut vt_frame = [0u8; 19];
+        vt_frame[0] = 0x07;
+        vt_frame[1] = 0x02;
+        vt_frame[7] = 1;
+        vt_frame[8] = 50;
+        assert_eq!(parse_report(vt, &vt_frame, false), (Some(50), false));
+    }
+
+    #[test]
+    fn delux_inphic_passive_rejects_synthetic_states_and_keeps_legal_model_frames() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["delux-inphic-passive"];
+        let ok = |frame: [u8; 5]| parse_report(profile, &frame, false);
+        assert_eq!(ok([3, 0x4d, 0x40, 1, 75]), (Some(75), false));
+        assert_eq!(ok([3, 0x10, 0x40, 1, 75]), (Some(75), false));
+        assert_eq!(ok([3, 0x10, 0x40, 2, 100]), (None, false));
+        assert_eq!(ok([3, 0x10, 0x40, 3, 100]), (None, false));
+        assert_eq!(ok([3, 0x95, 0x40, 1, 80]), (Some(80), false));
+        assert_eq!(ok([3, 0x95, 0x41, 1, 80]), (None, false));
+        assert_eq!(ok([3, 0x73, 0x41, 1, 80]), (Some(80), false));
+        assert_eq!(ok([3, 0x73, 0x40, 1, 80]), (None, false));
+        assert_eq!(ok([3, 0x8E, 0x40, 2, 100]), (None, false));
+        assert_eq!(ok([3, 0x2A, 0x40, 3, 90]), (Some(90), false));
+        assert_eq!(ok([3, 0x2A, 0x40, 2, 90]), (None, false));
+        assert_eq!(ok([3, 0x93, 0x40, 1, 60]), (Some(60), false));
+        assert_eq!(ok([3, 0x93, 0x40, 2, 100]), (None, false));
+        assert_eq!(ok([3, 0x07, 0x40, 0, 60]), (Some(60), false));
+        assert_eq!(ok([3, 0x07, 0x40, 1, 60]), (Some(60), false));
+        assert_eq!(ok([3, 0x07, 0x40, 3, 60]), (None, false));
+        assert_eq!(ok([3, 0x07, 0x42, 1, 60]), (None, false));
+        assert_eq!(ok([3, 0x07, 0x40, 1, 0]), (None, false));
+    }
+
+    #[test]
+    fn eweadn_8k_applies_vgn_y2_voltage_curve_only_to_exact_product() {
+        fn frame(level: u8, charging: u8, mv: u16) -> [u8; 17] {
+            let mut f = [0u8; 17];
+            f[0] = 0x08;
+            f[1] = 0x04;
+            f[6] = level;
+            f[7] = charging;
+            f[8..10].copy_from_slice(&mv.to_be_bytes());
+            let sum: u32 = f[..16].iter().map(|byte| u32::from(*byte)).sum();
+            f[16] = (0x55u32.wrapping_sub(sum) & 0xFF) as u8;
+            f
+        }
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["scyrox-8k-eweadn-8k"];
+        let request = prepare_request_frame(profile, &profile.request.payload, 17).unwrap();
+        assert_eq!(request.len(), 17);
+        assert_eq!(request[16], 0x49);
+        assert_eq!(
+            parse_report(profile, &frame(65, 0, 3988), false),
+            (Some(72), false)
+        );
+        assert_eq!(
+            parse_report(profile, &frame(65, 1, 4200), false),
+            (Some(100), true),
+            "充电无 99% 上限"
+        );
+        assert_eq!(
+            parse_report(profile, &frame(65, 0, 0), false),
+            (Some(65), false),
+            "电压为 0 时回退原始百分比"
+        );
+        assert_eq!(
+            parse_report(profile, &frame(65, 0, 4900), false),
+            (Some(65), false),
+            "电压超范围时回退原始百分比"
+        );
+        let mut bad = frame(65, 0, 3988);
+        bad[16] ^= 1;
+        assert_eq!(parse_report(profile, &bad, false).0, None);
+        let sample = frame(65, 0, 3988);
+        assert_eq!(parse_report(profile, &sample[..16], false).0, None);
+        assert_eq!(vgn_y2_voltage_percent(2500, false), Some(1));
+        assert_eq!(vgn_y2_voltage_percent(3420, false), Some(5));
+        assert_eq!(vgn_y2_voltage_percent(3988, false), Some(72));
+        assert_eq!(vgn_y2_voltage_percent(4200, false), Some(100));
+        assert_eq!(vgn_y2_voltage_percent(4200, true), Some(99));
+        assert_eq!(vgn_y2_voltage_percent(2400, false), None);
+        let mut good =
+            virtual_interface("3554", "F517", "EWEADN 8K", 0xFF02, 0x0002, 17, 17);
+        assert!(profile_interface_ok(profile, &good));
+        for (product, in_len, out_len) in [
+            ("Scyrox V8 8K", 17, 17),
+            ("EWEADN 8K", 16, 17),
+            ("EWEADN 8K", 17, 16),
+        ] {
+            let bad = virtual_interface(
+                "3554",
+                "F517",
+                product,
+                0xFF02,
+                0x0002,
+                in_len,
+                out_len,
+            );
+            assert!(
+                !profile_interface_ok(profile, &bad),
+                "{product} {in_len}/{out_len}"
+            );
+        }
+        // Scyrox 同 PID 不换算，仍取原始 [6] 百分比。
+        let scyrox = &table["scyrox-8k"];
+        assert_eq!(
+            parse_report(scyrox, &frame(65, 0, 3988), false),
+            (Some(65), false)
+        );
+        good.dev.product = "Scyrox V8 8K".to_string();
+        assert!(!profile_interface_ok(profile, &good));
+    }
+
+    #[test]
+    fn octans_20261227_parsers_and_interface_gates() {
+        // FL-ESPORTS 0xFB：正常电量、休眠 0 样本、拒绝超范围/全零。
+        assert_eq!(parse_fl_esports_kb_fb(&[0, 0, 55, 0, 0]), (Some(55), false));
+        assert_eq!(parse_fl_esports_kb_fb(&[0, 0, 55, 1, 0]), (Some(0), false));
+        assert_eq!(parse_fl_esports_kb_fb(&[0, 0, 101, 0, 0]), (None, false));
+        assert_eq!(parse_fl_esports_kb_fb(&[0, 0, 0, 0, 0]), (None, false));
+        assert_eq!(parse_fl_esports_kb_fb(&[0, 0, 55, 2, 0]), (None, false));
+
+        // 联想 M600：无线直接取 raw_pct；有线按电压分档，满电不算充电。
+        let mut lenovo = [0u8; 65];
+        lenovo[1] = 0x0B;
+        lenovo[3] = 0x92;
+        lenovo[4] = 0x0E;
+        lenovo[5] = 55;
+        assert_eq!(parse_lenovo_m600(&lenovo, false, true), (Some(55), false));
+        assert_eq!(parse_lenovo_m600(&lenovo, true, true), (Some(20), true));
+        lenovo[3] = 0x0E;
+        lenovo[4] = 0x10;
+        lenovo[5] = 55;
+        assert_eq!(parse_lenovo_m600(&lenovo, true, true), (Some(100), false));
+        // M600s 第二张电压表边界：0x0ED8→20、0x0F3C→60、0x1003→80、0x1004→100。
+        for (mv, expected) in [
+            (0x0ED8u16, 20),
+            (0x0F3Cu16, 60),
+            (0x1003u16, 80),
+            (0x1004u16, 100),
+        ] {
+            lenovo[3] = mv as u8;
+            lenovo[4] = (mv >> 8) as u8;
+            lenovo[5] = 55;
+            assert_eq!(
+                parse_lenovo_m600(&lenovo, true, false),
+                (Some(expected), expected < 100),
+                "{mv:#06X}"
+            );
+        }
+        let mut lenovo_sleep = [0u8; 65];
+        lenovo_sleep[1] = 0x0E;
+        assert_eq!(parse_lenovo_m600(&lenovo_sleep, false, true), (None, false));
+        lenovo[1] = 0x0B;
+        lenovo[3] = 0;
+        lenovo[4] = 0;
+        lenovo[5] = 0;
+        assert_eq!(parse_lenovo_m600(&lenovo, false, true), (None, false));
+
+        // 凌豹 M9 被动 0x09：byte1 bit7 充电，byte2 高/低半字节上限。
+        assert_eq!(parse_lingbao_m9(&[0x09, 0x45, 0x12]), (Some(69), false));
+        assert_eq!(parse_lingbao_m9(&[0x09, 0xC5, 0x12]), (Some(69), true));
+        assert_eq!(parse_lingbao_m9(&[0x09, 0xE5, 0x12]), (None, false));
+        assert_eq!(parse_lingbao_m9(&[0x09, 0x45, 0x60]), (None, false));
+        assert_eq!(parse_lingbao_m9(&[0x09, 0x45, 0x17]), (None, false));
+
+        // 北通 KP40A：高半字节反查表 + 低半字节 bit3 翻转。
+        let encode_kp40a = |value: u8| {
+            (0..=255u8)
+                .find(|byte| {
+                    const HI: [u8; 16] = [0, 4, 6, 9, 12, 14, 2, 10, 15, 7, 1, 13, 5, 11, 8, 3];
+                    ((HI[usize::from(byte >> 4)] << 4) | ((byte ^ 8) & 0x0F)) == value
+                })
+                .unwrap()
+        };
+        let mut kp40a = [0u8; 64];
+        kp40a[0] = 0x02;
+        kp40a[1] = 0xAD;
+        kp40a[2] = encode_kp40a(65);
+        kp40a[4] = encode_kp40a(1);
+        assert_eq!(parse_beitong_kp40a(&kp40a), (Some(65), true));
+        kp40a[4] = encode_kp40a(0);
+        assert_eq!(parse_beitong_kp40a(&kp40a), (Some(65), false));
+        kp40a[2] = encode_kp40a(0);
+        assert_eq!(parse_beitong_kp40a(&kp40a), (None, false));
+        kp40a[2] = encode_kp40a(101);
+        assert_eq!(parse_beitong_kp40a(&kp40a), (None, false));
+
+        // HECATE 单耳机（D0/E0）与 TWS（双耳掩码取较低电量）。
+        assert_eq!(
+            parse_hecate_headset_reply(&[0xD0, 0x35, 0xBB, 4, 0, 1, 77, 1], false),
+            Some((77, true))
+        );
+        assert_eq!(
+            parse_hecate_headset_reply(&[0xD0, 0x35, 0xBB, 4, 0, 0, 77, 1], false),
+            None
+        );
+        assert_eq!(
+            parse_hecate_headset_reply(&[0xE0, 0x35, 0xBB, 3, 1, 88, 1], true),
+            Some((88, true))
+        );
+        assert_eq!(
+            parse_hecate_tws_reply(&[0xD0, 0x35, 0xBB, 3, 0, 3, 80, 0x80 | 60]),
+            Some((60, true))
+        );
+        assert_eq!(
+            parse_hecate_tws_reply(&[0xD0, 0x35, 0xBB, 3, 0, 1, 0x80 | 88, 0]),
+            Some((88, true))
+        );
+        assert_eq!(
+            parse_hecate_tws_reply(&[0xD0, 0x35, 0xBB, 3, 0, 0, 80, 60]),
+            None
+        );
+
+        // 新协议接口门控。
+        let (profiles, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let fl = &profiles["fl-esports-kb-fb"];
+        let mut fl_iface = virtual_interface("05AC", "024F", "FL-ESPORTS", 1, 6, 0, 0);
+        fl_iface.dev.feat_len = 65;
+        fl_iface.feat_len = 65;
+        assert!(profile_interface_ok(fl, &fl_iface));
+        fl_iface.dev.feat_len = 64;
+        fl_iface.feat_len = 64;
+        assert!(!profile_interface_ok(fl, &fl_iface));
+
+        let lenovo_profile = &profiles["lenovo-legion-m600"];
+        assert!(profile_interface_ok(
+            lenovo_profile,
+            &virtual_interface("17EF", "60E6", "", 1, 0, 65, 65)
+        ));
+        let lenovo_bad = virtual_interface("17EF", "60E6", "", 1, 0, 64, 65);
+        assert!(!profile_interface_ok(lenovo_profile, &lenovo_bad));
+
+        let lingbao = &profiles["lingbao-m9-passive"];
+        assert!(profile_needs_product_strings(lingbao));
+        assert!(profile_interface_ok(
+            lingbao,
+            &virtual_interface("379A", "0CF0", "LEOBOG M9", 0xFF05, 1, 33, 0)
+        ));
+        assert!(profile_interface_ok(
+            lingbao,
+            &virtual_interface("379A", "0CF0", "LEOBOG M9", 0xFF05, 4, 33, 0)
+        ));
+        assert!(!profile_interface_ok(
+            lingbao,
+            &virtual_interface("379A", "0CF0", "LEOBOG M9", 0xFF05, 1, 64, 0)
+        ));
+        assert!(!profile_interface_ok(
+            lingbao,
+            &virtual_interface("093A", "522C", "INCOTT G23", 0xFF05, 1, 33, 0)
+        ));
+        assert!(profile_interface_ok(
+            lingbao,
+            &virtual_interface("093A", "522C", "LINGBAO M9", 0xFF05, 1, 33, 0)
+        ));
+
+        let kp40a = &profiles["beitong-kp40a"];
+        assert!(profile_interface_ok(
+            kp40a,
+            &virtual_interface("20BC", "5155", "", 0x00FF, 3, 64, 64)
+        ));
+        let kp40a_bad = virtual_interface("20BC", "5155", "", 0x00FF, 3, 64, 64);
+        assert!(!profile_interface_ok(kp40a, &{
+            let mut bad = kp40a_bad.clone();
+            bad.feat_len = 9;
+            bad
+        }));
+
+        let hecate = &profiles["hecate-headset-ff02"];
+        assert!(profile_interface_ok(
+            hecate,
+            &virtual_interface("35BB", "A24A", "HECATE G2 MAX Standard", 0xFF02, 2, 64, 64)
+        ));
+        assert!(!profile_interface_ok(
+            hecate,
+            &virtual_interface("35BB", "A24A", "HECATE G2 MAX Standard", 0xFF02, 2, 32, 64)
+        ));
+
+        let rsr = &profiles["jamesdonkey-rsr5s"];
+        let mut rsr_iface = virtual_interface("362D", "D028", "JamesDonkey RSR5S", 0xFFC1, 1, 64, 64);
+        rsr_iface.dev.interface_no = Some(4);
+        assert!(profile_interface_ok(rsr, &rsr_iface));
+        assert_eq!(rsr.match_rule.interface, Some(4));
     }
 }

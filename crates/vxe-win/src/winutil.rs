@@ -38,17 +38,96 @@ pub fn taskbar_edge(monitor: Rect, work: Rect) -> TaskbarEdge {
     }
 }
 
+/// 把任务栏完整槽位从工作区扣除，供弹层锚定。
+///
+/// 自动隐藏时系统 `rcWork` 等于显示器，任务栏收起/展开后工作区不会让出条带；
+/// 槽位来自 `ABM_GETTASKBARPOS`，不随动画位移。槽位不属于该显示器时不改工作区。
+#[must_use]
+pub fn work_area_excluding_taskbar(
+    monitor: Rect,
+    work: Rect,
+    edge: TaskbarEdge,
+    slot: Option<Rect>,
+) -> Rect {
+    let Some(bar) = slot.filter(|bar| {
+        bar.left >= monitor.left
+            && bar.right <= monitor.right
+            && bar.top >= monitor.top
+            && bar.bottom <= monitor.bottom
+    }) else {
+        return work;
+    };
+    let mut work = work;
+    match edge {
+        TaskbarEdge::Top => work.top = work.top.max(bar.bottom),
+        TaskbarEdge::Bottom => work.bottom = work.bottom.min(bar.top),
+        TaskbarEdge::Left => work.left = work.left.max(bar.right),
+        TaskbarEdge::Right => work.right = work.right.min(bar.left),
+    }
+    work
+}
+
+/// 当前主屏任务栏所在边与完整槽位矩形（`ABM_GETTASKBARPOS`）。
+#[cfg(windows)]
+pub fn taskbar_slot() -> Option<(TaskbarEdge, Rect)> {
+    use windows::Win32::UI::Shell::{
+        ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, SHAppBarMessage,
+    };
+    let mut data = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `data` is initialized with cbSize; the call only fills the rect/edge fields.
+    if unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) } == 0 {
+        return None;
+    }
+    let edge = match data.uEdge {
+        ABE_TOP => TaskbarEdge::Top,
+        ABE_BOTTOM => TaskbarEdge::Bottom,
+        ABE_LEFT => TaskbarEdge::Left,
+        ABE_RIGHT => TaskbarEdge::Right,
+        _ => return None,
+    };
+    Some((
+        edge,
+        Rect {
+            left: data.rc.left,
+            top: data.rc.top,
+            right: data.rc.right,
+            bottom: data.rc.bottom,
+        },
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn taskbar_slot() -> Option<(TaskbarEdge, Rect)> {
+    None
+}
+
+/// 弹层锚定用的工作区与任务栏边：优先采用任务栏槽位，读不到时退回工作区缺口推断。
+#[cfg(windows)]
+pub fn anchor_area(x: i32, y: i32) -> Option<(Rect, TaskbarEdge)> {
+    let (monitor, work) = monitor_and_work_area_for_point(x, y)?;
+    let slot = taskbar_slot();
+    let edge = slot
+        .map(|(edge, _)| edge)
+        .unwrap_or_else(|| taskbar_edge(monitor, work));
+    let work = work_area_excluding_taskbar(monitor, work, edge, slot.map(|(_, bar)| bar));
+    Some((work, edge))
+}
+
+/// 贴托盘图标矩形放弹层：按任务栏所在边朝向屏幕内侧，结果夹在工作区 4px 边距内。
 pub fn anchor_for_rect(
     rect: Rect,
     width: i32,
     height: i32,
     gap: i32,
-    monitor: Rect,
+    edge: TaskbarEdge,
     work: Rect,
 ) -> (i32, i32) {
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2;
-    let (mut x, mut y) = match taskbar_edge(monitor, work) {
+    let (mut x, mut y) = match edge {
         TaskbarEdge::Bottom => (cx - width / 2, rect.top - height - gap),
         TaskbarEdge::Top => (cx - width / 2, rect.bottom + gap),
         TaskbarEdge::Left => (rect.right + gap, cy - height / 2),
@@ -59,18 +138,17 @@ pub fn anchor_for_rect(
     (x, y)
 }
 
-/// Cursor-anchored placement for the tray overflow case: centred on the
-/// cursor horizontally and kept just inside the work area for the taskbar edge.
+/// 托盘溢出/光标锚定：按任务栏所在边贴屏幕内侧，垂直方向随光标居中。
 pub fn anchor_for_cursor(
     cursor: (i32, i32),
     width: i32,
     height: i32,
     gap: i32,
-    monitor: Rect,
+    edge: TaskbarEdge,
     work: Rect,
 ) -> (i32, i32) {
     let (cx, cy) = cursor;
-    let (mut x, mut y) = match taskbar_edge(monitor, work) {
+    let (mut x, mut y) = match edge {
         TaskbarEdge::Bottom => (cx - width / 2, work.bottom - height - gap),
         TaskbarEdge::Top => (cx - width / 2, work.top + gap),
         TaskbarEdge::Left => (work.left + gap, cy - height / 2),
@@ -267,12 +345,15 @@ fn is_desktop_class(class: &str) -> bool {
 
 /// 前台窗口是否全屏覆盖了它所在的显示器（全屏游戏 / 视频时隐藏任务栏效果）。
 ///
-/// 普通最大化窗口不会覆盖到显示器底边（工作区在任务栏上方留出空间），
-/// 所以只有真正铺满整个显示器的窗口才算全屏；桌面窗口不算全屏。
+/// 普通最大化窗口不算全屏：Win10 最大化窗口矩形会外扩 8px，任务栏自动隐藏时
+/// 工作区等于整屏，几何上会覆盖整个显示器，必须用 `IsZoomed` 排除；
+/// 桌面窗口也不算全屏。
 #[cfg(windows)]
 pub fn foreground_fullscreen() -> bool {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, GetWindowRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetForegroundWindow, GetWindowRect, IsZoomed,
+    };
     use windows::core::w;
     // SAFETY: window handles are queried; rect is a valid out-parameter.
     unsafe {
@@ -283,6 +364,9 @@ pub fn foreground_fullscreen() -> bool {
         if let Ok(shell) = FindWindowW(w!("Shell_TrayWnd"), None)
             && foreground == shell
         {
+            return false;
+        }
+        if IsZoomed(foreground).as_bool() {
             return false;
         }
         let mut rect = RECT::default();
@@ -334,6 +418,18 @@ pub fn taskbar_rect() -> Option<Rect> {
     }
 }
 
+/// 任务栏可见厚度（物理 px）：自动隐藏时任务栏窗口整体平移出屏幕，矩形高度/宽度不变，
+/// 只有与显示器矩形的交集反映实际露出多少。
+#[must_use]
+pub fn visible_taskbar_thickness(taskbar: Rect, monitor: Rect, vertical: bool) -> i32 {
+    let (start, end, bound_start, bound_end) = if vertical {
+        (taskbar.left, taskbar.right, monitor.left, monitor.right)
+    } else {
+        (taskbar.top, taskbar.bottom, monitor.top, monitor.bottom)
+    };
+    (end.min(bound_end) - start.max(bound_start)).max(0)
+}
+
 /// 任务栏形态：任务栏矩形、托盘区矩形、需避让的第三方贴片矩形、横向/纵向、自动隐藏收起判定。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskbarState {
@@ -342,7 +438,7 @@ pub struct TaskbarState {
     /// 任务栏上贴着托盘的第三方贴片（如联想电源管理 deskband）；效果窗默认位置会逐片左移避让。
     pub obstacles: Vec<Rect>,
     pub vertical: bool,
-    /// 任务栏厚度 ≤ 4px 视为自动隐藏收起（此时隐藏任务栏效果窗）。
+    /// 任务栏在显示器内的可见厚度 ≤ 4px 视为自动隐藏收起（此时隐藏任务栏效果窗）。
     pub collapsed: bool,
 }
 
@@ -350,6 +446,9 @@ pub struct TaskbarState {
 #[cfg(windows)]
 pub fn taskbar_state() -> Option<TaskbarState> {
     use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect};
     use windows::core::w;
     // SAFETY: Explorer class names are NUL-terminated and each out rect is valid.
@@ -378,17 +477,33 @@ pub fn taskbar_state() -> Option<TaskbarState> {
             });
         let obstacles = taskbar_obstacles(taskbar_window);
         let vertical = taskbar.height() > taskbar.width();
-        let thickness = if vertical {
-            taskbar.width()
-        } else {
-            taskbar.height()
+        let (screen_w, screen_h) = primary_screen_size();
+        let mut monitor_rect = Rect {
+            left: 0,
+            top: 0,
+            right: screen_w,
+            bottom: screen_h,
         };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor = MonitorFromWindow(taskbar_window, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            monitor_rect = Rect {
+                left: info.rcMonitor.left,
+                top: info.rcMonitor.top,
+                right: info.rcMonitor.right,
+                bottom: info.rcMonitor.bottom,
+            };
+        }
+        let visible = visible_taskbar_thickness(taskbar, monitor_rect, vertical);
         Some(TaskbarState {
             taskbar,
             tray,
             obstacles,
             vertical,
-            collapsed: thickness <= 4,
+            collapsed: visible <= 4,
         })
     }
 }
@@ -475,7 +590,10 @@ pub fn system_scale_factor() -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rect, TaskbarEdge, anchor_for_rect, taskbar_edge};
+    use super::{
+        Rect, TaskbarEdge, anchor_for_cursor, anchor_for_rect, taskbar_edge,
+        visible_taskbar_thickness, work_area_excluding_taskbar,
+    };
 
     const MONITOR: Rect = Rect {
         left: 0,
@@ -551,7 +669,7 @@ mod tests {
         };
         // cx=1815 → 1665 会被右边界 1920-300-4=1616 夹住；y=1030-200-8=822 不动。
         assert_eq!(
-            anchor_for_rect(tray_icon, 300, 200, 8, MONITOR, work),
+            anchor_for_rect(tray_icon, 300, 200, 8, TaskbarEdge::Bottom, work),
             (1616, 822)
         );
     }
@@ -572,7 +690,7 @@ mod tests {
         };
         // y=30+6=36 被工作区上沿 40+4=44 夹住。
         assert_eq!(
-            anchor_for_rect(tray_icon, 200, 100, 6, MONITOR, work),
+            anchor_for_rect(tray_icon, 200, 100, 6, TaskbarEdge::Top, work),
             (815, 44)
         );
     }
@@ -592,7 +710,7 @@ mod tests {
         };
         // x=1900-200-6=1694 被右边界 1880-200-4=1676 夹住；y=515-50=465。
         assert_eq!(
-            anchor_for_rect(tray_icon, 200, 100, 6, MONITOR, work),
+            anchor_for_rect(tray_icon, 200, 100, 6, TaskbarEdge::Right, work),
             (1676, 465)
         );
     }
@@ -640,17 +758,149 @@ mod tests {
     #[test]
     fn cursor_anchor_follows_the_taskbar_edge() {
         let top_work = Rect { top: 40, ..MONITOR };
-        let (x, y) = super::anchor_for_cursor((1604, 20), 243, 170, 7, MONITOR, top_work);
+        let (x, y) = anchor_for_cursor((1604, 20), 243, 170, 7, TaskbarEdge::Top, top_work);
         assert_eq!(x, 1604 - 121);
         assert_eq!(y, top_work.top + 7);
-        let (x, _) = super::anchor_for_cursor((1910, 20), 243, 170, 7, MONITOR, top_work);
+        let (x, _) =
+            anchor_for_cursor((1910, 20), 243, 170, 7, TaskbarEdge::Top, top_work);
         assert_eq!(x, top_work.right - 243 - 4);
 
         let bottom_work = Rect {
             bottom: 1040,
             ..MONITOR
         };
-        let (_, y) = super::anchor_for_cursor((960, 1060), 243, 170, 7, MONITOR, bottom_work);
+        let (_, y) = anchor_for_cursor(
+            (960, 1060),
+            243,
+            170,
+            7,
+            TaskbarEdge::Bottom,
+            bottom_work,
+        );
         assert_eq!(y, bottom_work.bottom - 170 - 7);
+    }
+
+    #[test]
+    fn visible_taskbar_thickness_follows_auto_hide_translation() {
+        // 自动隐藏：任务栏窗口整体平移出屏幕，矩形高度仍是 40，只有与显示器的交集可见。
+        let hidden_top = Rect {
+            left: 0,
+            top: -38,
+            right: 1920,
+            bottom: 2,
+        };
+        let shown_top = Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 40,
+        };
+        assert_eq!(visible_taskbar_thickness(hidden_top, MONITOR, false), 2);
+        assert_eq!(visible_taskbar_thickness(shown_top, MONITOR, false), 40);
+        let hidden_bottom = Rect {
+            left: 0,
+            top: 1078,
+            right: 1920,
+            bottom: 1118,
+        };
+        assert_eq!(visible_taskbar_thickness(hidden_bottom, MONITOR, false), 2);
+        let hidden_left = Rect {
+            left: -60,
+            top: 0,
+            right: 2,
+            bottom: 1080,
+        };
+        assert_eq!(visible_taskbar_thickness(hidden_left, MONITOR, true), 2);
+        let hidden_right = Rect {
+            left: 1918,
+            top: 0,
+            right: 1980,
+            bottom: 1080,
+        };
+        assert_eq!(visible_taskbar_thickness(hidden_right, MONITOR, true), 2);
+        let gone = Rect {
+            left: 0,
+            top: -40,
+            right: 1920,
+            bottom: 0,
+        };
+        assert_eq!(visible_taskbar_thickness(gone, MONITOR, false), 0);
+    }
+
+    #[test]
+    fn auto_hide_work_area_and_anchors_stay_on_the_taskbar_side() {
+        let slot = Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 40,
+        };
+        // 自动隐藏时 rcWork == rcMonitor；槽位把任务栏条带扣回工作区。
+        let work = work_area_excluding_taskbar(MONITOR, MONITOR, TaskbarEdge::Top, Some(slot));
+        assert_eq!(work.top, 40);
+        assert_eq!(work.bottom, 1080);
+        // 顶部任务栏：托盘图标弹层出现在图标下方，而不是屏幕底部。
+        let tray_icon = Rect {
+            left: 1800,
+            top: 8,
+            right: 1824,
+            bottom: 32,
+        };
+        assert_eq!(
+            anchor_for_rect(tray_icon, 243, 300, 7, TaskbarEdge::Top, work),
+            (1673, 44)
+        );
+        assert_eq!(
+            anchor_for_cursor((1712, 10), 243, 300, 7, TaskbarEdge::Top, work),
+            (1591, 47)
+        );
+        // 底部/左侧/右侧槽位同样扣除。
+        let bottom = work_area_excluding_taskbar(
+            MONITOR,
+            MONITOR,
+            TaskbarEdge::Bottom,
+            Some(Rect {
+                left: 0,
+                top: 1040,
+                right: 1920,
+                bottom: 1080,
+            }),
+        );
+        assert_eq!((bottom.top, bottom.bottom), (0, 1040));
+        let left = work_area_excluding_taskbar(
+            MONITOR,
+            MONITOR,
+            TaskbarEdge::Left,
+            Some(Rect {
+                left: 0,
+                top: 0,
+                right: 62,
+                bottom: 1080,
+            }),
+        );
+        assert_eq!((left.left, left.right), (62, 1920));
+        let right = work_area_excluding_taskbar(
+            MONITOR,
+            MONITOR,
+            TaskbarEdge::Right,
+            Some(Rect {
+                left: 1858,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            }),
+        );
+        assert_eq!((right.left, right.right), (0, 1858));
+        // 槽位不属于当前显示器时保持原工作区。
+        let other_monitor = Rect {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+        };
+        assert_eq!(
+            work_area_excluding_taskbar(other_monitor, other_monitor, TaskbarEdge::Top, Some(slot)),
+            other_monitor
+        );
     }
 }

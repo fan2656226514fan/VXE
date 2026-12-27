@@ -323,6 +323,9 @@ pub struct DiscoveredDevice {
     /// 识别出的型号 id；空 = 共用 ID 需要用户在添加窗选择。
     pub model: String,
     pub model_label: String,
+    /// 扫描自动识别出的型号 id（旧配置覆盖前的产品串/身份码识别结果；空 = 未自动识别）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detected_model: String,
     /// 该 VID/PID 下的型号候选（添加窗下拉）。
     pub model_candidates: Vec<models::ModelChoice>,
     /// 共用 VID:PID 的候选型号是否对应不同的读写协议；false 时选第一个也安全。
@@ -671,6 +674,7 @@ fn scan_with_tables(
             profile_label,
             model: model.id.clone(),
             model_label: model.label.clone(),
+            detected_model: String::new(),
             model_candidates,
             shared_conflict: false,
             instance: row.instance.clone(),
@@ -896,6 +900,7 @@ fn scan_with_tables(
             model_label: chosen_model
                 .map(|model| model.label.clone())
                 .unwrap_or_default(),
+            detected_model: auto_model_id.clone(),
             model_candidates: model_pick
                 .candidates
                 .iter()
@@ -947,6 +952,7 @@ fn scan_with_tables(
             profile_label: bt::LABEL.to_string(),
             model: String::new(),
             model_label: String::new(),
+            detected_model: String::new(),
             model_candidates: Vec::new(),
             shared_conflict: false,
             instance: String::new(),
@@ -984,6 +990,7 @@ fn scan_with_tables(
             profile_label: xinput::LABEL.to_string(),
             model: String::new(),
             model_label: String::new(),
+            detected_model: String::new(),
             model_candidates: Vec::new(),
             shared_conflict: false,
             instance: String::new(),
@@ -1457,6 +1464,7 @@ fn empty_channel_row(id: String, label: String, profile: &str, link: &str) -> Di
         profile_label: String::new(),
         model: String::new(),
         model_label: String::new(),
+        detected_model: String::new(),
         model_candidates: Vec::new(),
         shared_conflict: false,
         instance: id,
@@ -1773,6 +1781,10 @@ pub struct TargetSnapshot {
     pub configured_model: String,
     pub shared_conflict: bool,
     pub mismatch_note: Option<String>,
+    /// 型号校验命中时实际对应的型号名（用于最终建议；无对应新模型时为空）。
+    pub mismatch_model_label: String,
+    /// 型号校验命中的依据（如 `产品串「EWEADN 8K」`）。
+    pub mismatch_basis: String,
     pub product: String,
     pub manufacturer: String,
     pub name_ok: bool,
@@ -1987,6 +1999,8 @@ fn target_snapshot_from(
                     "显示型号与实际不符：型号码/身份码 0x{code:04X} 对应「{}」，当前配置型号为「{}」",
                     expected.label, configured.label
                 ));
+                snapshot.mismatch_model_label = expected.label.clone();
+                snapshot.mismatch_basis = format!("型号码/身份码 0x{code:04X}");
             }
         } else if let Some(configured) = configured_model
             && (configured.model_code.is_some() || !configured.identity_codes.is_empty())
@@ -1996,12 +2010,12 @@ fn target_snapshot_from(
                 "显示型号与实际不符：型号码/身份码 0x{code:04X}，当前配置型号「{}」未登记该码",
                 configured.label
             ));
+            snapshot.mismatch_basis = format!("型号码/身份码 0x{code:04X}");
         }
     }
 
     if snapshot.mismatch_note.is_none()
         && let Some(configured) = configured_model
-        && !configured.products.is_empty()
         && !configured.matches_product(product_for_pick)
         && let Some(picked) = model_pick.selected
         && !picked.id.eq_ignore_ascii_case(&configured.id)
@@ -2013,6 +2027,8 @@ fn target_snapshot_from(
             picked.label,
             configured.label
         ));
+        snapshot.mismatch_model_label = picked.label.clone();
+        snapshot.mismatch_basis = format!("产品串「{}」", product_for_pick.trim());
     }
 
     // 每个目标实例接口的匹配/跳过原因。
@@ -2129,6 +2145,7 @@ pub fn sweep_builtin_templates(
     table: &HashMap<String, profiles::Profile>,
     cancel: &AtomicBool,
     deadline: Instant,
+    on_probe_begin: &mut dyn FnMut(),
     on_report: &mut dyn FnMut(&TemplateProbeReport),
 ) -> TemplateSweepResult {
     sweep_builtin_templates_with(
@@ -2138,6 +2155,7 @@ pub fn sweep_builtin_templates(
         table,
         cancel,
         deadline,
+        on_probe_begin,
         on_report,
         &mut hid::probe_via_protocol,
         &mut hid::probe_exchange,
@@ -2152,6 +2170,7 @@ fn sweep_builtin_templates_with(
     table: &HashMap<String, profiles::Profile>,
     cancel: &AtomicBool,
     deadline: Instant,
+    on_probe_begin: &mut dyn FnMut(),
     on_report: &mut dyn FnMut(&TemplateProbeReport),
     via_probe: &mut dyn FnMut(&hid::HidInterfaceInfo) -> Option<u8>,
     exchange: &mut dyn FnMut(&DeviceSpec, &profiles::Profile) -> Option<hid::ProbeReply>,
@@ -2171,6 +2190,7 @@ fn sweep_builtin_templates_with(
         .map(|id| &table[id])
         .filter(|template| template_fits_caps(template, caps))
         .collect();
+    on_probe_begin();
     if let Some(version) = via_probe(interface) {
         let outcome = format!(
             "检测到 QMK/VIA（协议 0.{version} / 0x{version:02X}），原厂固件无 raw HID 电量命令，已跳过模板试读以免触发 VIA 写入命令"
@@ -2213,6 +2233,7 @@ fn sweep_builtin_templates_with(
             break;
         }
         let representative = group[0];
+        on_probe_begin();
         let mut run = probe_profile_for(
             representative,
             &vid,
@@ -2341,6 +2362,7 @@ mod tests {
             &table,
             &cancel,
             deadline,
+            &mut || {},
             &mut |report| reports.push(report.clone()),
             &mut |iface| {
                 via_calls += 1;
@@ -2749,9 +2771,21 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         let model_table = models::load(&table);
         let pick = models::pick("0C45", "FEFE", "", None, "", &model_table);
-        assert_eq!(pick.candidates.len(), 4);
-        // eweadn-x87 / X87 Pro、AJAZZ MK87 带屏版与 sonix-keyboard 使用同一帧，不算协议冲突。
-        assert!(!protocol_conflict(&pick.candidates, &table));
+        assert_eq!(pick.candidates.len(), 5);
+        // Langtu T87-2.4G 的 AA 10 18 协议与 eweadn-x87/sonix 的 00 20 01 不同，必须手选型号。
+        assert!(protocol_conflict(&pick.candidates, &table));
+        assert_eq!(
+            models::pick("0C45", "FEFE", "", None, "Langtu T87-2.4G", &model_table)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("langtu-t87-2g4")
+        );
+        assert_eq!(
+            models::pick("0C45", "FEFE", "", None, "EWEADN X87 Pro", &model_table)
+                .selected
+                .map(|model| model.id.as_str()),
+            Some("eweadn-x87-pro")
+        );
 
         let mut variant = table["sonix-keyboard"].clone();
         variant.id = "sonix-variant".to_owned();
@@ -2759,7 +2793,7 @@ mod tests {
         table.insert(variant.id.clone(), variant);
         let model_table = models::load(&table);
         let pick = models::pick("0C45", "FEFE", "", None, "", &model_table);
-        assert_eq!(pick.candidates.len(), 5);
+        assert_eq!(pick.candidates.len(), 6);
         assert!(protocol_conflict(&pick.candidates, &table));
     }
 
@@ -2936,6 +2970,7 @@ mod tests {
             profile_label: String::new(),
             model: String::new(),
             model_label: String::new(),
+            detected_model: String::new(),
             model_candidates: Vec::new(),
             shared_conflict: false,
             instance: String::new(),
@@ -3030,6 +3065,7 @@ mod tests {
             profile_label: String::new(),
             model: String::new(),
             model_label: String::new(),
+            detected_model: String::new(),
             model_candidates: Vec::new(),
             shared_conflict: false,
             instance: String::new(),
@@ -3192,6 +3228,71 @@ mod tests {
         assert!(graphite.online);
         assert_eq!(graphite.mismatch_note, None);
         assert!(graphite.interfaces[0].matched);
+    }
+
+    #[test]
+    fn product_mismatch_note_when_configured_model_has_no_product_gate() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let model_table = models::load(&table);
+        let instance_a = "7&2f1a9b3c&0&0000";
+        let mk = |product: &str| hid::HidInterfaceInfo {
+            dev: hid::HidDevice {
+                path: "p1".to_string(),
+                vid: "3554".to_string(),
+                pid: "F517".to_string(),
+                usage_page: 0xFF02,
+                usage: 0x0002,
+                feat_len: 0,
+                product: product.to_string(),
+                manufacturer: "EWEADN".to_string(),
+                is_bluetooth: false,
+                interface_no: Some(0),
+                collection_no: None,
+                instance: instance_a.to_string(),
+            },
+            in_len: 17,
+            out_len: 17,
+            feat_len: 0,
+        };
+        let scyrox = DeviceSpec {
+            id: "3554f517".to_string(),
+            key: "3554f517".to_string(),
+            label: "赛洛斯 Scyrox V8 8K 鼠标".to_string(),
+            vid: "3554".to_string(),
+            pid: "F517".to_string(),
+            profile: "scyrox-8k".to_string(),
+            link: "2.4G".to_string(),
+            model: "scyrox-8k".to_string(),
+            instance: instance_a.to_string(),
+            ..Default::default()
+        };
+        let snap = target_snapshot_from(&scyrox, &table, &model_table, vec![mk("EWEADN 8K")]);
+        assert!(snap.online);
+        let note = snap.mismatch_note.expect("产品串指向新型号时应提示");
+        assert!(note.contains("产品串「EWEADN 8K」"), "{note}");
+        assert!(note.contains("前行者 EWEADN S9 V2 Master 鼠标"), "{note}");
+        assert!(note.contains("赛洛斯 Scyrox V8 8K 鼠标"), "{note}");
+        assert_eq!(snap.mismatch_model_label, "前行者 EWEADN S9 V2 Master 鼠标");
+        assert!(snap.mismatch_basis.contains("EWEADN 8K"), "{}", snap.mismatch_basis);
+        // 只提示，不自动更改配置型号。
+        assert_eq!(snap.selected_model_label, "赛洛斯 Scyrox V8 8K 鼠标");
+
+        // 已配置新型号时一致，不应误报。
+        let eweadn = DeviceSpec {
+            id: "3554f517".to_string(),
+            label: "前行者 EWEADN S9 V2 Master 鼠标".to_string(),
+            model: "eweadn-8k-3554".to_string(),
+            profile: "scyrox-8k-eweadn-8k".to_string(),
+            ..scyrox.clone()
+        };
+        let matched = target_snapshot_from(&eweadn, &table, &model_table, vec![mk("EWEADN 8K")]);
+        assert_eq!(matched.mismatch_note, None);
+
+        // 共享 PID 多型号但产品串未命中任何候选时保持不自动选型号、不误报。
+        let ambiguous = target_snapshot_from(&scyrox, &table, &model_table, vec![mk("Scyrox V8 8K")]);
+        assert_eq!(ambiguous.mismatch_note, None);
+        assert!(ambiguous.selected_model_label.contains("Scyrox"));
     }
 
     #[test]

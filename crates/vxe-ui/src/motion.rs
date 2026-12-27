@@ -558,6 +558,11 @@ pub fn photo_card_rings(elapsed_ms: f32) -> [OrbRing; 3] {
     })
 }
 
+/// `(initial delay, active expansion, repeat period)` in ms for each photo-card ring.
+pub fn photo_card_ring_schedule() -> [(f32, f32, f32); 3] {
+    ORB_RING_DELAY_MS.map(|delay| (2.0 * delay, ORB_RIPPLE_MS, 2.0 * ORB_RIPPLE_MS))
+}
+
 /// Sample the orb loops at `elapsed_ms`.
 ///
 /// Rings repeat every 4000 ms (`scale .8→1.6`, `opacity .85→0`,
@@ -1223,6 +1228,14 @@ mod tests {
         assert_eq!(photo_card_rings(2_600.0)[1], orb(0.0).rings[0]);
         assert_eq!(photo_card_rings(4_000.0)[0].opacity, 0.0);
         assert_eq!(photo_card_rings(8_000.0)[0], orb(0.0).rings[0]);
+    }
+
+    #[test]
+    fn photo_card_ring_schedule_matches_ring_phases() {
+        assert_eq!(
+            photo_card_ring_schedule(),
+            [(0.0, 4000.0, 8000.0), (2600.0, 4000.0, 8000.0), (5200.0, 4000.0, 8000.0)]
+        );
     }
 
     #[test]
