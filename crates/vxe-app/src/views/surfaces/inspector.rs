@@ -1430,7 +1430,7 @@ impl Render for InspectorView {
             sections
                 .push(section("显示字段", fields_body, tokens, metrics, ink).into_any_element());
 
-            // ----- 电量状态颜色 --------------------------------------------
+            // ----- 设备颜色 ------------------------------------------------
             let global_colors = super::panels::band_colors_from(
                 self.state
                     .read(cx)
@@ -1455,7 +1455,7 @@ impl Render for InspectorView {
                 ));
             }
             sections.push(
-                section("电量状态颜色", bands_body, tokens, metrics, ink).into_any_element(),
+                section("设备颜色", bands_body, tokens, metrics, ink).into_any_element(),
             );
 
             // ----- 恢复默认 ------------------------------------------------

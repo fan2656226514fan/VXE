@@ -337,7 +337,7 @@ impl Transformation {
 }
 
 /// How a value's rate of change varies over one pass of a [`TimedTransformation`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Easing {
     /// A constant rate.
     #[default]
@@ -352,6 +352,8 @@ pub enum Easing {
     /// Unlike the other easings it ends where it started, so the value
     /// reaches `to` at the first beat and is back at `from` by the end.
     Heartbeat,
+    /// A CSS `cubic-bezier(x1, y1, x2, y2)` curve.
+    CubicBezier(f32, f32, f32, f32),
 }
 
 impl Easing {
@@ -362,6 +364,29 @@ impl Easing {
             Easing::EaseInOut => ease_in_out(delta),
             Easing::EaseOutQuint => ease_out_quint()(delta),
             Easing::Heartbeat => heartbeat(delta),
+            Easing::CubicBezier(x1, y1, x2, y2) => {
+                let delta = delta.clamp(0.0, 1.0);
+                if delta <= 0.0 {
+                    return 0.0;
+                }
+                if delta >= 1.0 {
+                    return 1.0;
+                }
+                let axis = |t: f32, p1: f32, p2: f32| {
+                    let mt = 1.0 - t;
+                    3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t
+                };
+                let (mut low, mut high) = (0.0_f32, 1.0_f32);
+                for _ in 0..32 {
+                    let mid = (low + high) * 0.5;
+                    if axis(mid, x1, x2) < delta {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                axis((low + high) * 0.5, y1, y2)
+            }
         }
     }
 }
@@ -381,6 +406,8 @@ pub struct TimedTransformation {
     rotation_easing: Easing,
     alpha_easing: Easing,
     alternate: bool,
+    start_delay: Duration,
+    active_duration: Option<Duration>,
     min_frame_interval: Option<Duration>,
 }
 
@@ -397,6 +424,8 @@ impl TimedTransformation {
             rotation_easing: Easing::Linear,
             alpha_easing: Easing::Linear,
             alternate: false,
+            start_delay: Duration::ZERO,
+            active_duration: None,
             min_frame_interval: None,
         }
     }
@@ -465,6 +494,20 @@ impl TimedTransformation {
         self
     }
 
+    /// Hold `delay` before the first pass; until then the transformation sits
+    /// at `to`. Later passes still repeat every `period`.
+    pub fn with_start_delay(mut self, delay: Duration) -> Self {
+        self.start_delay = delay;
+        self
+    }
+
+    /// Reach `to` after `active` instead of the whole `period`, holding it for
+    /// the remainder of the period.
+    pub fn with_active_duration(mut self, active: Duration) -> Self {
+        self.active_duration = Some(active);
+        self
+    }
+
     /// Present at most `max_fps` frames per second while nothing but timed
     /// transformations needs a frame. The least restrictive limit in a window
     /// wins. Values that are not finite and positive are ignored.
@@ -485,9 +528,20 @@ impl TimedTransformation {
         if period_nanos == 0 {
             return self.from;
         }
-        let mut delta = Duration::from_nanos((elapsed.as_nanos() % period_nanos) as u64)
-            .as_secs_f32()
-            / self.period.as_secs_f32();
+        if elapsed < self.start_delay {
+            return self.to;
+        }
+        let since_start = elapsed - self.start_delay;
+        let local_nanos = since_start.as_nanos() % period_nanos;
+        let active_nanos = self
+            .active_duration
+            .map(|active| active.as_nanos())
+            .unwrap_or(period_nanos);
+        let mut delta = if active_nanos == 0 || local_nanos >= active_nanos {
+            1.0
+        } else {
+            local_nanos as f32 / active_nanos as f32
+        };
         if self.alternate {
             delta = 1.0 - (2.0 * delta - 1.0).abs();
         }
@@ -680,6 +734,41 @@ mod tests {
         let pose = pose_after(Duration::from_millis(500));
         assert!((pose.rotation_scale[0][0] - (1. + 0.5 * (1. - 0.5f32.powi(5)))).abs() < 1e-5);
         assert!((pose.alpha - 0.2).abs() < 1e-5);
+        assert_eq!(renders.get(), renders_before_frames);
+    }
+
+    #[crate::test]
+    fn test_timed_transformation_start_delay_active_span_and_cubic_easing(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut pose_after, renders) = animate(
+            TimedTransformation::new(Duration::from_millis(8000))
+                .from(Transformation::scale(size(0.5, 0.5)).with_alpha(0.85))
+                .to(Transformation::scale(size(1.0, 1.0)).with_alpha(0.0))
+                .with_easing(Easing::CubicBezier(0.2, 0.6, 0.4, 1.0))
+                .with_active_duration(Duration::from_millis(4000))
+                .with_start_delay(Duration::from_millis(2600)),
+            cx,
+        );
+        let renders_before_frames = renders.get();
+        let before = pose_after(Duration::ZERO);
+        assert!((before.rotation_scale[0][0] - 1.).abs() < 1e-5);
+        assert!(before.alpha < 1e-5);
+        let start = pose_after(Duration::from_millis(2600));
+        assert!((start.rotation_scale[0][0] - 0.5).abs() < 1e-5);
+        assert!((start.alpha - 0.85).abs() < 1e-5);
+        let mid = pose_after(Duration::from_millis(2000));
+        assert!(mid.rotation_scale[0][0] > 0.75 && mid.rotation_scale[0][0] < 1.0);
+        assert!(mid.alpha > 0.0 && mid.alpha < 0.425);
+        let done = pose_after(Duration::from_millis(2000));
+        assert!((done.rotation_scale[0][0] - 1.0).abs() < 1e-5);
+        assert!(done.alpha < 1e-5);
+        let held = pose_after(Duration::from_millis(1000));
+        assert!((held.rotation_scale[0][0] - 1.0).abs() < 1e-5);
+        assert!(held.alpha < 1e-5);
+        let cycled = pose_after(Duration::from_millis(3000));
+        assert!((cycled.rotation_scale[0][0] - 0.5).abs() < 1e-5);
+        assert!((cycled.alpha - 0.85).abs() < 1e-5);
         assert_eq!(renders.get(), renders_before_frames);
     }
 

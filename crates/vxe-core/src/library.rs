@@ -3,14 +3,15 @@
 //! 内置型号由 [`crate::battery::profiles::load`] + [`crate::battery::models::load`]
 //! 生成（外置 `device_profiles` 自动生效），再合并各通道模块导出的具名通用型号
 //! （[`NamedChannelModel`]，由 `vxe-win` 统一聚合）。品牌归一、排序、计数、搜索文本、
-//! 命中原因、5 行截断与两列分配都在这里完成，界面层只负责绘制。
+//! 命中原因、5 行截断 / 按品牌展开与两列分配都在这里完成，界面层只负责绘制。
 
 mod pinyin;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::battery::models::{self, Model};
 use crate::battery::profiles::{KnownId, Profile};
+use crate::ui_logic::display_label;
 
 /// 每张品牌卡最多直接露出的型号行数。
 pub const CARD_LIMIT: usize = 5;
@@ -24,7 +25,9 @@ pub const ROW_LINE_H: f32 = 17.0;
 pub const ROW_PAD_Y: f32 = 5.0;
 /// 命中原因行高度（设计 px）。
 pub const WHY_H: f32 = 15.0;
-/// 「向下滑动查看其余 N 款」提示高度（设计 px）。
+/// 品牌卡底部「展开全部 N 项 / 收起」按钮行高度（设计 px）。
+///
+/// 沿用原滚动提示的高度，折叠时仍可保留卡内滚动。
 pub const SCROLL_HINT_H: f32 = 24.0;
 /// 品牌卡上下边框总高（设计 px）。
 pub const CARD_BORDER_H: f32 = 2.0;
@@ -290,9 +293,13 @@ pub fn normalize_brand(vendor: &str) -> String {
         "Jabra" => "捷波朗 Jabra",
         "Turtle Beach" => "乌龟海岸 Turtle Beach",
         "Valkyrie" => "瓦尔基里 Valkyrie",
-        "联想" => "联想 拯救者",
+        "Lofree" => "洛斐 Lofree",
+        "MpandaMouse" => "玄熊猫 MpandaMouse",
+        "奥丁（俗称）Glorious" => "奥丁 Glorious",
+        "联想" => "联想 Lenovo",
         "凌豹 Lingbao" => "凌豹 LEOBOG",
         "WOB" => "WOB / PMO",
+        "PMO" => "WOB / PMO",
         "VGN / Fantech" => "VGN",
         "Royal Kludge" => "Royal Kludge / Bytech",
         _ => trimmed,
@@ -353,6 +360,16 @@ pub fn collect(profiles: &HashMap<String, Profile>, named: &[NamedChannelModel])
     }
 }
 
+fn display_keywords(keywords: &str, raw_label: &str, displayed: &str) -> String {
+    if displayed == raw_label || raw_label.is_empty() {
+        keywords.trim().to_owned()
+    } else if keywords.trim().is_empty() {
+        raw_label.to_owned()
+    } else {
+        format!("{} {raw_label}", keywords.trim())
+    }
+}
+
 fn entry_from_model(model: &Model) -> LibraryEntry {
     let brand = normalize_brand(&model.vendor);
     let kind = DeviceKind::from_icon(&model.icon);
@@ -362,11 +379,13 @@ fn entry_from_model(model: &Model) -> LibraryEntry {
         model.link.trim().to_owned()
     };
     let ids = entry_ids(&model.known_ids);
-    let keywords = model.keywords.trim().to_owned();
+    let raw_label = model.label.trim();
+    let label = display_label(raw_label);
+    let keywords = display_keywords(model.keywords.trim(), raw_label, &label);
     let protocol = model.profile.trim().to_owned();
-    let haystack = build_haystack(&brand, &model.label, &keywords, &ids, &link, &protocol);
+    let haystack = build_haystack(&brand, &label, &keywords, &ids, &link, &protocol);
     LibraryEntry {
-        label: model.label.clone(),
+        label,
         brand,
         kind,
         link,
@@ -381,7 +400,9 @@ fn entry_from_model(model: &Model) -> LibraryEntry {
 fn entry_from_named(extra: &NamedChannelModel) -> LibraryEntry {
     let brand = normalize_brand(&extra.vendor);
     let link = extra.link.trim().to_owned();
-    let keywords = extra.keywords.trim().to_owned();
+    let raw_label = extra.label.trim();
+    let label = display_label(raw_label);
+    let keywords = display_keywords(extra.keywords.trim(), raw_label, &label);
     let protocol = extra.protocol.trim().to_owned();
     let ids: Vec<String> = extra
         .ids
@@ -389,9 +410,9 @@ fn entry_from_named(extra: &NamedChannelModel) -> LibraryEntry {
         .map(|id| id.trim().to_uppercase())
         .filter(|id| !id.is_empty())
         .collect();
-    let haystack = build_haystack(&brand, &extra.label, &keywords, &ids, &link, &protocol);
+    let haystack = build_haystack(&brand, &label, &keywords, &ids, &link, &protocol);
     LibraryEntry {
-        label: extra.label.trim().to_owned(),
+        label,
         brand,
         kind: extra.kind,
         link,
@@ -699,18 +720,32 @@ pub struct LibraryCard {
     /// 右上角计数：`N 款` 或搜索时的 `命中 / 总数 款`。
     pub count_text: String,
     pub rows: Vec<LibraryRow>,
-    /// 是否超过 [`CARD_LIMIT`] 行（多余的在卡内向下滑）。
+    /// 是否超过 [`CARD_LIMIT`] 行（需要底部「展开全部 / 收起」按钮）。
     pub clamped: bool,
-    /// 卡内还可滚动的行数（`clamped` 时 = 行数 − [`CARD_LIMIT`]）。
+    /// 是否已展开显示全部行（仅 `clamped` 且该品牌在展开集合中时为 true）。
+    pub expanded: bool,
+    /// 折叠时隐藏的行数（展开或未截断时为 0）。
     pub remaining: usize,
-    /// 列表视口高度（未截断时等于内容高度）。
+    /// 列表视口高度（折叠截断时只含前 [`CARD_LIMIT`] 行）。
     pub list_height: f32,
-    /// 列表内容总高度（截断时包含全部行 + 顶部内边距，供卡内滚动夹取）。
+    /// 列表内容总高度（折叠截断时包含全部行 + 顶部内边距，供卡内滚动夹取；
+    /// 展开或未截断时等于 `list_height`）。
     pub content_height: f32,
-    /// 整张卡高度（含头部、提示行与边框）。
+    /// 整张卡高度（含头部、底部按钮行与边框）。
     pub height: f32,
-    /// 提示行高度（未截断为 0）。
+    /// 底部按钮行高度（未截断为 0）。
     pub hint_height: f32,
+}
+
+impl LibraryCard {
+    /// 当前实际绘制的行数：折叠时最多 [`CARD_LIMIT`] 行，展开时为全部。
+    pub fn visible_row_count(&self) -> usize {
+        if self.expanded {
+            self.rows.len()
+        } else {
+            self.rows.len().min(CARD_LIMIT)
+        }
+    }
 }
 
 /// 空状态。
@@ -747,10 +782,24 @@ pub struct LibraryLayout {
 }
 
 impl LibraryCatalog {
-    /// 计算一次查询布局：搜索 → 分类过滤 → 品牌分组 → 5 行截断 → 两列分配。
+    /// 计算一次查询布局（所有品牌卡默认折叠）：搜索 → 分类过滤 → 品牌分组 → 5 行截断 → 两列分配。
     ///
     /// `label_capacity_em` 是型号名可用宽度（em）；固定 860 宽窗口下约 24.8 em。
     pub fn layout(&self, query: &str, tab: LibraryTab, label_capacity_em: f32) -> LibraryLayout {
+        self.layout_with_expanded(query, tab, label_capacity_em, &HashSet::new())
+    }
+
+    /// 计算一次查询布局：搜索 → 分类过滤 → 品牌分组 → 5 行截断 / 按品牌展开 → 两列分配。
+    ///
+    /// `expanded` 中的品牌若在当前结果里超过 [`CARD_LIMIT`] 行，则展开显示全部行；
+    /// 搜索结果不足 [`CARD_LIMIT`] 行时不会出现多余的展开按钮。
+    pub fn layout_with_expanded(
+        &self,
+        query: &str,
+        tab: LibraryTab,
+        label_capacity_em: f32,
+        expanded: &HashSet<String>,
+    ) -> LibraryLayout {
         let tokens = parse_tokens(query);
         let mut tab_counts = [0usize; 5];
         let mut matched: Vec<usize> = Vec::new();
@@ -840,10 +889,15 @@ impl LibraryCatalog {
             }
             let count = rows.len();
             let clamped = count > CARD_LIMIT;
-            let remaining = count.saturating_sub(CARD_LIMIT);
+            let expanded = clamped && expanded.contains(&brand);
+            let remaining = if clamped && !expanded {
+                count - CARD_LIMIT
+            } else {
+                0
+            };
             let rows_total: f32 = rows.iter().map(|row| row.height).sum();
             let hint_height = if clamped { SCROLL_HINT_H } else { 0.0 };
-            let (list_height, content_height) = if clamped {
+            let (list_height, content_height) = if clamped && !expanded {
                 (
                     LIST_PAD_Y + rows.iter().take(CARD_LIMIT).map(|row| row.height).sum::<f32>(),
                     LIST_PAD_Y + rows_total,
@@ -864,6 +918,7 @@ impl LibraryCatalog {
                 count_text,
                 rows,
                 clamped,
+                expanded,
                 remaining,
                 list_height,
                 content_height,
@@ -959,9 +1014,14 @@ mod tests {
     fn brand_aliases_fold_duplicates() {
         assert_eq!(normalize_brand("AJAZZ"), "黑爵 AJAZZ");
         assert_eq!(normalize_brand("WOB"), "WOB / PMO");
+        assert_eq!(normalize_brand("PMO"), "WOB / PMO");
         assert_eq!(normalize_brand("VGN / Fantech"), "VGN");
         assert_eq!(normalize_brand("Royal Kludge"), "Royal Kludge / Bytech");
         assert_eq!(normalize_brand("凌豹 Lingbao"), "凌豹 LEOBOG");
+        assert_eq!(normalize_brand("Lofree"), "洛斐 Lofree");
+        assert_eq!(normalize_brand("MpandaMouse"), "玄熊猫 MpandaMouse");
+        assert_eq!(normalize_brand("奥丁（俗称）Glorious"), "奥丁 Glorious");
+        assert_eq!(normalize_brand("联想"), "联想 Lenovo");
         assert_eq!(normalize_brand("  艾酷 Akko "), "艾酷 Akko");
         assert_eq!(normalize_brand(""), "其他");
     }
@@ -994,7 +1054,7 @@ mod tests {
         assert!(catalog.entries.iter().all(|e| e.brand != "AJAZZ" && e.brand != "WOB"));
         assert!(catalog.entries.iter().any(|e| e.brand == "黑爵 AJAZZ"));
         assert!(catalog.brands.iter().any(|brand| brand == "罗技 Logitech"));
-        assert!(catalog.entries.iter().any(|e| e.label == "罗技 Logitech G733 耳机（HID++）" && e.generic));
+        assert!(catalog.entries.iter().any(|e| e.label == "罗技 Logitech G733 无线耳机" && e.generic));
         // Brands are unique and ordered with 其他 last.
         let mut seen = std::collections::HashSet::new();
         for brand in &catalog.brands {
@@ -1011,7 +1071,7 @@ mod tests {
         let r1 = catalog
             .entries
             .iter()
-            .find(|e| e.label.contains("VXE R1"))
+            .find(|e| e.label.contains("VXE R1") && e.haystack.contains("373b:10c9"))
             .expect("VXE R1 in catalog");
         assert!(r1.haystack.contains("373b:10c9"));
         assert!(r1.haystack.contains("vxe"));
@@ -1058,7 +1118,7 @@ mod tests {
         assert_eq!(row.why, Some(WhyReason::Protocol("hidpp".to_owned())));
 
         let vid = catalog.layout("373B:10C9", LibraryTab::All, 24.8);
-        assert_eq!(vid.tab_counts[0], 2);
+        assert_eq!(vid.tab_counts[0], 6);
         let row = &vid.cards[0].rows[0];
         assert_eq!(row.why, Some(WhyReason::Vids("373B:10C9".to_owned())));
         assert_eq!(row.why.as_ref().unwrap().prefix(), "VID:PID ");
@@ -1116,7 +1176,7 @@ mod tests {
         assert!(!kb.count_zero);
         assert!(kb.empty.is_none());
         let row = &kb.cards[0].rows[0];
-        assert_eq!(kb.cards[0].count_text, "2 / 9 款");
+        assert_eq!(kb.cards[0].count_text, "2 / 14 款");
         assert!(catalog.entries[row.entry].label.contains("G75"));
         assert_eq!(catalog.entries[row.entry].kind, DeviceKind::Keyboard);
     }
@@ -1199,6 +1259,7 @@ mod tests {
             count_text: String::new(),
             rows: Vec::new(),
             clamped: false,
+            expanded: false,
             remaining: 0,
             list_height: 0.0,
             content_height: 0.0,
@@ -1214,6 +1275,169 @@ mod tests {
         let pair = split_two_columns(&[card(100.0), card(100.0)]);
         assert_eq!(pair.0, 1);
         assert_eq!(pair.1, [100.0, 100.0]);
+    }
+
+    #[test]
+    fn expanded_brand_card_reveals_all_rows_and_recomputes_layout() {
+        let profiles = builtin_profiles();
+        let catalog = collect(&profiles, &generic_fixture());
+        let collapsed = catalog.layout("", LibraryTab::All, 24.8);
+        let brand = collapsed
+            .cards
+            .iter()
+            .find(|card| card.rows.len() > CARD_LIMIT)
+            .expect("a clamped brand card")
+            .brand
+            .clone();
+        let collapsed_card = collapsed
+            .cards
+            .iter()
+            .find(|card| card.brand == brand)
+            .expect("collapsed card");
+        assert!(collapsed_card.clamped);
+        assert!(!collapsed_card.expanded);
+        assert_eq!(collapsed_card.visible_row_count(), CARD_LIMIT);
+        assert_eq!(collapsed_card.remaining, collapsed_card.rows.len() - CARD_LIMIT);
+        assert_eq!(collapsed_card.hint_height, SCROLL_HINT_H);
+        let first_five: f32 = collapsed_card
+            .rows
+            .iter()
+            .take(CARD_LIMIT)
+            .map(|row| row.height)
+            .sum();
+        let all_rows: f32 = collapsed_card.rows.iter().map(|row| row.height).sum();
+        assert_eq!(collapsed_card.list_height, LIST_PAD_Y + first_five);
+        assert_eq!(collapsed_card.content_height, LIST_PAD_Y + all_rows);
+        assert_eq!(
+            collapsed_card.height,
+            BRAND_HEAD_H + collapsed_card.list_height + SCROLL_HINT_H + CARD_BORDER_H
+        );
+
+        let mut expanded_set = HashSet::new();
+        expanded_set.insert(brand.clone());
+        let expanded = catalog.layout_with_expanded("", LibraryTab::All, 24.8, &expanded_set);
+        let expanded_card = expanded
+            .cards
+            .iter()
+            .find(|card| card.brand == brand)
+            .expect("expanded card");
+        assert!(expanded_card.clamped);
+        assert!(expanded_card.expanded);
+        assert_eq!(expanded_card.remaining, 0);
+        assert_eq!(expanded_card.visible_row_count(), expanded_card.rows.len());
+        assert_eq!(expanded_card.hint_height, SCROLL_HINT_H);
+        assert_eq!(expanded_card.list_height, LIST_PAD_Y * 2.0 + all_rows);
+        // 展开后不再需要卡内滚动。
+        assert_eq!(expanded_card.content_height, expanded_card.list_height);
+        assert_eq!(
+            expanded_card.height,
+            BRAND_HEAD_H + expanded_card.list_height + SCROLL_HINT_H + CARD_BORDER_H
+        );
+        let hidden_rows: f32 = collapsed_card
+            .rows
+            .iter()
+            .skip(CARD_LIMIT)
+            .map(|row| row.height)
+            .sum();
+        assert!((expanded_card.height - collapsed_card.height - (LIST_PAD_Y + hidden_rows)).abs() < 0.01);
+
+        // 其它卡片高度不变；列高与内容高度随展开后的卡片高度重算并保持平衡。
+        let unaffected_brand = expanded
+            .cards
+            .iter()
+            .find(|card| !card.clamped)
+            .expect("small card")
+            .brand
+            .clone();
+        let before = collapsed
+            .cards
+            .iter()
+            .find(|card| card.brand == unaffected_brand)
+            .unwrap();
+        let after = expanded
+            .cards
+            .iter()
+            .find(|card| card.brand == unaffected_brand)
+            .unwrap();
+        assert_eq!(before.height, after.height);
+        assert!(!after.expanded);
+        assert_eq!(after.visible_row_count(), after.rows.len());
+        assert_eq!(
+            expanded.column_heights[0],
+            column_height(&expanded.cards[..expanded.column_split])
+        );
+        assert_eq!(
+            expanded.column_heights[1],
+            column_height(&expanded.cards[expanded.column_split..])
+        );
+        assert_eq!(
+            expanded.content_height,
+            expanded.column_heights[0].max(expanded.column_heights[1])
+        );
+        assert!(expanded.content_height > collapsed.content_height);
+
+        // 展开集合里的非截断品牌 / 搜索后不足 5 行的品牌不显示按钮、不展开。
+        let small_brand = collapsed
+            .cards
+            .iter()
+            .find(|card| card.rows.len() <= CARD_LIMIT)
+            .expect("small card")
+            .brand
+            .clone();
+        let mut small_expanded = HashSet::new();
+        small_expanded.insert(small_brand.clone());
+        let small_layout = catalog.layout_with_expanded("", LibraryTab::All, 24.8, &small_expanded);
+        let small_card = small_layout
+            .cards
+            .iter()
+            .find(|card| card.brand == small_brand)
+            .unwrap();
+        assert!(!small_card.clamped);
+        assert!(!small_card.expanded);
+        assert_eq!(small_card.hint_height, 0.0);
+        assert_eq!(small_card.remaining, 0);
+
+        let g75 = catalog.layout_with_expanded("g75", LibraryTab::All, 24.8, &expanded_set);
+        assert_eq!(g75.tab_counts[0], 2);
+        let g75_card = &g75.cards[0];
+        assert_eq!(g75_card.rows.len(), 2);
+        assert!(!g75_card.clamped);
+        assert!(!g75_card.expanded);
+        assert_eq!(g75_card.hint_height, 0.0);
+        assert_eq!(g75_card.visible_row_count(), 2);
+        assert!(g75
+            .cards
+            .iter()
+            .all(|card| card.hint_height == 0.0 && !card.expanded));
+
+        let none = catalog.layout_with_expanded("zzzz不存在", LibraryTab::All, 24.8, &expanded_set);
+        assert!(none.cards.is_empty());
+        assert!(none.empty.is_some());
+
+        // 空展开集合与 layout() 等价；恰好 5 行的卡片不会出现按钮。
+        let empty_set = HashSet::new();
+        assert_eq!(
+            catalog.layout_with_expanded("", LibraryTab::All, 24.8, &empty_set),
+            collapsed
+        );
+        let exact = collapsed
+            .cards
+            .iter()
+            .find(|card| card.rows.len() == CARD_LIMIT);
+        if let Some(exact) = exact {
+            let mut exact_set = HashSet::new();
+            exact_set.insert(exact.brand.clone());
+            let exact_layout =
+                catalog.layout_with_expanded("", LibraryTab::All, 24.8, &exact_set);
+            let card = exact_layout
+                .cards
+                .iter()
+                .find(|card| card.brand == exact.brand)
+                .unwrap();
+            assert!(!card.clamped);
+            assert!(!card.expanded);
+            assert_eq!(card.hint_height, 0.0);
+        }
     }
 
     fn column_height(cards: &[LibraryCard]) -> f32 {

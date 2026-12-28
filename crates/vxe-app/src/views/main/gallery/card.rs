@@ -34,8 +34,8 @@ pub(super) struct Layers {
     pub chip: RgbaImage,
     pub link_origin: (f32, f32),
     pub chip_origin: (f32, f32),
-    /// Expanding ripple ring (1.6× orb ceiling), only when no device picture.
-    pub ripple: Option<RgbaImage>,
+    /// Ripple ring colour (tone mixed toward the card line), only when no device picture.
+    pub ripple: Option<Rgba<u8>>,
     /// Marquee title strip when the title is wider than the title box.
     pub title: Option<TitleStrip>,
 }
@@ -99,7 +99,7 @@ pub(super) fn compose(
     let show_link = saved.is_none_or(|a| a.link);
     let mut face = Face::new(d, dark);
     let wm = ink(Rgba([18, 39, 72, 18]), tokens.color("pcard-wm"));
-    if let Some(mask) = glyphs(watermark, 33.0, 800, 229.0, d) {
+    if let Some(mask) = glyphs(watermark, 33.0, 800, 229.0, d, false) {
         let rotated = imageops::rotate90(&mask);
         face.mask(
             &rotated,
@@ -111,7 +111,7 @@ pub(super) fn compose(
     let artwork = source.and_then(|source| layout::prepare(source, icon, d));
     let ripple = if artwork.is_none() {
         face.orb(tone, fields.low);
-        Some(ripple_tile(tone, tokens, d, fields))
+        Some(ripple_color(tone, tokens, fields))
     } else {
         None
     };
@@ -121,7 +121,7 @@ pub(super) fn compose(
     let body_ink = ink(Rgba([63, 77, 100, 255]), tokens.ink2());
     let model = saved.map_or(fields.model.as_str(), |a| a.name.as_str());
     // 长标题不再压缩进 134px：改为全宽条带，由画廊在标题框内裁剪并水平滚动。
-    let title_w = glyphs(model, 11.5, 500, 4096.0, d).map(|mask| mask.width() as f32 / d);
+    let title_w = glyphs(model, 11.5, 500, 4096.0, d, false).map(|mask| mask.width() as f32 / d);
     let marquee = title_w.filter(|w| *w > 134.0);
     if marquee.is_none() {
         face.text(model, (14.0, 25.0), 134.0, 11.5, 500, title_ink);
@@ -170,7 +170,7 @@ pub(super) fn compose(
     };
     // 用真实字形宽度定胶囊宽度：按字符数估算会把 "USB 供电" 这类中英混排算宽约 30px，
     // 挤掉左侧"连接方式"的可用宽度。
-    let chip_text_w = glyphs(chip.text, 10.5, 500, 200.0, d)
+    let chip_text_w = glyphs(chip.text, 10.5, 500, 200.0, d, false)
         .map(|mask| mask.width() as f32 / d)
         .unwrap_or_else(|| chip.text.chars().count() as f32 * 10.5);
     let chip_w = (chip_text_w + 12.0).ceil();
@@ -196,7 +196,7 @@ pub(super) fn compose(
         let strip_w = ((text_w * 2.0 + TITLE_GAP + 1.0) * d).ceil().max(1.0) as u32;
         let strip_h = (TITLE_H * d).ceil().max(1.0) as u32;
         let mut image = RgbaImage::from_pixel(strip_w, strip_h, Rgba([0, 0, 0, 0]));
-        if let Some(mask) = glyphs(model, 11.5, 500, text_w + 1.0, d) {
+        if let Some(mask) = glyphs(model, 11.5, 500, text_w + 1.0, d, false) {
             let y = (strip_h as i32 - mask.height() as i32) / 2;
             blit_mask(&mut image, &mask, 0, y, title_ink);
             let second_x = ((text_w + TITLE_GAP) * d).round() as i32;
@@ -236,10 +236,9 @@ fn blit_mask(image: &mut RgbaImage, mask: &GrayImage, x: i32, y: i32, color: Rgb
     }
 }
 
-/// One ripple ring baked at the 1.6× orb ceiling (the photo-card animation
-/// scales a fixed stroke; baking at the ceiling keeps the stroke crisp). The
-/// gallery paints it three times per frame with the live ring scale/opacity.
-fn ripple_tile(tone: Rgba<u8>, tokens: &'static Tokens, d: f32, fields: &CardDisplay) -> RgbaImage {
+/// Ripple ring colour at the 1.6× orb ceiling; the gallery animates it with
+/// scene-driven SVG transforms without repainting the view.
+fn ripple_color(tone: Rgba<u8>, tokens: &'static Tokens, fields: &CardDisplay) -> Rgba<u8> {
     let k = if fields.level.is_none() {
         0.14
     } else if fields.low {
@@ -249,16 +248,12 @@ fn ripple_tile(tone: Rgba<u8>, tokens: &'static Tokens, d: f32, fields: &CardDis
     };
     let line = rgba(tokens.color("card-line"));
     let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - k) + f32::from(b) * k).round() as u8;
-    let color = Rgba([
+    Rgba([
         mix(tone[0], line[0]),
         mix(tone[1], line[1]),
         mix(tone[2], line[2]),
         255,
-    ]);
-    let side = 86.0 * 1.6;
-    let mut face = Face::tile(side, side, d);
-    face.round_rect([0.0, 0.0, side, side], 30.96 * 1.6, color, 1.5 * 1.6);
-    face.image
+    ])
 }
 
 struct Face {
@@ -441,7 +436,21 @@ impl Face {
         weight: i32,
         color: Rgba<u8>,
     ) {
-        if let Some(mask) = glyphs(text, size, weight, width, self.d) {
+        if let Some(mask) = glyphs(text, size, weight, width, self.d, false) {
+            self.mask(&mask, pos.0, pos.1, color);
+        }
+    }
+
+    fn text_ellipsis(
+        &mut self,
+        text: &str,
+        pos: (f32, f32),
+        width: f32,
+        size: f32,
+        weight: i32,
+        color: Rgba<u8>,
+    ) {
+        if let Some(mask) = glyphs(text, size, weight, width, self.d, true) {
             self.mask(&mask, pos.0, pos.1, color);
         }
     }
@@ -459,9 +468,30 @@ impl Face {
     }
 }
 
+/// 超宽时按字符边界截断并追加「…」，直到测量宽度不超过上限。
+fn fit_with_ellipsis(
+    text: &str,
+    limit: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> String {
+    if measure(text) <= limit {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let mut candidate: String = chars.iter().collect();
+        candidate.push('…');
+        if measure(&candidate) <= limit {
+            return candidate;
+        }
+    }
+    "…".to_owned()
+}
+
 // Like services::vertical_text, rasterise white on black. Keep only coverage:
 // GDI's unused fourth byte is not alpha, and GPUI's BGRA conversion happens later.
-fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<GrayImage> {
+fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32, ellipsis: bool) -> Option<GrayImage> {
     use windows::Win32::Foundation::{COLORREF, SIZE};
     use windows::Win32::Graphics::Gdi::{
         ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
@@ -499,7 +529,6 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
     // GDI only sees the base family of the registered static Mi Lanting face;
     // weights are synthesised from the requested height/weight.
     let face = w!("MI LANTING");
-    let chars: Vec<char> = text.chars().take(256).collect();
     let limit = (width * d).round().max(1.0) as u32;
     let make_font = |px: i32| {
         // SAFETY: `face` is a static UTF-16 font name.
@@ -542,6 +571,22 @@ fn glyphs(text: &str, size: f32, weight: i32, width: f32, d: f32) -> Option<Gray
         if weight == 800 {
             SetTextCharacterExtra(dc, -(1.5 * d).round() as i32);
         }
+        let measure = |value: &str| -> f32 {
+            let wide: Vec<u16> = value.encode_utf16().take(256).collect();
+            let mut extent = SIZE::default();
+            // SAFETY: `dc` is the live memory DC with the selected font.
+            if wide.is_empty() || !GetTextExtentPoint32W(dc, &wide, &mut extent).as_bool() {
+                0.0
+            } else {
+                extent.cx as f32
+            }
+        };
+        let display = if ellipsis {
+            fit_with_ellipsis(text, limit as f32, measure)
+        } else {
+            text.to_owned()
+        };
+        let chars: Vec<char> = display.chars().take(256).collect();
         let mut text_u16: Vec<u16> = chars.iter().collect::<String>().encode_utf16().collect();
         let mut extent = SIZE::default();
         if !GetTextExtentPoint32W(dc, &text_u16, &mut extent).as_bool()
@@ -686,6 +731,7 @@ mod tests {
 
     fn fields() -> CardDisplay {
         CardDisplay {
+            brand: "罗技".into(),
             model: "G Pro X 2 鼠标".into(),
             level: Some(67.0),
             live: true,
@@ -710,6 +756,26 @@ mod tests {
             tokens,
             density,
         )
+    }
+
+    #[test]
+    fn fit_with_ellipsis_keeps_short_names_and_truncates_long_ones() {
+        fn measure(value: &str) -> f32 {
+            value.chars().count() as f32 * 10.0
+        }
+        assert_eq!(
+            fit_with_ellipsis("PRO X2 SUPERSTRIKE", 190.0, measure),
+            "PRO X2 SUPERSTRIKE"
+        );
+        assert_eq!(
+            fit_with_ellipsis("PRO X2 SUPERSTRIKE", 120.0, measure),
+            "PRO X2 SUPE…"
+        );
+        assert_eq!(fit_with_ellipsis("鼠标键盘", 30.0, measure), "鼠标…");
+        assert_eq!(fit_with_ellipsis("键盘", 20.0, measure), "键盘");
+        let fitted = fit_with_ellipsis("PRO X SUPERLIGHT 2", 120.0, measure);
+        assert!(fitted.ends_with('…'));
+        assert_eq!(fitted.chars().count(), 12);
     }
 
     #[test]

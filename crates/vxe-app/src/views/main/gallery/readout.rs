@@ -18,7 +18,12 @@ fn display_name(status: &BatteryStatus, snap: &Snapshot) -> String {
             return name.to_owned();
         }
     }
-    logic::name_of(&status.label, &logic::brand_of(&status.label))
+    let fields = card_display(status, snap.good, snap.warn);
+    if fields.brand.is_empty() {
+        fields.model
+    } else {
+        format!("{} {}", fields.brand, fields.model)
+    }
 }
 
 fn detail(

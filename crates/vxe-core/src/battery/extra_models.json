@@ -51,15 +51,31 @@
         "vid": "3537",
         "pid": "1041",
         "wired_pid": ""
-      },
-      {
-        "vid": "045E",
-        "pid": "028E",
-        "wired_pid": ""
       }
     ],
     "products": [],
     "keywords": "GameSir T4n Lite Nova Lite 手柄 USB 2.4G",
     "auto_add": true
+  },
+  "atk-x1-ultimate-hub": {
+    "label": "艾泰克 ATK X1 Ultimate 鼠标（ATK HUB）",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "103D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "11A7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "艾泰克 ATK X1 Ultimate 373B:103D 373B:11A7 ATK HUB 鼠标"
   }
 }

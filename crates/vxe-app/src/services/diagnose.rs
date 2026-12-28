@@ -126,6 +126,8 @@ pub struct DiagTargetView {
     pub link: String,
     pub profile: String,
     pub identity: String,
+    /// 身份一栏的标签：主窗为「实例」，添加设备窗口为「型号」。
+    pub identity_label: &'static str,
 }
 
 pub fn describe_target(spec: &DeviceSpec, label: &str) -> DiagTargetView {
@@ -156,7 +158,20 @@ pub fn describe_target(spec: &DeviceSpec, label: &str) -> DiagTargetView {
         link: spec.link.trim().to_string(),
         profile,
         identity,
+        identity_label: "实例",
     }
+}
+
+/// 添加设备窗口的目标摘要：身份一栏显示所选型号（未入库设备没有配置实例）。
+pub fn describe_add_target(spec: &DeviceSpec, label: &str, model_label: &str) -> DiagTargetView {
+    let mut target = describe_target(spec, label);
+    target.identity_label = "型号";
+    target.identity = if model_label.trim().is_empty() {
+        "未指定".to_string()
+    } else {
+        model_label.trim().to_string()
+    };
+    target
 }
 
 #[derive(Clone, Debug)]
@@ -275,6 +290,34 @@ struct AttemptStats {
     last_reject: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct PendingEntry {
+    elapsed_ms: u64,
+    last_ms: u64,
+    lines: Vec<String>,
+    signature: String,
+    merge_key: Option<String>,
+    repeats: u32,
+}
+
+#[derive(Clone, Debug)]
+struct RoundTrace {
+    round: u32,
+    trace: Vec<String>,
+    state: String,
+    streak: u32,
+}
+
+#[derive(Default)]
+struct TemplateProbeCapture {
+    wrote_ok: bool,
+    abnormal: bool,
+    writes: Vec<String>,
+    replies: Vec<String>,
+    errors: Vec<String>,
+    rejects: Vec<String>,
+}
+
 struct Shared {
     body: BoundedBody,
     attempt_no: u32,
@@ -283,6 +326,14 @@ struct Shared {
     observed_frames: u64,
     emit_io_stages: bool,
     tx: Sender<ProgressEvent>,
+    pending: Vec<PendingEntry>,
+    trace: Vec<String>,
+    attempt_open_ok_logged: bool,
+    sampling_round: Option<u32>,
+    sampling_lines_emitted: bool,
+    round_trace_flushed: bool,
+    prev_round_trace: Option<RoundTrace>,
+    template_probe: Option<TemplateProbeCapture>,
 }
 
 impl Shared {
@@ -317,18 +368,263 @@ impl Shared {
         }
     }
 
-    fn log_at(&mut self, elapsed_ms: u64, text: &str) {
+    fn write_line(&mut self, elapsed_ms: u64, text: &str) {
         self.body
             .push(&format!("[+{:.3}s] {text}\n", elapsed_ms as f64 / 1000.0));
+    }
+
+    fn push_trace(&mut self, signature: &str) {
+        if self.sampling_round.is_some() {
+            self.trace.push(signature.to_string());
+        }
+    }
+
+    fn push_event(
+        &mut self,
+        elapsed_ms: u64,
+        lines: Vec<String>,
+        signature: String,
+        merge_key: Option<String>,
+    ) {
+        self.push_trace(&signature);
+        if let Some(key) = &merge_key
+            && let Some(last) = self.pending.last_mut()
+            && last.merge_key.as_deref() == Some(key.as_str())
+            && last.signature == signature
+        {
+            last.repeats += 1;
+            last.last_ms = elapsed_ms;
+            return;
+        }
+        self.pending.push(PendingEntry {
+            elapsed_ms,
+            last_ms: elapsed_ms,
+            lines,
+            signature,
+            merge_key,
+            repeats: 1,
+        });
+    }
+
+    fn push_suppressed_trace(&mut self, signature: String) {
+        self.push_trace(&signature);
+    }
+
+    fn write_entry(&mut self, entry: PendingEntry) {
+        let last_index = entry.lines.len().saturating_sub(1);
+        for (index, line) in entry.lines.into_iter().enumerate() {
+            let mut line = line;
+            if entry.repeats > 1 && index == last_index {
+                line.push_str(&format!(
+                    "（连续 ×{}，末次 +{:.3}s）",
+                    entry.repeats,
+                    entry.last_ms as f64 / 1000.0
+                ));
+            }
+            self.write_line(entry.elapsed_ms, &line);
+        }
+    }
+
+    fn flush_pending_regular(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        for entry in pending {
+            self.write_entry(entry);
+        }
+    }
+
+    fn flush_round(&mut self, elapsed_ms: u64, state: &str) {
+        let pending = std::mem::take(&mut self.pending);
+        let trace = std::mem::take(&mut self.trace);
+        let round = self.sampling_round.unwrap_or(0);
+        self.round_trace_flushed = true;
+        if !self.sampling_lines_emitted && !trace.is_empty() {
+            if let Some(prev) = &self.prev_round_trace
+                && prev.round.saturating_add(1) == round
+                && prev.trace == trace
+                && prev.state == state
+            {
+                let streak = prev.streak + 1;
+                let base_round = round.saturating_add(1).saturating_sub(streak);
+                let line = format!(
+                    "I/O 同上 ×{streak}（与第 {base_round} 轮相同；已折叠原始事件 {} 条）",
+                    trace.len()
+                );
+                self.write_line(elapsed_ms, &line);
+                self.prev_round_trace = Some(RoundTrace {
+                    round,
+                    trace,
+                    state: state.to_string(),
+                    streak,
+                });
+                self.sampling_lines_emitted = false;
+                return;
+            }
+        }
+        for entry in pending {
+            self.write_entry(entry);
+        }
+        self.prev_round_trace = Some(RoundTrace {
+            round,
+            trace,
+            state: state.to_string(),
+            streak: 1,
+        });
+        self.sampling_lines_emitted = false;
+    }
+
+    fn log_at(&mut self, elapsed_ms: u64, text: &str) {
+        let round_flush = self.sampling_round.is_some()
+            && !self.round_trace_flushed
+            && (text.starts_with("读取返回状态:")
+                || (text.starts_with("第 ") && text.contains("次结果")));
+        if round_flush {
+            self.flush_round(elapsed_ms, text);
+        } else {
+            if self.sampling_round.is_some() && !self.pending.is_empty() {
+                self.sampling_lines_emitted = true;
+            }
+            self.flush_pending_regular();
+        }
+        self.write_line(elapsed_ms, text);
     }
 
     fn section(&mut self, text: &str) {
         self.body.line(text);
     }
 
-    fn begin_attempt(&mut self, attempt_no: u32) {
+    fn begin_attempt(&mut self, attempt_no: u32, sampling_round: Option<u32>) {
+        self.flush_pending_regular();
+        self.trace.clear();
         self.attempt_no = attempt_no;
         self.attempt = AttemptStats::default();
+        self.attempt_open_ok_logged = false;
+        self.sampling_round = sampling_round;
+        self.sampling_lines_emitted = false;
+        self.round_trace_flushed = false;
+    }
+
+    fn begin_template_probe(&mut self) {
+        self.template_probe = Some(TemplateProbeCapture::default());
+    }
+
+    fn end_template_sweep(&mut self) {
+        self.template_probe = None;
+    }
+
+    fn capture_write(&mut self, bytes: &[u8], ok: bool, detail: Option<String>) {
+        let Some(capture) = self.template_probe.as_mut() else {
+            return;
+        };
+        if ok {
+            capture.wrote_ok = true;
+        } else {
+            capture.abnormal = true;
+            if let Some(detail) = detail {
+                capture_error(capture, detail);
+            }
+        }
+        capture.writes.push(hex_compact(bytes));
+    }
+
+    fn capture_reply(&mut self, bytes: &[u8]) {
+        if let Some(capture) = self.template_probe.as_mut()
+            && !bytes.is_empty()
+        {
+            capture.replies.push(hex_compact(bytes));
+        }
+    }
+
+    fn capture_failure(&mut self, detail: String) {
+        if let Some(capture) = self.template_probe.as_mut() {
+            capture.abnormal = true;
+            capture_error(capture, detail);
+        }
+    }
+
+    fn capture_reject(&mut self, reason: &str) {
+        if let Some(capture) = self.template_probe.as_mut()
+            && capture.rejects.len() < 8
+        {
+            capture.rejects.push(reason.to_string());
+        }
+    }
+
+    fn template_report_line(&mut self, report: &discover::TemplateProbeReport) -> String {
+        let capture = self.template_probe.take().unwrap_or_default();
+        let via_guard = report.template_id == "qmk-via-guard";
+        let preview = compact_request_preview(&report.request);
+        let mut line = if via_guard {
+            format!(
+                "模板 {} 请求 {} → {}",
+                report.template_id, preview, report.outcome
+            )
+        } else {
+            let outcome = match report.hit_level {
+                Some(level) => format!("命中 {level}%"),
+                None if report.outcome.contains("被拒") => match capture.rejects.first() {
+                    Some(reason) => format!("被拒（{}）", compact_text(reason, 60)),
+                    None => "被拒".to_string(),
+                },
+                None if report.outcome.contains("无回包") => "无回包".to_string(),
+                None => compact_text(&report.outcome, 80),
+            };
+            format!("模板 {} 请求 {} → {}", report.template_id, preview, outcome)
+        };
+        let keep_raw = report.hit_level.is_some()
+            || via_guard
+            || capture.wrote_ok
+            || capture.abnormal;
+        let keep_replies = report.hit_level.is_some() || via_guard || capture.abnormal;
+        if keep_raw {
+            let mut parts = Vec::new();
+            if !capture.writes.is_empty() {
+                parts.push(format!("写={}", capture.writes.join(",")));
+            }
+            if keep_replies && !capture.replies.is_empty() {
+                parts.push(format!("回={}", capture.replies.join(",")));
+            }
+            if capture.abnormal && !capture.errors.is_empty() {
+                parts.push(format!("异常:{}", capture.errors.join("；")));
+            }
+            if !parts.is_empty() {
+                line.push_str(" | ");
+                line.push_str(&parts.join(" "));
+            }
+        }
+        line
+    }
+}
+
+fn capture_error(capture: &mut TemplateProbeCapture, detail: String) {
+    if capture.errors.len() < 8 && !capture.errors.contains(&detail) {
+        capture.errors.push(detail);
+    }
+}
+
+fn hex_compact(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+fn compact_text(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn compact_request_preview(request: &str) -> String {
+    let tokens: Vec<&str> = request.split_whitespace().collect();
+    let is_hex_bytes = tokens
+        .iter()
+        .all(|token| token.len() == 2 && token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if is_hex_bytes && tokens.len() > 6 {
+        format!("{} …（{} B）", tokens[..6].join(" "), tokens.len())
+    } else {
+        request.trim().to_string()
     }
 }
 
@@ -374,7 +670,19 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                 );
                 if ok {
                     s.attempt.open_ok += 1;
-                    s.log_at(elapsed, &format!("打开接口成功：{path}（{access_text}）"));
+                    let signature = format!("open-ok|{path}|{access}|{overlapped}");
+                    let text = format!("打开接口成功：{path}（{access_text}）");
+                    let first = !s.attempt_open_ok_logged;
+                    s.attempt_open_ok_logged = true;
+                    if s.template_probe.is_some() {
+                        if first {
+                            s.log_at(elapsed, &text);
+                        }
+                    } else if first {
+                        s.push_event(elapsed, vec![text], signature, None);
+                    } else {
+                        s.push_suppressed_trace(signature);
+                    }
                     s.stage_io(
                         format!("attempt-{n}-open"),
                         StageStatus::Ok,
@@ -388,7 +696,18 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                         .unwrap_or_else(|| "未知错误".to_string());
                     let detail = format!("{path}（{access_text}）→ {reason}");
                     s.attempt.last_open_error = Some(detail.clone());
-                    s.log_at(elapsed, &format!("打开接口失败：{detail}"));
+                    let signature = format!("open-fail|{detail}");
+                    if s.template_probe.is_some() {
+                        s.capture_failure(format!("打开失败:{detail}"));
+                    } else {
+                        let line = format!("打开接口失败：{detail}");
+                        s.push_event(
+                            elapsed,
+                            vec![line],
+                            signature.clone(),
+                            Some(signature),
+                        );
+                    }
                     s.stage_io(
                         format!("attempt-{n}-open"),
                         StageStatus::Fail,
@@ -404,13 +723,10 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                 expected,
                 status,
             } => {
-                s.log_at(
-                    elapsed,
-                    &format!(
-                        "写入请求 ({} B) → {path}：{}",
-                        bytes.len(),
-                        hex_bytes(&bytes)
-                    ),
+                let request_line = format!(
+                    "写入请求 ({} B) → {path}：{}",
+                    bytes.len(),
+                    hex_bytes(&bytes)
                 );
                 let complete = status == IoStatus::Ok && transferred == expected;
                 let status_text = if complete {
@@ -420,9 +736,18 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                 } else {
                     format!("{}（{transferred}/{expected} B）", status.text())
                 };
+                let signature = format!(
+                    "write|{path}|{}|{transferred}|{expected}|{status:?}",
+                    hex_bytes(&bytes)
+                );
                 if complete {
                     s.attempt.write_ok += 1;
-                    s.log_at(elapsed, &format!("写入结果：{status_text}"));
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, true, None);
+                    } else {
+                        let lines = vec![request_line, format!("写入结果：{status_text}")];
+                        s.push_event(elapsed, lines, signature, None);
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Ok,
@@ -439,7 +764,12 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     s.attempt.write_fail += 1;
                     let detail = format!("{status_text} · {path}");
                     s.attempt.last_write_error = Some(detail.clone());
-                    s.log_at(elapsed, &format!("写入结果：{detail}"));
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, false, Some(format!("写入失败:{status_text}")));
+                    } else {
+                        let lines = vec![request_line, format!("写入结果：{detail}")];
+                        s.push_event(elapsed, lines, signature.clone(), Some(signature));
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Fail,
@@ -459,14 +789,20 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     s.attempt.read_replies += 1;
                     s.attempt.read_frames += 1;
                     s.observed_frames += 1;
-                    s.log_at(
-                        elapsed,
-                        &format!(
+                    let signature = format!(
+                        "read|{path}|{transferred}|{expected}|{status:?}|{}",
+                        hex_bytes(&bytes)
+                    );
+                    if s.template_probe.is_some() {
+                        s.capture_reply(&bytes);
+                    } else {
+                        let line = format!(
                             "收到原始回包 ({} B，transferred={transferred}，缓冲上限 {expected} B) ← {path}：{}",
                             bytes.len(),
                             hex_bytes(&bytes)
-                        ),
-                    );
+                        );
+                        s.push_event(elapsed, vec![line], signature, None);
+                    }
                     let frames = s.observed_frames.min(u64::from(u32::MAX)) as u32;
                     s.send(ProgressEvent::ObservedFrames(frames));
                     s.stage_io(
@@ -483,7 +819,22 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                         IoStatus::Ok => "0 字节（无回包）".to_string(),
                         other => other.text(),
                     };
-                    s.log_at(elapsed, &format!("等待回包：{text} ← {path}"));
+                    let signature = format!(
+                        "read-empty|{path}|{transferred}|{expected}|{status:?}"
+                    );
+                    if s.template_probe.is_some() {
+                        if matches!(status, IoStatus::Error(_)) {
+                            s.capture_failure(format!("读取失败:{}", status.text()));
+                        }
+                    } else {
+                        let line = format!("等待回包：{text} ← {path}");
+                        s.push_event(
+                            elapsed,
+                            vec![line],
+                            signature.clone(),
+                            Some(signature),
+                        );
+                    }
                     s.stage_io(
                         format!("attempt-{n}-wait"),
                         StageStatus::Fail,
@@ -498,17 +849,23 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                 ok,
                 error,
             } => {
-                s.log_at(
-                    elapsed,
-                    &format!(
-                        "写入输出报告 HidD_SetOutputReport ({} B) → {path}：{}",
-                        bytes.len(),
-                        hex_bytes(&bytes)
-                    ),
+                let request_line = format!(
+                    "写入输出报告 HidD_SetOutputReport ({} B) → {path}：{}",
+                    bytes.len(),
+                    hex_bytes(&bytes)
+                );
+                let signature = format!(
+                    "output-write|{path}|{ok}|{error:?}|{}",
+                    hex_bytes(&bytes)
                 );
                 if ok {
                     s.attempt.write_ok += 1;
-                    s.log_at(elapsed, "写入结果：成功");
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, true, None);
+                    } else {
+                        let lines = vec![request_line, "写入结果：成功".to_string()];
+                        s.push_event(elapsed, lines, signature, None);
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Ok,
@@ -528,7 +885,15 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                         .unwrap_or_else(|| "未知错误".to_string());
                     let detail = format!("{reason} · {path}");
                     s.attempt.last_write_error = Some(detail.clone());
-                    s.log_at(elapsed, &format!("写入结果：失败（{detail}）"));
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, false, Some(format!("写入失败:{reason}")));
+                    } else {
+                        let lines = vec![
+                            request_line,
+                            format!("写入结果：失败（{detail}）"),
+                        ];
+                        s.push_event(elapsed, lines, signature.clone(), Some(signature));
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Fail,
@@ -543,17 +908,23 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                 ok,
                 error,
             } => {
-                s.log_at(
-                    elapsed,
-                    &format!(
-                        "写入 Feature 请求 HidD_SetFeature ({} B) → {path}：{}",
-                        bytes.len(),
-                        hex_bytes(&bytes)
-                    ),
+                let request_line = format!(
+                    "写入 Feature 请求 HidD_SetFeature ({} B) → {path}：{}",
+                    bytes.len(),
+                    hex_bytes(&bytes)
+                );
+                let signature = format!(
+                    "feature-write|{path}|{ok}|{error:?}|{}",
+                    hex_bytes(&bytes)
                 );
                 if ok {
                     s.attempt.write_ok += 1;
-                    s.log_at(elapsed, "写入结果：成功");
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, true, None);
+                    } else {
+                        let lines = vec![request_line, "写入结果：成功".to_string()];
+                        s.push_event(elapsed, lines, signature, None);
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Ok,
@@ -573,7 +944,15 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                         .unwrap_or_else(|| "未知错误".to_string());
                     let detail = format!("{reason} · {path}");
                     s.attempt.last_write_error = Some(detail.clone());
-                    s.log_at(elapsed, &format!("写入结果：失败（{detail}）"));
+                    if s.template_probe.is_some() {
+                        s.capture_write(&bytes, false, Some(format!("写入失败:{reason}")));
+                    } else {
+                        let lines = vec![
+                            request_line,
+                            format!("写入结果：失败（{detail}）"),
+                        ];
+                        s.push_event(elapsed, lines, signature.clone(), Some(signature));
+                    }
                     s.stage_io(
                         format!("attempt-{n}-write"),
                         StageStatus::Fail,
@@ -594,14 +973,20 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     s.attempt.read_replies += 1;
                     s.attempt.read_frames += 1;
                     s.observed_frames += 1;
-                    s.log_at(
-                        elapsed,
-                        &format!(
+                    let signature = format!(
+                        "feature-read|{path}|{report_id}|{requested}|{}",
+                        hex_bytes(&bytes)
+                    );
+                    if s.template_probe.is_some() {
+                        s.capture_reply(&bytes);
+                    } else {
+                        let line = format!(
                             "收到 Feature 原始回包 (report_id=0x{report_id:02X}，请求 {requested} B，实际 {} B) ← {path}：{}",
                             bytes.len(),
                             hex_bytes(&bytes)
-                        ),
-                    );
+                        );
+                        s.push_event(elapsed, vec![line], signature, None);
+                    }
                     let frames = s.observed_frames.min(u64::from(u32::MAX)) as u32;
                     s.send(ProgressEvent::ObservedFrames(frames));
                     s.stage_io(
@@ -615,12 +1000,25 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     let reason = error
                         .map(|code| format!("错误码 {code}"))
                         .unwrap_or_else(|| "未知错误".to_string());
-                    s.log_at(
-                        elapsed,
-                        &format!(
+                    let signature =
+                        format!("feature-read-fail|{path}|{report_id}|{requested}|{error:?}");
+                    if s.template_probe.is_some() {
+                        if let Some(code) = error {
+                            s.capture_failure(format!(
+                                "Feature 读取失败(report_id=0x{report_id:02X}):错误码 {code}"
+                            ));
+                        }
+                    } else {
+                        let line = format!(
                             "Feature 读取失败（report_id=0x{report_id:02X}，请求 {requested} B）：{reason} ← {path}"
-                        ),
-                    );
+                        );
+                        s.push_event(
+                            elapsed,
+                            vec![line],
+                            signature.clone(),
+                            Some(signature),
+                        );
+                    }
                     s.stage_io(
                         format!("attempt-{n}-wait"),
                         StageStatus::Fail,
@@ -641,14 +1039,20 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     s.attempt.read_replies += 1;
                     s.attempt.read_frames += 1;
                     s.observed_frames += 1;
-                    s.log_at(
-                        elapsed,
-                        &format!(
+                    let signature = format!(
+                        "input-read|{path}|{report_id}|{requested}|{}",
+                        hex_bytes(&bytes)
+                    );
+                    if s.template_probe.is_some() {
+                        s.capture_reply(&bytes);
+                    } else {
+                        let line = format!(
                             "收到 InputReport 原始回包 (report_id=0x{report_id:02X}，请求 {requested} B，实际 {} B) ← {path}：{}",
                             bytes.len(),
                             hex_bytes(&bytes)
-                        ),
-                    );
+                        );
+                        s.push_event(elapsed, vec![line], signature, None);
+                    }
                     let frames = s.observed_frames.min(u64::from(u32::MAX)) as u32;
                     s.send(ProgressEvent::ObservedFrames(frames));
                     s.stage_io(
@@ -662,12 +1066,25 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
                     let reason = error
                         .map(|code| format!("错误码 {code}"))
                         .unwrap_or_else(|| "未知错误".to_string());
-                    s.log_at(
-                        elapsed,
-                        &format!(
+                    let signature =
+                        format!("input-read-fail|{path}|{report_id}|{requested}|{error:?}");
+                    if s.template_probe.is_some() {
+                        if let Some(code) = error {
+                            s.capture_failure(format!(
+                                "InputReport 读取失败(report_id=0x{report_id:02X}):错误码 {code}"
+                            ));
+                        }
+                    } else {
+                        let line = format!(
                             "InputReport 读取失败（report_id=0x{report_id:02X}，请求 {requested} B）：{reason} ← {path}"
-                        ),
-                    );
+                        );
+                        s.push_event(
+                            elapsed,
+                            vec![line],
+                            signature.clone(),
+                            Some(signature),
+                        );
+                    }
                     s.stage_io(
                         format!("attempt-{n}-wait"),
                         StageStatus::Fail,
@@ -679,10 +1096,13 @@ fn make_sink(shared: Rc<RefCell<Shared>>, start: Instant) -> diag::Sink {
             DiagEvent::ParseReject { profile, reason } => {
                 s.attempt.parse_rejects += 1;
                 s.attempt.last_reject = Some(reason.clone());
-                s.log_at(
-                    elapsed,
-                    &format!("解析被拒（协议 {profile}）：{reason}"),
-                );
+                if s.template_probe.is_some() {
+                    s.capture_reject(&reason);
+                } else {
+                    let line = format!("解析被拒（协议 {profile}）：{reason}");
+                    let signature = format!("parse-reject|{profile}|{reason}");
+                    s.push_event(elapsed, vec![line], signature, None);
+                }
                 s.stage_io(
                     format!("attempt-{n}-parse"),
                     StageStatus::Fail,
@@ -758,13 +1178,50 @@ impl AttemptOutcome {
 
     fn full_detail(&self) -> String {
         match &self.failure {
-            Some(failure) => format!(
-                "卡在{} · {}：{}",
-                failure.layer, failure.category, failure.reason
-            ),
+            Some(failure) => failure_detail(failure),
             None => self.ok_summary(),
         }
     }
+}
+
+fn failure_chain(failure: &Failure) -> String {
+    let category = failure.category.trim();
+    let reason = failure.reason.trim();
+    let mut body = category.to_string();
+    if reason.is_empty() || body == reason || body.ends_with(reason) {
+        return body;
+    }
+    let tail = body.rsplit(['：', ':']).next().unwrap_or("").trim();
+    if !tail.is_empty() && reason.starts_with(tail) {
+        let rest = &reason[tail.len()..];
+        if rest.starts_with(['（', '(']) {
+            body.push_str(rest);
+        } else {
+            let trimmed = rest.trim_start_matches(['：', ':', ' ', '，', ',']);
+            if !trimmed.is_empty() {
+                body.push('：');
+                body.push_str(trimmed);
+            }
+        }
+    } else if let Some(rest) = reason.strip_prefix(body.as_str()) {
+        let trimmed = rest.trim_start_matches(['：', ':', ' ', '，', ',']);
+        if !trimmed.is_empty() {
+            body.push('：');
+            body.push_str(trimmed);
+        }
+    } else {
+        body.push('：');
+        body.push_str(reason);
+    }
+    body
+}
+
+fn failure_detail(failure: &Failure) -> String {
+    format!("卡在{} · {}", failure.layer, failure_chain(failure))
+}
+
+fn failure_where(failure: &Failure) -> String {
+    format!("{} · {}", failure.layer, failure_chain(failure))
 }
 
 #[derive(Clone, Debug)]
@@ -790,6 +1247,14 @@ fn reject_short(reason: &str) -> String {
         "解析未通过".to_string()
     } else {
         short.to_string()
+    }
+}
+
+fn reject_suggestion(reason: &str) -> &'static str {
+    if reason.contains("接收器拒绝读取") {
+        "接收器明确拒绝电量读取（已知 NuPhy Air V3 在 U1 接收器 19F5:2620 上不提供电量）；重测不会改变，可改用蓝牙（系统电量）或换有线/其他型号。"
+    } else {
+        "原始回包已保留但被拒；请把日志发送给开发者判断协议匹配错误或固件变体。"
     }
 }
 
@@ -889,8 +1354,8 @@ fn outcome_from_hid(
     AttemptOutcome::fail(
         "解析结论",
         category,
-        reason,
-        "原始回包已保留但被拒；请把日志发送给开发者判断协议匹配错误或固件变体。",
+        reason.clone(),
+        reject_suggestion(&reason),
     )
 }
 
@@ -969,7 +1434,7 @@ fn conclusion_from_outcomes(outcomes: &[AttemptOutcome], full: bool) -> FlowConc
         return FlowConclusion {
             cancelled: false,
             summary: format!("{}；{total} 次中 {ok_count} 次成功", last.summary()),
-            where_line: format!("{} · {}：{}", failure.layer, failure.category, failure.reason),
+            where_line: failure_where(failure),
             suggestion: failure.suggestion.clone(),
         };
     }
@@ -977,7 +1442,7 @@ fn conclusion_from_outcomes(outcomes: &[AttemptOutcome], full: bool) -> FlowConc
     FlowConclusion {
         cancelled: false,
         summary: last.summary(),
-        where_line: format!("{} · {}：{}", failure.layer, failure.category, failure.reason),
+        where_line: failure_where(failure),
         suggestion: failure.suggestion.clone(),
     }
 }
@@ -1391,6 +1856,14 @@ pub fn run(request: DiagRequest) {
         observed_frames: 0,
         emit_io_stages: request.mode == DiagMode::Normal,
         tx: request.tx.clone(),
+        pending: Vec::new(),
+        trace: Vec::new(),
+        attempt_open_ok_logged: false,
+        sampling_round: None,
+        sampling_lines_emitted: false,
+        round_trace_flushed: false,
+        prev_round_trace: None,
+        template_probe: None,
     }));
     let started_copy = start;
     let hard_copy = hard_deadline;
@@ -1432,6 +1905,7 @@ fn run_inner(ctx: &Ctx<'_>) -> DiagResult {
     let channel = resolve_channel(spec);
     match channel {
         Channel::Hid => run_hid(ctx, spec, &channel, &start_stamp),
+        Channel::Hidpp => run_hidpp(ctx, spec, &start_stamp),
         other => run_system(ctx, spec, other, &start_stamp),
     }
 }
@@ -1577,14 +2051,64 @@ fn candidate_labels(snap: &discover::TargetSnapshot) -> String {
         .join(" / ")
 }
 
+fn append_mismatch_guidance(conclusion: &mut FlowConclusion, snap: &discover::TargetSnapshot) {
+    if snap.mismatch_note.is_none() {
+        return;
+    }
+    let label = snap.mismatch_model_label.trim();
+    let basis = snap.mismatch_basis.trim();
+    let sentence = if !label.is_empty() {
+        format!(
+            "检测到{}对应新型号「{}」，可在「添加设备」选该型号点「更新」，或删除后重新添加（只提示，不自动修改现有配置）。",
+            if basis.is_empty() { "实际型号" } else { basis },
+            label
+        )
+    } else {
+        format!(
+            "检测到{}与实际不符，可在「添加设备」重新选择型号点「更新」，或删除后重新添加（只提示，不自动修改现有配置）。",
+            if basis.is_empty() { "型号校验" } else { basis }
+        )
+    };
+    if !conclusion.suggestion.is_empty() && !conclusion.suggestion.ends_with(['。', '）', ')']) {
+        conclusion.suggestion.push('。');
+    }
+    conclusion.suggestion.push_str(&sentence);
+}
+
 fn model_code_text(snap: &discover::TargetSnapshot) -> String {
     if let Some(code) = snap.model_code {
         format!("0x{code:04X}")
     } else if snap.model_code_attempted {
-        "未读到（已尝试会话 ACK；超时/无应答）".to_string()
+        "未读到（已尝试身份码/型号码读取；超时/无应答）".to_string()
     } else {
         "不适用/未读取（无需型号码分流）".to_string()
     }
+}
+
+fn user_claim_matches(displayed: &str, product: &str, claim: &str) -> bool {
+    let claim = claim.trim().to_lowercase();
+    if claim.is_empty() {
+        return false;
+    }
+    let displayed = displayed.trim().to_lowercase();
+    let product = product.trim().to_lowercase();
+    if (!displayed.is_empty() && (displayed.contains(&claim) || claim.contains(&displayed)))
+        || product.contains(&claim)
+    {
+        return true;
+    }
+    let normalize = |text: &str| -> String {
+        text.chars()
+            .filter(|ch| !ch.is_whitespace() && !matches!(ch, '-' | '_' | '/' | '·'))
+            .collect()
+    };
+    let haystack = format!("{} {}", normalize(&displayed), normalize(&product));
+    let tokens: Vec<String> = claim
+        .split_whitespace()
+        .map(normalize)
+        .filter(|token| !token.is_empty())
+        .collect();
+    !tokens.is_empty() && tokens.iter().all(|token| haystack.contains(token.as_str()))
 }
 
 fn log_hid_identity(ctx: &Ctx<'_>, spec: &DeviceSpec, snap: &discover::TargetSnapshot) {
@@ -1636,7 +2160,7 @@ fn log_hid_identity(ctx: &Ctx<'_>, spec: &DeviceSpec, snap: &discover::TargetSna
     shared.section(&format!(
         "共享冲突: {}",
         if snap.shared_conflict {
-            "是（共用 VID:PID 的候选型号协议不同）"
+            "是（共用 VID:PID 的候选型号协议不同或身份码未解析）"
         } else {
             "否"
         }
@@ -1701,13 +2225,12 @@ fn log_hid_identity(ctx: &Ctx<'_>, spec: &DeviceSpec, snap: &discover::TargetSna
             ctx.req.actual_model.trim().to_string()
         }
     ));
-    let claim = ctx.req.actual_model.trim().to_lowercase();
-    if !claim.is_empty() {
-        let displayed = snap.selected_model_label.trim().to_lowercase();
-        let matches = displayed.is_empty()
-            || displayed.contains(&claim)
-            || claim.contains(&displayed)
-            || snap.product.trim().to_lowercase().contains(&claim);
+    if !ctx.req.actual_model.trim().is_empty() {
+        let matches = user_claim_matches(
+            &snap.selected_model_label,
+            &snap.product,
+            &ctx.req.actual_model,
+        );
         shared.section(&format!(
             "用户声明与显示型号校验: {}",
             if matches {
@@ -1777,6 +2300,7 @@ fn run_hid_normal(
             profile,
             snap,
             attempt_no,
+            None,
             if attempt_no == 1 {
                 "普通测试读取"
             } else {
@@ -1821,7 +2345,8 @@ fn run_hid_normal(
             suggestion: "可在方便时重新测试并操作设备；已保留取消前的全部尝试记录。".to_string(),
         };
     }
-    let conclusion = conclusion_from_outcomes(&outcomes, false);
+    let mut conclusion = conclusion_from_outcomes(&outcomes, false);
+    append_mismatch_guidance(&mut conclusion, snap);
     ctx.line(&format!("最终结论: {}", conclusion.summary));
     ctx.stage(
         "conclude",
@@ -1846,6 +2371,7 @@ fn run_hid_attempt(
     profile: &profiles::Profile,
     snap: &discover::TargetSnapshot,
     io_attempt_no: u32,
+    sampling_round: Option<u32>,
     label: &str,
     passive_wait_override: Option<u32>,
     cap: Option<Duration>,
@@ -1855,7 +2381,9 @@ fn run_hid_attempt(
         .map_or(ctx.op_deadline, |deadline| deadline.min(ctx.op_deadline));
     ctx.set_deadline(attempt_deadline);
     ctx.drain_marks();
-    ctx.shared.borrow_mut().begin_attempt(io_attempt_no);
+    ctx.shared
+        .borrow_mut()
+        .begin_attempt(io_attempt_no, sampling_round);
     ctx.line(&format!(
         "第 {io_attempt_no} 次尝试（{label}）：协议 {}（{}），实例 {}，模式 {}",
         profile.id,
@@ -1912,11 +2440,8 @@ fn log_and_stage_outcome(
         }
         Some(failure) => {
             ctx.line(&format!(
-                "第 {attempt_no} 次结果：{}；卡在{}：{}（{}）",
-                outcome.summary(),
-                failure.layer,
-                failure.category,
-                failure.reason
+                "第 {attempt_no} 次结果：{}",
+                failure_detail(failure)
             ));
             if ctx.req.mode == DiagMode::Normal {
                 if failure.layer == "解析结论" {
@@ -2082,9 +2607,9 @@ fn run_names_model_retry(
     io_attempt_no: u32,
 ) -> (bool, String) {
     ctx.set_deadline(Instant::now() + Duration::from_millis(1800));
-    ctx.shared.borrow_mut().begin_attempt(io_attempt_no);
+    ctx.shared.borrow_mut().begin_attempt(io_attempt_no, None);
     ctx.line(&format!(
-        "第 {io_attempt_no} 次尝试（重试名称/型号码）：重新枚举目标实例接口产品串与会话 ACK"
+        "第 {io_attempt_no} 次尝试（重试名称/型号码）：重新枚举目标实例接口产品串并重试身份码/型号码读取"
     ));
     let all = hid::list_all_interfaces(true);
     let vid = spec.vid.trim().to_ascii_uppercase();
@@ -2121,31 +2646,65 @@ fn run_names_model_retry(
         targets.len()
     ));
 
-    let code_iface = targets.iter().any(|info| {
-        info.dev.usage_page == 0xFF02
-            && info.dev.usage == 0x0002
-            && info.out_len == 20
-            && info.in_len >= 20
-    });
+    let compx_identity = vid == "373B" && pid == "10C9";
+    let mchose_keyboard = vid == "3837" && pid == "1015";
+    let code_iface = if compx_identity {
+        targets.iter().any(|info| {
+            info.dev.usage_page == 0xFF02
+                && info.dev.usage == 0x0002
+                && info.out_len == 17
+                && info.in_len == 17
+        })
+    } else if mchose_keyboard {
+        targets.iter().any(|info| {
+            info.dev.usage_page == 0xFF80
+                && info.dev.usage == 0x0001
+                && info.out_len == 64
+                && info.in_len == 64
+        })
+    } else {
+        targets.iter().any(|info| {
+            info.dev.usage_page == 0xFF02
+                && info.dev.usage == 0x0002
+                && info.out_len == 20
+                && info.in_len >= 20
+        })
+    };
+    let missing_iface = if compx_identity {
+        "无 0xFF02:0x0002 17/17 接口"
+    } else if mchose_keyboard {
+        "无 0xFF80:0x0001 64/64 接口"
+    } else {
+        "无 0xFF02:0x0002 20B 接口"
+    };
     let code_note = if !snap.model_code_attempted && !snap.shared_conflict {
-        ctx.line("重试型号码: 不适用（当前 VID:PID 无需型号型号码分流，未发送会话帧）");
+        ctx.line("重试型号码: 不适用（当前 VID:PID 无需型号型号码分流，未发送查询）");
         "型号码不适用（当前 VID:PID 无需分流）".to_string()
     } else if !code_iface {
-        ctx.line(
-            "重试型号码: 不适用（目标实例无 usage 0xFF02:0x0002 且 out_len=20/in_len≥20 的接口）",
-        );
-        "型号码不适用（无 0xFF02:0x0002 20B 接口）".to_string()
+        ctx.line(&format!("重试型号码: 不适用（目标实例{missing_iface}）"));
+        format!("型号码不适用（{missing_iface}）")
     } else {
+        let method = if compx_identity {
+            "CompX 0x10 身份查询，17/17 FF02:0002"
+        } else if mchose_keyboard {
+            "MCHOSE 0x0900 配对 PID，FF80:0001 64/64"
+        } else {
+            "会话帧 13 05 01，350ms×2/接口"
+        };
         let mut last_code = None;
         for try_no in 1..=2 {
             if ctx.cancelled() || ctx.budget_left().is_zero() {
                 break;
             }
-            let code = hid::read_model_code_for(&spec.vid, &spec.pid, &snap.resolved_instance);
+            let code = discover::read_model_identity_for(
+                &spec.vid,
+                &spec.pid,
+                &snap.resolved_instance,
+            );
             ctx.line(&format!(
-                "重试型号码 第 {try_no} 次（会话帧 13 05 01，350ms×2/接口）：{}",
+                "重试型号码 第 {try_no} 次（{method}）：{}",
                 code.map(|value| format!("0x{value:04X}"))
-                    .unwrap_or_else(|| "未读到（无有效 ACK/超时）".to_string())
+                    .unwrap_or_else(|| "未读到（无有效应答/超时）".to_string())
             ));
             last_code = code;
             if code.is_some() {
@@ -2156,8 +2715,8 @@ fn run_names_model_retry(
             }
         }
         match last_code {
-            Some(code) => format!("型号码重试结果 0x{code:04X}"),
-            None => "型号码重试 2 次仍未读到".to_string(),
+            Some(code) => format!("身份码/型号码重试结果 0x{code:04X}"),
+            None => "身份码/型号码重试 2 次仍未读到".to_string(),
         }
     };
     let detail = format!(
@@ -2281,6 +2840,7 @@ fn run_hid_full(
             profile,
             snap,
             io_attempt_no,
+            Some(round as u32),
             &label,
             passive_wait,
             cap,
@@ -2358,6 +2918,7 @@ fn run_hid_full(
                     profile,
                     snap,
                     io_attempt_no,
+                    None,
                     "被动通道延长等待",
                     Some(wait_ms.max(1)),
                     Some(Duration::from_millis(u64::from(wait_ms.max(1)))),
@@ -2424,12 +2985,13 @@ fn run_hid_full(
                 "按请求签名去重轮试现有内置模板（只读查询，仅记录，不保存协议）…",
             );
             io_attempt_no += 1;
-            ctx.shared.borrow_mut().begin_attempt(io_attempt_no);
+            ctx.shared.borrow_mut().begin_attempt(io_attempt_no, None);
             ctx.set_deadline(ctx.op_deadline);
             ctx.line(&format!(
                 "第 {io_attempt_no} 次尝试（内置模板试读）：目标接口 usage 0x{:04X}:0x{:04X}，仅记录结果，不保存协议",
                 interface.dev.usage_page, interface.dev.usage
             ));
+            let shared_begin = ctx.shared.clone();
             let shared_for_cb = ctx.shared.clone();
             let ctx_for_cb = ctx;
             let sweep_deadline = ctx.op_deadline;
@@ -2440,15 +3002,11 @@ fn run_hid_full(
                 table,
                 &ctx.req.cancel,
                 sweep_deadline,
+                &mut || shared_begin.borrow_mut().begin_template_probe(),
                 &mut |report| {
-                    let line = format!(
-                        "内置模板试读 {}（{}）: {} 请求 {} → {}；仅记录，不保存协议",
-                        report.template_id,
-                        report.template_label,
-                        report.transport,
-                        report.request,
-                        report.outcome
-                    );
+                    let line = shared_for_cb
+                        .borrow_mut()
+                        .template_report_line(report);
                     ctx_for_cb.line(&line);
                     shared_for_cb.borrow().stage(
                         "templates",
@@ -2465,6 +3023,7 @@ fn run_hid_full(
                     );
                 },
             );
+            shared_for_cb.borrow_mut().end_template_sweep();
             let summary = format!(
                 "内置模板试读汇总: 命中 {}/{} 组；因时间预算跳过 {} 组；被动模板 {} 组不参与主动请求轮试；仅记录，未保存任何协议",
                 result.hits,
@@ -2593,6 +3152,7 @@ fn run_hid_full(
         conclusion.where_line = "读取成功，但测试结束时目标实例已不在枚举中（可能被拔出/切换）".to_string();
         conclusion.suggestion = "测试结束前目标实例已消失；请确认设备/接收器连接稳定后再试。".to_string();
     }
+    append_mismatch_guidance(&mut conclusion, snap);
     ctx.line(&format!("最终结论: {}", conclusion.summary));
     ctx.stage(
         "conclude",
@@ -2611,6 +3171,527 @@ fn run_hid_full(
 // System channel branch
 // ---------------------------------------------------------------------------
 
+fn win32_error_name(code: u32) -> &'static str {
+    match code {
+        2 => "ERROR_FILE_NOT_FOUND",
+        3 => "ERROR_PATH_NOT_FOUND",
+        5 => "ERROR_ACCESS_DENIED",
+        6 => "ERROR_INVALID_HANDLE",
+        32 => "ERROR_SHARING_VIOLATION",
+        33 => "ERROR_LOCK_VIOLATION",
+        87 => "ERROR_INVALID_PARAMETER",
+        _ => "",
+    }
+}
+
+fn hidpp_where_text(report_len: u16, slot: u8, collection: &str, masked_path: &str) -> String {
+    if collection.is_empty() {
+        format!("{masked_path} · 槽位 {slot}（{}B）", report_len)
+    } else {
+        format!("{masked_path}（{collection} · 槽位 {slot}）")
+    }
+}
+
+fn log_hidpp_probe(ctx: &Ctx<'_>, probe: &hidpp::HidppDiagProbe, label: &str) {
+    let masked = diag::mask_path(&probe.path);
+    let where_text = hidpp_where_text(
+        probe.report_len,
+        probe.slot,
+        &probe.collection,
+        &masked,
+    );
+    ctx.line(&format!("HID++ 探测（{label}）：目标接口在场 {where_text}"));
+    match &probe.outcome {
+        hidpp::HidppDiagOutcome::Reading { level, charging } => {
+            ctx.line(&format!(
+                "打开接口成功；写查询帧成功；收到匹配应答：电量 {level}%（充电={}）",
+                if *charging { "是" } else { "否" }
+            ));
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::OpenFailed { win32 }) => {
+            let name = win32_error_name(*win32);
+            let suffix = if name.is_empty() {
+                String::new()
+            } else {
+                format!(" {name}")
+            };
+            ctx.line(&format!(
+                "打开接口失败 · Win32 {win32}{suffix}（CreateFileW 读写失败，未发送任何查询帧）"
+            ));
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::WriteFailed) => {
+            ctx.line(&format!(
+                "打开接口成功；写入查询帧失败（WriteFile 未写满 {} 字节），未等待应答",
+                probe.report_len
+            ));
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::ReadTimeout) => {
+            ctx.line("打开接口成功；写查询帧成功；读应答超时（等待窗口内未收到匹配的 HID++ 应答）");
+        }
+        hidpp::HidppDiagOutcome::Unavailable { detail } => {
+            ctx.line(&format!("未读到电量：{detail}"));
+        }
+        hidpp::HidppDiagOutcome::Offline { detail } => {
+            ctx.line(&format!("离线：{detail}"));
+        }
+    }
+}
+
+fn hidpp_probe_stages(
+    ctx: &Ctx<'_>,
+    probe: &hidpp::HidppDiagProbe,
+    prefix: &str,
+    include_enum: bool,
+) -> AttemptOutcome {
+    let masked = diag::mask_path(&probe.path);
+    let where_text = hidpp_where_text(
+        probe.report_len,
+        probe.slot,
+        &probe.collection,
+        &masked,
+    );
+    if include_enum {
+        ctx.stage(
+            format!("{prefix}-enum"),
+            StageStatus::Ok,
+            "枚举目标接口",
+            format!("在场 · {where_text}"),
+        );
+    }
+    match &probe.outcome {
+        hidpp::HidppDiagOutcome::Offline { detail } => AttemptOutcome::fail(
+            "设备快照",
+            "目标未枚举到",
+            detail.clone(),
+            "请确认接收器/设备已连接并枚举到目标路径后重试。",
+        ),
+        hidpp::HidppDiagOutcome::Unavailable { detail } => {
+            ctx.stage(
+                format!("{prefix}-blocked"),
+                StageStatus::Fail,
+                "未读到电量",
+                detail.clone(),
+            );
+            AttemptOutcome::fail(
+                "目标接口",
+                "不可读取",
+                detail.clone(),
+                "请确认目标接口属于罗技 HID++ FF00/FF43 集合，且未被其他程序占用后重试。",
+            )
+        }
+        hidpp::HidppDiagOutcome::Reading { level, charging } => {
+            ctx.stage(
+                format!("{prefix}-open"),
+                StageStatus::Ok,
+                "打开接口（读写）",
+                "成功",
+            );
+            ctx.stage(
+                format!("{prefix}-write"),
+                StageStatus::Ok,
+                "写查询帧",
+                format!("查询帧已写入（{}B）", probe.report_len),
+            );
+            ctx.stage(
+                format!("{prefix}-read"),
+                StageStatus::Ok,
+                "读应答",
+                format!(
+                    "匹配应答 · 电量 {level}%{}",
+                    if *charging { "（充电中）" } else { "" }
+                ),
+            );
+            AttemptOutcome::ok(*level, *charging)
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::OpenFailed { win32 }) => {
+            let name = win32_error_name(*win32);
+            let suffix = if name.is_empty() {
+                String::new()
+            } else {
+                format!(" {name}")
+            };
+            let detail = format!("CreateFileW 失败 · Win32 {win32}{suffix}");
+            ctx.stage(
+                format!("{prefix}-open"),
+                StageStatus::Fail,
+                format!("打开接口失败 · Win32 {win32}"),
+                detail.clone(),
+            );
+            ctx.stage(
+                format!("{prefix}-stop"),
+                StageStatus::Info,
+                "未继续",
+                "打开失败，未发送任何查询帧（只读保护）",
+            );
+            AttemptOutcome::fail(
+                "打开接口",
+                format!("打开接口失败 · Win32 {win32}"),
+                detail,
+                "接口被其他程序占用，通常是罗技官方驱动（G HUB）。退出驱动后点「重新扫描」即可恢复电量显示。",
+            )
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::WriteFailed) => {
+            ctx.stage(
+                format!("{prefix}-open"),
+                StageStatus::Ok,
+                "打开接口（读写）",
+                "成功",
+            );
+            let detail = format!("WriteFile 未写满 {} 字节 · 已中止", probe.report_len);
+            ctx.stage(
+                format!("{prefix}-write"),
+                StageStatus::Fail,
+                "写查询帧失败",
+                detail.clone(),
+            );
+            ctx.stage(
+                format!("{prefix}-stop"),
+                StageStatus::Info,
+                "未继续",
+                "写帧失败，未等待应答（只读保护）",
+            );
+            AttemptOutcome::fail(
+                "写查询帧",
+                "写查询帧失败",
+                detail,
+                "接口能打开但查询帧没写出去，不属于共享冲突；先点「重新扫描」，仍失败再用全量测试取证。",
+            )
+        }
+        hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::ReadTimeout) => {
+            ctx.stage(
+                format!("{prefix}-open"),
+                StageStatus::Ok,
+                "打开接口（读写）",
+                "成功",
+            );
+            ctx.stage(
+                format!("{prefix}-write"),
+                StageStatus::Ok,
+                "写查询帧",
+                format!("查询帧已写入（{}B）", probe.report_len),
+            );
+            let detail =
+                "等待窗口内未收到匹配的 HID++ 应答（可能被官方驱动抢答，或该槽位没有设备）";
+            ctx.stage(
+                format!("{prefix}-read"),
+                StageStatus::Fail,
+                "读应答超时",
+                detail,
+            );
+            AttemptOutcome::fail(
+                "读应答",
+                "读超时",
+                detail,
+                "接口可打开但没有应答，可能被官方驱动抢答，或该槽位没有设备；退出官方驱动后重新扫描，仍失败再用全量测试取证。",
+            )
+        }
+    }
+}
+
+fn run_hidpp(ctx: &Ctx<'_>, spec: &DeviceSpec, start_stamp: &str) -> DiagResult {
+    let target_key = Channel::Hidpp.key_masked(spec);
+    let target_desc = format!("系统通道 {} 目标键 {}", Channel::Hidpp.label(), target_key);
+    log_system_identity(ctx, spec, &Channel::Hidpp);
+    let first = hidpp::diagnose_probe(&spec.instance);
+    let online = !matches!(
+        first.outcome,
+        hidpp::HidppDiagOutcome::Offline { .. }
+    );
+    ctx.shared.borrow().send(ProgressEvent::Online(online));
+    if let hidpp::HidppDiagOutcome::Offline { detail } = &first.outcome {
+        ctx.line(&format!(
+            "设备快照: 未枚举到目标（{detail}）；来源=仅配置记录/离线；未发送任何查询"
+        ));
+        ctx.stage(
+            "snap",
+            StageStatus::Fail,
+            "设备快照：本次未枚举到目标",
+            format!("{detail}；未发送查询"),
+        );
+        ctx.line("最终结论: 卡在设备快照（离线/仅配置记录），未发送查询");
+        ctx.stage(
+            "conclude",
+            StageStatus::Fail,
+            "最终结论：离线 / 仅配置记录",
+            "请确认接收器/设备已连接且路径在场后重试；诊断不会转去测试其他设备。",
+        );
+        return ctx.finalize(
+            start_stamp,
+            &target_desc,
+            FlowConclusion {
+                cancelled: false,
+                summary: "离线 / 仅配置记录".to_string(),
+                where_line: format!("设备快照 · 目标未枚举到/仅配置记录：{detail}"),
+                suggestion: "请确认接收器/设备已连接并枚举到目标路径#槽位后重试；诊断只匹配当前目标实例，不会测试其他设备。"
+                    .to_string(),
+            },
+        );
+    }
+    let masked = diag::mask_path(&first.path);
+    let where_text = hidpp_where_text(
+        first.report_len,
+        first.slot,
+        &first.collection,
+        &masked,
+    );
+    ctx.line(&format!(
+        "设备快照: 罗技 HID++ 目标接口在场（{where_text}）；本次枚举在线"
+    ));
+    ctx.stage(
+        "snap",
+        StageStatus::Ok,
+        "枚举目标接口",
+        format!("在场 · {where_text}"),
+    );
+    let flow = if ctx.req.mode == DiagMode::Normal {
+        run_hidpp_normal(ctx, spec, first)
+    } else {
+        run_hidpp_full(ctx, spec, first)
+    };
+    ctx.finalize(start_stamp, &target_desc, flow)
+}
+
+fn run_hidpp_normal(
+    ctx: &Ctx<'_>,
+    spec: &DeviceSpec,
+    first_probe: hidpp::HidppDiagProbe,
+) -> FlowConclusion {
+    ctx.line("--- 逐次尝试 ---");
+    let mut outcomes: Vec<AttemptOutcome> = Vec::new();
+    let mut cancelled = false;
+    let mut phase = "普通测试读取";
+    let mut next_probe = Some(first_probe);
+    for attempt_no in 1..=2 {
+        if attempt_no == 2 {
+            if ctx.budget_left() < Duration::from_millis(250) {
+                break;
+            }
+            if ctx.cancelled() {
+                cancelled = true;
+                break;
+            }
+            phase = "普通测试第二次读取";
+            if ctx.wait_for(Duration::from_millis(120)) != WaitEnd::Reached {
+                cancelled = ctx.cancelled();
+                break;
+            }
+        }
+        let label = if attempt_no == 1 {
+            "普通测试读取"
+        } else {
+            "普通测试第二次读取"
+        };
+        let probe = next_probe
+            .take()
+            .unwrap_or_else(|| hidpp::diagnose_probe(&spec.instance));
+        ctx.line(&format!(
+            "第 {attempt_no} 次尝试（{label}）：罗技 HID++，目标键 {}",
+            Channel::Hidpp.key_masked(spec)
+        ));
+        log_hidpp_probe(ctx, &probe, label);
+        let outcome = hidpp_probe_stages(
+            ctx,
+            &probe,
+            &format!("attempt-{attempt_no}"),
+            attempt_no > 1,
+        );
+        let ok = outcome.is_ok();
+        ctx.line(&format!(
+            "第 {attempt_no} 次结果：{}",
+            outcome.full_detail()
+        ));
+        ctx.stage(
+            format!("attempt-{attempt_no}-parse"),
+            if ok {
+                StageStatus::Ok
+            } else {
+                StageStatus::Fail
+            },
+            if ok { "解析成功" } else { "解析结论" },
+            outcome.full_detail(),
+        );
+        outcomes.push(outcome);
+        ctx.drain_marks();
+        if ctx.cancelled() {
+            cancelled = true;
+            break;
+        }
+        if ok {
+            break;
+        }
+    }
+    if cancelled || ctx.cancelled() {
+        let elapsed = ctx.elapsed_s();
+        ctx.line(&format!(
+            "[已取消] 用户在已用 {:.1} 秒取消测试（当前阶段：{phase}）",
+            elapsed
+        ));
+        ctx.stage(
+            "cancelled",
+            StageStatus::Wait,
+            "已取消测试",
+            format!("用户取消于 已用 {:.1} 秒（当前阶段：{phase}）；保留部分日志", elapsed),
+        );
+        return FlowConclusion {
+            cancelled: true,
+            summary: "已取消（部分日志）".to_string(),
+            where_line: format!("已取消于「{phase}」"),
+            suggestion: "可在方便时重新测试；已保留取消前的全部尝试记录。".to_string(),
+        };
+    }
+    let conclusion = conclusion_from_outcomes(&outcomes, false);
+    ctx.line(&format!("最终结论: {}", conclusion.summary));
+    ctx.stage(
+        "conclude",
+        if conclusion.is_ok() {
+            StageStatus::Ok
+        } else {
+            StageStatus::Fail
+        },
+        format!("最终结论：{}", conclusion.summary),
+        format!("{}；{}", conclusion.where_line, conclusion.suggestion),
+    );
+    conclusion
+}
+
+fn run_hidpp_full(
+    ctx: &Ctx<'_>,
+    spec: &DeviceSpec,
+    first_probe: hidpp::HidppDiagProbe,
+) -> FlowConclusion {
+    ctx.line("--- 逐次尝试（全量测试） ---");
+    ctx.line("节流: 罗技 HID++ 系统通道不走 HID 逐设备读取节流（跳过；不写配置）");
+    ctx.stage(
+        "throttle",
+        StageStatus::Info,
+        "清除读取节流（仅本次测试）",
+        "罗技 HID++ 通道无 HID 逐设备节流；无配置修改",
+    );
+    ctx.line(&format!(
+        "重枚举基线（罗技 HID++）: 测试前目标{}",
+        match &first_probe.outcome {
+            hidpp::HidppDiagOutcome::Reading { .. } | hidpp::HidppDiagOutcome::Blocked(_) => {
+                "接口在场，基线已记录"
+            }
+            _ => "未枚举到有效接口",
+        }
+    ));
+    ctx.stage(
+        "candidates",
+        StageStatus::Info,
+        "遍历候选接口",
+        format!(
+            "按目标稳定键 {} 定向查询（只读）",
+            Channel::Hidpp.key_masked(spec)
+        ),
+    );
+    let schedule = [300u64, 4200, 8200, 11800, 15200, 18600];
+    let mut outcomes: Vec<AttemptOutcome> = Vec::new();
+    let mut cancelled = false;
+    let mut budget_hit = false;
+    let mut phase = "多轮采样等待";
+    let mut next_probe = Some(first_probe);
+    for (round_index, offset_ms) in schedule.iter().enumerate() {
+        let round = round_index + 1;
+        phase = "多轮采样等待";
+        match ctx.wait_until(ctx.start + Duration::from_millis(*offset_ms)) {
+            WaitEnd::Cancelled => {
+                cancelled = true;
+                break;
+            }
+            WaitEnd::Deadline => {
+                budget_hit = true;
+                break;
+            }
+            WaitEnd::Reached => {}
+        }
+        if ctx.budget_left().is_zero() {
+            budget_hit = true;
+            break;
+        }
+        phase = "多轮采样";
+        let probe = next_probe
+            .take()
+            .unwrap_or_else(|| hidpp::diagnose_probe(&spec.instance));
+        ctx.line(&format!(
+            "第 {round} 次尝试（多轮采样 第 {round}/6 轮）：罗技 HID++，目标键 {}",
+            Channel::Hidpp.key_masked(spec)
+        ));
+        log_hidpp_probe(ctx, &probe, &format!("多轮采样 第 {round}/6 轮"));
+        let outcome = hidpp_probe_stages(ctx, &probe, &format!("round-{round}"), round > 1);
+        let ok = outcome.is_ok();
+        let elapsed = ctx.elapsed_s();
+        ctx.line(&format!(
+            "状态时间线 多轮采样 第 {round}/6 轮（已用 {:.1} 秒）：{}",
+            elapsed,
+            outcome.full_detail()
+        ));
+        ctx.stage(
+            format!("round-{round}-parse"),
+            if ok {
+                StageStatus::Ok
+            } else {
+                StageStatus::Fail
+            },
+            format!("第 {round}/6 轮结论"),
+            format!("{} · 已用 {:.1} 秒", outcome.full_detail(), elapsed),
+        );
+        outcomes.push(outcome);
+        ctx.drain_marks();
+        if ctx.cancelled() {
+            cancelled = true;
+            break;
+        }
+    }
+    if cancelled || ctx.cancelled() {
+        let elapsed = ctx.elapsed_s();
+        ctx.line(&format!(
+            "[已取消] 用户在已用 {:.1} 秒取消测试（当前阶段：{phase}）",
+            elapsed
+        ));
+        ctx.stage(
+            "cancelled",
+            StageStatus::Wait,
+            "已取消测试",
+            format!("用户取消于 已用 {:.1} 秒（当前阶段：{phase}）；保留部分日志", elapsed),
+        );
+        return FlowConclusion {
+            cancelled: true,
+            summary: "已取消（部分日志）".to_string(),
+            where_line: format!("已取消于「{phase}」"),
+            suggestion: "可在方便时重新测试；已保留取消前的全部尝试记录。".to_string(),
+        };
+    }
+    if budget_hit {
+        ctx.line("时间预算用尽：停止后续采样，按已收集轮次给出结论");
+    }
+    let conclusion = conclusion_from_outcomes(&outcomes, true);
+    ctx.line(&format!("最终结论: {}", conclusion.summary));
+    ctx.stage(
+        "conclude",
+        if conclusion.is_ok() {
+            StageStatus::Ok
+        } else {
+            StageStatus::Fail
+        },
+        format!("最终结论：{}", conclusion.summary),
+        format!("{}；{}", conclusion.where_line, conclusion.suggestion),
+    );
+    conclusion
+}
+
+fn vid_pid_from_instance(instance: &str) -> Option<(String, String)> {
+    let lower = instance.to_ascii_lowercase();
+    let read = |key: &str| -> Option<String> {
+        let start = lower.find(key)? + key.len();
+        let raw = lower.get(start..start + 4)?;
+        raw.chars()
+            .all(|ch| ch.is_ascii_hexdigit())
+            .then(|| raw.to_ascii_uppercase())
+    };
+    Some((read("vid_")?, read("pid_")?))
+}
+
 fn log_system_identity(
     ctx: &Ctx<'_>,
     spec: &DeviceSpec,
@@ -2626,7 +3707,13 @@ fn log_system_identity(
     } else {
         format!("（有线 PID: {}）", spec.wired_pid.trim())
     };
-    shared.section(&format!("VID:PID: {}:{}{wired}", spec.vid, spec.pid));
+    let (vid, pid) = if spec.vid.trim().is_empty() || spec.pid.trim().is_empty() {
+        vid_pid_from_instance(&spec.instance)
+            .unwrap_or_else(|| (spec.vid.clone(), spec.pid.clone()))
+    } else {
+        (spec.vid.clone(), spec.pid.clone())
+    };
+    shared.section(&format!("VID:PID: {}:{}{wired}", vid, pid));
     shared.section(&format!("连接方式: {}", spec.link));
     shared.section(&format!("通道: {}", channel.label()));
     shared.section(&format!(
@@ -2641,7 +3728,7 @@ fn log_system_identity(
             spec.profile.trim()
         },
         if battery::is_audio(spec) {
-            "（is_audio 优先：link=蓝牙/profile=bt-audio → Windows 蓝牙系统属性）"
+            "（is_audio：profile=bt-audio，或旧配置空 profile + link=蓝牙 → Windows 蓝牙系统属性）"
         } else {
             ""
         }
@@ -2785,8 +3872,7 @@ fn run_system_normal(
         log_system_probe_line(ctx, &current_probe);
         let outcome = outcome_from_present_probe(&current_probe, channel);
         ctx.line(&format!(
-            "第 {attempt_no} 次结果：{}；{}",
-            outcome.summary(),
+            "第 {attempt_no} 次结果：{}",
             outcome.full_detail()
         ));
         ctx.stage(
@@ -3237,7 +4323,12 @@ mod tests {
             label: "测试离线串口耳机".to_string(),
             vid: "0000".to_string(),
             pid: "0000".to_string(),
+            wired_vid: String::new(),
             wired_pid: String::new(),
+            wired_match: String::new(),
+            wireless_vid: String::new(),
+            wireless_pid: String::new(),
+            bt_match: String::new(),
             profile: serial::PROFILE_ID.to_string(),
             link: serial::LINK.to_string(),
             bt_addr: String::new(),
@@ -3247,6 +4338,46 @@ mod tests {
             model: String::new(),
             instance: r"\\?\usb#vid_0000&pid_0000#offline-test#{e0d1e0e0-0000-0000-0000-000000000000}".to_string(),
         }
+    }
+
+    #[test]
+    fn system_channel_identity_fills_vid_pid_from_hid_instance() {
+        assert_eq!(
+            vid_pid_from_instance(
+                r"\\?\hid#vid_046d&pid_c53f&mi_02&col01#7&6d889bd&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}#1"
+            ),
+            Some(("046D".to_string(), "C53F".to_string()))
+        );
+        assert_eq!(vid_pid_from_instance("slot-1"), None);
+        assert_eq!(vid_pid_from_instance("hid#vid_046d"), None);
+        assert_eq!(vid_pid_from_instance("hid#vid_zzzz&pid_c53f"), None);
+    }
+
+    #[test]
+    fn user_claim_requires_known_display_or_product_match() {
+        assert!(!user_claim_matches("", "", "飞智黑武士4Pro游戏手柄"));
+        assert!(!user_claim_matches("", "X98", "前行者 EWEADN X98 Pro"));
+        assert!(user_claim_matches(
+            "前行者 EWEADN X98 Pro 键盘",
+            "X98",
+            "前行者 EWEADN X98 Pro"
+        ));
+        assert!(user_claim_matches("", "X98 Pro Receiver", "x98 pro"));
+        assert!(!user_claim_matches(
+            "狼蛛 AULA HERO 68 Air 键盘",
+            "X98",
+            "前行者 EWEADN X98 Pro"
+        ));
+        assert!(user_claim_matches(
+            "狼蛛 AULA G7 Pro 耳机",
+            "AULA-G7Pro",
+            "狼蛛 G7pro"
+        ));
+        assert!(user_claim_matches(
+            "艾泰克 ATK A9 NK 鼠标",
+            "NK mouse NANO dongle",
+            "ATK A9"
+        ));
     }
 
     #[test]
@@ -3392,6 +4523,74 @@ mod tests {
     }
 
     #[test]
+    fn hidpp_open_failure_stages_and_log_show_win32_code() {
+        let (tx, rx) = mpsc::channel();
+        let shared = Rc::new(RefCell::new(Shared {
+            body: BoundedBody::new(),
+            attempt_no: 0,
+            attempt: AttemptStats::default(),
+            marks_seen: 0,
+            observed_frames: 0,
+            emit_io_stages: true,
+            tx,
+            pending: Vec::new(),
+            trace: Vec::new(),
+            attempt_open_ok_logged: false,
+            sampling_round: None,
+            sampling_lines_emitted: false,
+            round_trace_flushed: false,
+            prev_round_trace: None,
+            template_probe: None,
+        }));
+        let req = DiagRequest {
+            spec: spec_serial_offline(),
+            label: "罗技 Logitech GPW5 雪豹 鼠标".to_string(),
+            mode: DiagMode::Normal,
+            actual_model: String::new(),
+            log_dir: std::env::temp_dir(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            marks: Arc::new(Mutex::new(DiagMarks::default())),
+            tx: mpsc::channel().0,
+        };
+        let ctx = Ctx {
+            req: &req,
+            start: Instant::now(),
+            op_deadline: Instant::now() + Duration::from_secs(3),
+            shared: shared.clone(),
+        };
+        let probe = hidpp::HidppDiagProbe {
+            path: r"\\?\hid#vid_046d&pid_c54d&mi_02&col02#8&1a2b3c&0&0000".to_string(),
+            collection: "FF00:0002 · 20B".to_string(),
+            report_len: 20,
+            slot: 1,
+            outcome: hidpp::HidppDiagOutcome::Blocked(hidpp::BlockedReason::OpenFailed {
+                win32: 32,
+            }),
+        };
+        log_hidpp_probe(&ctx, &probe, "普通测试读取");
+        let outcome = hidpp_probe_stages(&ctx, &probe, "attempt-1", false);
+        assert_eq!(outcome.summary(), "卡在打开接口（打开接口失败 · Win32 32）");
+        assert!(outcome.full_detail().contains("CreateFileW 失败 · Win32 32 ERROR_SHARING_VIOLATION"));
+        let failure = outcome.failure.expect("failure");
+        assert!(failure.suggestion.contains("G HUB"));
+        let log = shared.borrow().body.text.clone();
+        assert!(log.contains("打开接口失败 · Win32 32 ERROR_SHARING_VIOLATION"), "{log}");
+        assert!(log.contains("未发送任何查询帧"), "{log}");
+        let stages: Vec<DiagStage> = rx
+            .try_iter()
+            .filter_map(|event| match event {
+                ProgressEvent::Stage(stage) => Some(stage),
+                _ => None,
+            })
+            .collect();
+        let open = stages.iter().find(|stage| stage.id == "attempt-1-open").expect("open stage");
+        assert_eq!(open.status, StageStatus::Fail);
+        assert_eq!(open.title, "打开接口失败 · Win32 32");
+        assert!(open.detail.contains("CreateFileW 失败 · Win32 32 ERROR_SHARING_VIOLATION"));
+        assert!(stages.iter().any(|stage| stage.id == "attempt-1-stop" && stage.title == "未继续"));
+    }
+
+    #[test]
     fn hid_outcome_no_io_reports_interface_gap() {
         let (table, _) = profiles::load(&[]);
         let profile = &table["vxe-v3-nk"];
@@ -3410,6 +4609,32 @@ mod tests {
     }
 
     #[test]
+    fn refused_nuphy_reply_points_to_dongle_limitation() {
+        let (table, _) = profiles::load(&[]);
+        let profile = &table["nuphy-io"];
+        let mut stats = AttemptStats::default();
+        stats.read_replies = 2;
+        stats.parse_rejects = 1;
+        stats.last_reject = Some(
+            "接收器拒绝读取（回包 AA 04/05 FF，无数据）：NuPhy Air V3 在 U1 接收器 19F5:2620 上不提供电量"
+                .to_string(),
+        );
+        let outcome = outcome_from_hid(
+            &ReadResult {
+                state: BatteryState::Sleep,
+                level: None,
+                charging: false,
+            },
+            &stats,
+            profile,
+        );
+        let failure = outcome.failure.expect("failure");
+        assert_eq!(failure.category, "回包被拒：接收器拒绝读取");
+        assert!(failure.suggestion.contains("不提供电量"), "{}", failure.suggestion);
+        assert!(!failure.suggestion.contains("协议匹配错误"));
+    }
+
+    #[test]
     fn conclusions_cover_ok_mixed_and_failure() {
         let ok = AttemptOutcome::ok(86, false);
         let fail = AttemptOutcome::fail("等待回包", "无回包/超时", "窗口无回包", "操作设备后重试");
@@ -3423,5 +4648,540 @@ mod tests {
         let mixed = conclusion_from_outcomes(&[ok, fail.clone()], false);
         assert!(!mixed.is_ok());
         assert!(mixed.summary.contains("1 次成功"));
+    }
+
+    fn test_shared(emit_io_stages: bool) -> (Rc<RefCell<Shared>>, mpsc::Receiver<ProgressEvent>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Rc::new(RefCell::new(Shared {
+                body: BoundedBody::new(),
+                attempt_no: 0,
+                attempt: AttemptStats::default(),
+                marks_seen: 0,
+                observed_frames: 0,
+                emit_io_stages,
+                tx,
+                pending: Vec::new(),
+                trace: Vec::new(),
+                attempt_open_ok_logged: false,
+                sampling_round: None,
+                sampling_lines_emitted: false,
+                round_trace_flushed: false,
+                prev_round_trace: None,
+                template_probe: None,
+            })),
+            rx,
+        )
+    }
+
+    fn emit_sampling_round(
+        shared: &Rc<RefCell<Shared>>,
+        sink: &diag::Sink,
+        round: u32,
+        attempt: u32,
+        reply: &[u8],
+        state: &str,
+    ) {
+        {
+            let mut s = shared.borrow_mut();
+            s.begin_attempt(attempt, Some(round));
+            s.log_at(
+                u64::from(attempt) * 100,
+                &format!("第 {attempt} 次尝试（多轮采样 第 {round}/6 轮）：协议 demo"),
+            );
+        }
+        sink(DiagEvent::Open {
+            path: "HID\\VID_1234&PID_5678".into(),
+            access: "读写",
+            overlapped: true,
+            ok: true,
+            error: None,
+        });
+        sink(DiagEvent::Write {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: vec![0x00, 0x20, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: reply.to_vec(),
+            transferred: reply.len(),
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::ParseReject {
+            profile: "demo".into(),
+            reason: "状态不符（偏移 1 值 0xFF，允许 0x20）".into(),
+        });
+        {
+            let mut s = shared.borrow_mut();
+            let t = u64::from(attempt) * 100 + 10;
+            s.log_at(
+                t,
+                &format!("读取返回状态: {state}，电量: 无，充电: 否"),
+            );
+            s.log_at(
+                t + 1,
+                &format!("第 {attempt} 次结果：卡在解析结论 · 回包被拒：状态不符"),
+            );
+            s.log_at(
+                t + 2,
+                &format!("状态时间线 多轮采样 第 {round}/6 轮（已用 0.1 秒）：卡在解析结论 · 回包被拒：状态不符"),
+            );
+        }
+    }
+
+    #[test]
+    fn full_log_folds_identical_sampling_rounds_but_expands_any_difference() {
+        let (shared, rx) = test_shared(false);
+        let sink = make_sink(shared.clone(), Instant::now());
+        emit_sampling_round(&shared, &sink, 1, 1, &[0x00, 0x65, 0x01], "sleep");
+        emit_sampling_round(&shared, &sink, 2, 2, &[0x00, 0x65, 0x01], "sleep");
+        emit_sampling_round(&shared, &sink, 3, 3, &[0x00, 0x65, 0x01], "sleep");
+        emit_sampling_round(&shared, &sink, 4, 4, &[0x00, 0x66, 0x01], "sleep");
+        emit_sampling_round(&shared, &sink, 5, 5, &[0x00, 0x66, 0x01], "awake");
+        emit_sampling_round(&shared, &sink, 6, 6, &[0x00, 0x66, 0x01], "awake");
+
+        let shared = shared.borrow();
+        let log = &shared.body.text;
+        assert!(
+            log.contains("I/O 同上 ×2（与第 1 轮相同"),
+            "round 2 fold missing:\n{log}"
+        );
+        assert!(
+            log.contains("I/O 同上 ×3（与第 1 轮相同"),
+            "round 3 fold missing:\n{log}"
+        );
+        assert!(
+            !log.contains("I/O 同上 ×4"),
+            "changed frame must expand:\n{log}"
+        );
+        assert!(
+            log.contains("I/O 同上 ×2（与第 5 轮相同"),
+            "round 6 refold missing:\n{log}"
+        );
+        assert_eq!(log.matches("收到原始回包").count(), 3, "{log}");
+        for attempt in 1..=6 {
+            assert!(log.contains(&format!("第 {attempt} 次尝试")));
+            assert!(log.contains(&format!("第 {attempt} 次结果")));
+            assert!(log.contains(&format!("状态时间线 多轮采样 第 {attempt}/6 轮")));
+        }
+        assert_eq!(shared.observed_frames, 6);
+        assert_eq!(shared.attempt.open_ok, 1);
+        assert_eq!(shared.attempt.write_ok, 1);
+        assert_eq!(shared.attempt.read_replies, 1);
+        assert_eq!(shared.attempt.parse_rejects, 1);
+        let observed: Vec<u32> = rx
+            .try_iter()
+            .filter_map(|event| match event {
+                ProgressEvent::ObservedFrames(frames) => Some(frames),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(observed, vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn marks_and_headers_survive_round_folding_and_marks_stay_counted() {
+        let (shared, _rx) = test_shared(false);
+        let sink = make_sink(shared.clone(), Instant::now());
+        let marks = Arc::new(Mutex::new(DiagMarks::default()));
+        let req = DiagRequest {
+            spec: spec_serial_offline(),
+            label: "测试标记".to_string(),
+            mode: DiagMode::Full,
+            actual_model: String::new(),
+            log_dir: std::env::temp_dir(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            marks: marks.clone(),
+            tx: mpsc::channel().0,
+        };
+        let ctx = Ctx {
+            req: &req,
+            start: Instant::now(),
+            op_deadline: Instant::now() + Duration::from_secs(5),
+            shared: shared.clone(),
+        };
+        emit_sampling_round(&shared, &sink, 1, 1, &[0x00, 0x65, 0x01], "sleep");
+        {
+            let mut s = shared.borrow_mut();
+            s.begin_attempt(2, Some(2));
+            s.log_at(250, "第 2 次尝试（多轮采样 第 2/6 轮）：协议 demo");
+        }
+        sink(DiagEvent::Open {
+            path: "HID\\VID_1234&PID_5678".into(),
+            access: "读写",
+            overlapped: true,
+            ok: true,
+            error: None,
+        });
+        marks.lock().unwrap().entries.push(260);
+        ctx.drain_marks();
+        sink(DiagEvent::Write {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: vec![0x00, 0x20, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: vec![0x00, 0x65, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::ParseReject {
+            profile: "demo".into(),
+            reason: "状态不符（偏移 1 值 0xFF，允许 0x20）".into(),
+        });
+        {
+            let mut s = shared.borrow_mut();
+            s.log_at(270, "读取返回状态: sleep，电量: 无，充电: 否");
+            s.log_at(271, "第 2 次结果：卡在解析结论 · 回包被拒：状态不符");
+            s.log_at(272, "状态时间线 多轮采样 第 2/6 轮（已用 0.3 秒）：卡在解析结论 · 回包被拒：状态不符");
+        }
+        {
+            let mut s = shared.borrow_mut();
+            s.begin_attempt(3, Some(3));
+            s.log_at(350, "第 3 次尝试（多轮采样 第 3/6 轮）：协议 demo");
+        }
+        sink(DiagEvent::Open {
+            path: "HID\\VID_1234&PID_5678".into(),
+            access: "读写",
+            overlapped: true,
+            ok: true,
+            error: None,
+        });
+        sink(DiagEvent::Write {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: vec![0x00, 0x20, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_1234&PID_5678".into(),
+            bytes: vec![0x00, 0x65, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::ParseReject {
+            profile: "demo".into(),
+            reason: "状态不符（偏移 1 值 0xFF，允许 0x20）".into(),
+        });
+        {
+            let mut s = shared.borrow_mut();
+            s.log_at(370, "读取返回状态: sleep，电量: 无，充电: 否");
+            s.log_at(371, "第 3 次结果：卡在解析结论 · 回包被拒：状态不符");
+        }
+        let shared = shared.borrow();
+        let log = &shared.body.text;
+        assert_eq!(shared.marks_seen, 1);
+        assert!(log.contains("[用户操作标记 #1]"), "{log}");
+        assert!(log.contains("第 2 次尝试"), "{log}");
+        assert!(log.contains("第 3 次尝试"), "{log}");
+        assert!(log.contains("第 3 次结果"), "{log}");
+        assert!(log.contains("I/O 同上 ×2（与第 2 轮相同"), "{log}");
+    }
+
+    #[test]
+    fn repeated_feature_failures_merge_and_open_success_logs_once_per_attempt() {
+        let (shared, _rx) = test_shared(false);
+        let sink = make_sink(shared.clone(), Instant::now());
+        shared.borrow_mut().begin_attempt(1, None);
+        shared.borrow_mut().log_at(0, "第 1 次尝试（普通读取）：协议 demo");
+        for _ in 0..423 {
+            sink(DiagEvent::Open {
+                path: "HID\\VID_4C4A&PID_4155".into(),
+                access: "零权限",
+                overlapped: false,
+                ok: true,
+                error: None,
+            });
+            sink(DiagEvent::FeatureRead {
+                path: "HID\\VID_4C4A&PID_4155".into(),
+                report_id: 0xAA,
+                bytes: vec![0; 64],
+                ok: false,
+                error: Some(31),
+                requested: 64,
+            });
+        }
+        shared
+            .borrow_mut()
+            .log_at(1200, "第 1 次结果：卡在等待回包 · 无回包/超时");
+        {
+            let shared = shared.borrow();
+            let log = &shared.body.text;
+            assert_eq!(shared.attempt.open_ok, 423);
+            assert_eq!(shared.attempt.read_timeouts, 423);
+            assert_eq!(shared.attempt.read_replies, 0);
+            assert_eq!(log.matches("打开接口成功").count(), 1, "{log}");
+            assert_eq!(log.matches("Feature 读取失败").count(), 1, "{log}");
+            assert!(log.contains("连续 ×423"), "{log}");
+            assert!(log.contains("report_id=0xAA"), "{log}");
+            assert!(log.contains("错误码 31"), "{log}");
+        }
+        shared.borrow_mut().begin_attempt(2, None);
+        shared.borrow_mut().log_at(1300, "第 2 次尝试（普通读取）：协议 demo");
+        sink(DiagEvent::Open {
+            path: "HID\\VID_4C4A&PID_4155".into(),
+            access: "读写",
+            overlapped: false,
+            ok: true,
+            error: None,
+        });
+        shared
+            .borrow_mut()
+            .log_at(1400, "第 2 次结果：读取正常（电量 50%）");
+        let shared = shared.borrow();
+        assert_eq!(shared.body.text.matches("打开接口成功").count(), 2);
+    }
+
+    #[test]
+    fn template_reports_keep_compact_results_and_required_raw_frames() {
+        let (shared, rx) = test_shared(false);
+        let sink = make_sink(shared.clone(), Instant::now());
+        shared.borrow_mut().begin_attempt(1, None);
+        shared
+            .borrow_mut()
+            .log_at(0, "第 1 次尝试（内置模板试读）：目标接口 usage 0xFF60:0x0061");
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::Open {
+            path: "HID\\VID_362D&PID_1313".into(),
+            access: "读写",
+            overlapped: true,
+            ok: true,
+            error: None,
+        });
+        sink(DiagEvent::Write {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0xAA, 0x01, 0x02],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x02, 0x03, 0x04],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        let hit = shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+            template_id: "template-x".into(),
+            template_label: "很长很长的模板说明标签".into(),
+            transport: "HID 写读".into(),
+            request: "AA 01 02 03 04 05 06 07 08".into(),
+            outcome: "命中模板解析：电量 65%（仅记录，未保存协议文件）".into(),
+            hit_level: Some(65),
+        });
+        assert!(hit.starts_with("模板 template-x 请求 AA 01 02 03 04 05 …（9 B） → 命中 65%"), "{hit}");
+        assert!(hit.contains("写=AA0102"), "{hit}");
+        assert!(hit.contains("回=020304"), "{hit}");
+        assert!(!hit.contains("仅记录") && !hit.contains("很长很长"), "{hit}");
+        shared.borrow_mut().log_at(1, &hit);
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::FeatureRead {
+            path: "HID\\VID_362D&PID_1313".into(),
+            report_id: 0x01,
+            bytes: vec![0x55, 0x66],
+            ok: true,
+            error: None,
+            requested: 2,
+        });
+        sink(DiagEvent::ParseReject {
+            profile: "template-rejected".into(),
+            reason: "状态不符（偏移 0 值 0x00）".into(),
+        });
+        let rejected = shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+            template_id: "template-rejected".into(),
+            template_label: "模板".into(),
+            transport: "HID Feature 读".into(),
+            request: "55 66".into(),
+            outcome: "收到回包但模板解析被拒（长度/标记/状态/电量范围不符）".into(),
+            hit_level: None,
+        });
+        assert!(rejected.contains("被拒（状态不符（偏移 0 值 0x00））"), "{rejected}");
+        assert!(!rejected.contains("回="), "{rejected}");
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::Write {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x00, 0x12, 0x01],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x00, 0x12, 0x07],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        let rejected_write =
+            shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+                template_id: "template-rejected-write".into(),
+                template_label: "模板".into(),
+                transport: "HID 写读".into(),
+                request: "00 12 01".into(),
+                outcome: "收到回包但模板解析被拒（长度/标记/状态/电量范围不符）".into(),
+                hit_level: None,
+            });
+        assert!(rejected_write.contains("被拒"), "{rejected_write}");
+        assert!(rejected_write.contains("写=001201"), "{rejected_write}");
+        assert!(!rejected_write.contains("回="), "{rejected_write}");
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::Write {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x00, 0x20],
+            transferred: 2,
+            expected: 2,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: Vec::new(),
+            transferred: 0,
+            expected: 33,
+            status: IoStatus::TimedOut,
+        });
+        let no_reply = shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+            template_id: "template-timeout".into(),
+            template_label: "模板".into(),
+            transport: "HID 写读".into(),
+            request: "00 20".into(),
+            outcome: "无回包/超时或写入失败（原始 I/O 见上方记录）".into(),
+            hit_level: None,
+        });
+        assert!(no_reply.contains("→ 无回包"), "{no_reply}");
+        assert!(no_reply.contains("写=0020"), "{no_reply}");
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::Write {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x13, 0x4A],
+            transferred: 0,
+            expected: 2,
+            status: IoStatus::Error(0x80070057),
+        });
+        let abnormal =
+            shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+                template_id: "template-write-fail".into(),
+                template_label: "模板".into(),
+                transport: "HID 写读".into(),
+                request: "13 4A".into(),
+                outcome: "无回包/超时或写入失败（原始 I/O 见上方记录）".into(),
+                hit_level: None,
+            });
+        assert!(abnormal.contains("→ 无回包"), "{abnormal}");
+        assert!(abnormal.contains("异常:写入失败:失败（错误 0x80070057）"), "{abnormal}");
+        assert!(abnormal.contains("写=134A"), "{abnormal}");
+
+        shared.borrow_mut().begin_template_probe();
+        sink(DiagEvent::Write {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x00, 0x01, 0x00],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        sink(DiagEvent::Read {
+            path: "HID\\VID_362D&PID_1313".into(),
+            bytes: vec![0x01, 0x00, 0x0C],
+            transferred: 3,
+            expected: 3,
+            status: IoStatus::Ok,
+        });
+        let guard = shared.borrow_mut().template_report_line(&discover::TemplateProbeReport {
+            template_id: "qmk-via-guard".into(),
+            template_label: "QMK/VIA 协议检测".into(),
+            transport: "HID 写读".into(),
+            request: "00 01 00 …".into(),
+            outcome: "检测到 QMK/VIA（协议 0.12 / 0x0C），原厂固件无 raw HID 电量命令，已跳过模板试读以免触发 VIA 写入命令".into(),
+            hit_level: None,
+        });
+        assert!(guard.contains("模板 qmk-via-guard"), "{guard}");
+        assert!(guard.contains("检测到 QMK/VIA（协议 0.12 / 0x0C）"), "{guard}");
+        assert!(guard.contains("写=000100") && guard.contains("回=01000C"), "{guard}");
+        shared.borrow_mut().end_template_sweep();
+
+        let shared = shared.borrow();
+        assert_eq!(shared.attempt.open_ok, 1);
+        assert_eq!(shared.attempt.write_ok, 4);
+        assert_eq!(shared.attempt.write_fail, 1);
+        assert_eq!(shared.attempt.read_replies, 4);
+        assert_eq!(shared.attempt.read_timeouts, 1);
+        assert_eq!(shared.attempt.parse_rejects, 1);
+        assert_eq!(shared.observed_frames, 4);
+        assert_eq!(shared.body.text.matches("打开接口成功").count(), 1);
+        let observed: Vec<u32> = rx
+            .try_iter()
+            .filter_map(|event| match event {
+                ProgressEvent::ObservedFrames(frames) => Some(frames),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(observed, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn failure_detail_removes_nested_duplicates() {
+        let outcome = AttemptOutcome::fail(
+            "解析结论",
+            "回包被拒：状态不符",
+            "状态不符（偏移 1 值 0xFF，允许 0x20）",
+            "重试",
+        );
+        assert_eq!(
+            outcome.full_detail(),
+            "卡在解析结论 · 回包被拒：状态不符（偏移 1 值 0xFF，允许 0x20）"
+        );
+        let conclusion = conclusion_from_outcomes(&[outcome], false);
+        assert_eq!(
+            conclusion.where_line,
+            "解析结论 · 回包被拒：状态不符（偏移 1 值 0xFF，允许 0x20）"
+        );
+        assert!(!conclusion.where_line.contains("状态不符：状态不符"));
+        assert!(!conclusion.where_line.contains("卡在"));
+    }
+
+    #[test]
+    fn mismatch_guidance_names_new_model_without_auto_change() {
+        let mut conclusion = FlowConclusion {
+            cancelled: false,
+            summary: "读取正常".to_string(),
+            where_line: "无（读取正常，多轮采样一致）".to_string(),
+            suggestion: "本次测试只读当前设备，未修改任何配置；若问题偶发，可稍后用全量测试再次确认。".to_string(),
+        };
+        let snap = discover::TargetSnapshot {
+            mismatch_note: Some(
+                "显示型号与实际不符：产品串「EWEADN 8K」对应「前行者 EWEADN S9 V2 Master 鼠标」，当前配置型号为「赛洛斯 Scyrox V8 8K 鼠标」"
+                    .to_string(),
+            ),
+            mismatch_model_label: "前行者 EWEADN S9 V2 Master 鼠标".to_string(),
+            mismatch_basis: "产品串「EWEADN 8K」".to_string(),
+            ..Default::default()
+        };
+        append_mismatch_guidance(&mut conclusion, &snap);
+        assert!(conclusion.suggestion.contains(
+            "检测到产品串「EWEADN 8K」对应新型号「前行者 EWEADN S9 V2 Master 鼠标」"
+        ), "{}", conclusion.suggestion);
+        assert!(conclusion.suggestion.contains("「添加设备」选该型号点「更新」"));
+        assert!(conclusion.suggestion.contains("删除后重新添加"));
+        assert!(conclusion.suggestion.contains("不自动修改现有配置"));
+
+        let mut untouched = conclusion.clone();
+        let before = untouched.suggestion.clone();
+        append_mismatch_guidance(&mut untouched, &discover::TargetSnapshot::default());
+        assert_eq!(untouched.suggestion, before);
     }
 }

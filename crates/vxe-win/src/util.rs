@@ -35,6 +35,59 @@ pub(crate) fn crc16_modbus(data: &[u8]) -> u16 {
     crc
 }
 
+/// 产品串乱码/不可读时回退到通用名；有可读厂商名时用「厂商 设备」。
+pub(crate) fn clean_device_label(text: &str, fallback: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || is_garbled(trimmed) {
+        return fallback.to_string();
+    }
+    trimmed.to_string()
+}
+
+pub(crate) fn is_garbled(text: &str) -> bool {
+    text.contains('\u{FFFD}')
+        || text.contains("锟斤拷")
+        || text.chars().any(|ch| {
+            (ch.is_control() && !ch.is_whitespace())
+                || ('\u{E000}'..='\u{F8FF}').contains(&ch)
+        })
+}
+
+/// 通用 HID/PnP 占位名（本地化与英文），不能作为设备显示名。
+pub(crate) fn is_generic_device_name(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    [
+        "hid-compliant",
+        "hid compliant",
+        "符合 hid",
+        "usb input device",
+        "usb 输入设备",
+        "usb composite",
+        "usb 复合",
+        "composite device",
+        "复合设备",
+        "vendor-defined device",
+        "供应商定义设备",
+        "system controller",
+        "系统控制器",
+        "usb root hub",
+        "usb 根集线器",
+        "generic usb hub",
+        "通用 usb 集线器",
+        "unknown usb device",
+        "未知 usb 设备",
+        "hid 键盘",
+        "hid 鼠标",
+        "hid keyboard",
+        "hid mouse",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// 从设备接口路径里的 `vid_xxxx` / `pid_xxxx` 取大写 `(VID, PID)`。
 pub(crate) fn ids_of(path: &str) -> Option<(String, String)> {
     let lower = path.to_ascii_lowercase();

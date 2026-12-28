@@ -5,7 +5,7 @@
 //!
 //! Both cards follow the original v3.3.0 design exactly:
 //! - preview: `PopupHeader` / `PopupRow` / `PopupFooter`
-//!   (49.5 header, 102 hero with an 81.75 ring, 25.5 section, 54 px rows with
+//!   (44 header, 68 hero with a 52 ring, 20 section, 54 px rows with
 //!   6 px gaps, optional "more" line, 33 px footer, 12 px bottom padding);
 //! - hover: `TipRow` (8.5 arrow, 32.3 header,
 //!   42.5 rows, 3.825 bar).
@@ -41,17 +41,19 @@ use vxe_ui::{Theme, Tokens};
 use crate::shell::shared_wallpaper;
 use crate::state::{AppAction, AppState, MainPage};
 use crate::views::main::gradient_bg;
-use crate::views::minimal_style::{band_color, device_icon_of, is_low, pal, status_visual, Pal};
+use crate::views::minimal_style::{
+    band_color, device_band_color, device_icon_of, is_low, pal, status_visual, Pal,
+};
 use crate::views::window_motion;
 
-pub const POPUP_MAX_ROWS: usize = 3;
+pub const POPUP_MAX_ROWS: usize = 4;
 pub const TOOLTIP_MAX_ROWS: usize = 6;
 
 const POPUP_RADIUS: f32 = 20.0;
 const POPUP_PAD_X: f32 = 18.0;
-const POPUP_HEADER_H: f32 = 49.5;
-const POPUP_HERO_H: f32 = 102.0;
-const POPUP_SECTION_H: f32 = 25.5;
+const POPUP_HEADER_H: f32 = 44.0;
+const POPUP_HERO_H: f32 = 68.0;
+const POPUP_SECTION_H: f32 = 20.0;
 const POPUP_ROW_H: f32 = 54.0;
 const POPUP_ROW_GAP: f32 = 6.0;
 const POPUP_EMPTY_H: f32 = 72.0;
@@ -77,7 +79,6 @@ pub enum PanelMode {
 /// Settings the two cards read from the store.
 #[derive(Clone)]
 struct PanelSettings {
-    display: logic::DeviceDisplay,
     band_colors: logic::BandColors,
     good: i32,
     warn: i32,
@@ -85,16 +86,9 @@ struct PanelSettings {
 }
 
 impl PanelSettings {
-    fn from_state(app: &AppState, key: &str) -> Self {
-        let display = app
-            .store
-            .get(key)
-            .and_then(Value::as_str)
-            .and_then(logic::DeviceDisplay::from_str)
-            .unwrap_or_default();
+    fn from_state(app: &AppState) -> Self {
         let band_colors = band_colors_from(app.store.get("band_colors").and_then(Value::as_object));
         Self {
-            display,
             band_colors,
             good: app.store.good_level(),
             warn: app.store.warn_level(),
@@ -218,10 +212,6 @@ impl PanelView {
     fn render_minimal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (theme_id, settings, statuses, last_refresh, refresh_started, base_metrics, surface, mode) = {
             let app = self.state.read(cx);
-            let key = match self.mode {
-                PanelMode::Preview => "display_popup",
-                PanelMode::Hover => "display_tip",
-            };
             let base_metrics = match self.mode {
                 PanelMode::Preview => {
                     Metrics::surface(SurfaceId::Popup, app.store.popup_scale() as f32)
@@ -236,7 +226,7 @@ impl PanelView {
             };
             (
                 app.theme,
-                PanelSettings::from_state(app, key),
+                PanelSettings::from_state(app),
                 app.statuses.clone(),
                 app.last_refresh.clone(),
                 app.refresh_started,
@@ -371,7 +361,7 @@ fn minimal_preview_card(
     spin_active: bool,
     spin_deg: f32,
 ) -> Div {
-    let shown = popup_statuses(statuses, settings.display);
+    let shown = connected_first(statuses.to_vec());
     let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
     let more = shown.len().saturating_sub(visible.len());
     let summary = summary_figures(statuses);
@@ -420,13 +410,21 @@ fn minimal_preview_card(
         let count = visible.len();
         for (index, status) in visible.iter().enumerate() {
             let level = level_of_status(status);
-            let band = band_color(level, settings.good, settings.warn, pal);
+            let device_colors = band_colors_from(Some(&status.colors));
+            let band = device_band_color(
+                level,
+                settings.good,
+                settings.warn,
+                &settings.band_colors,
+                &device_colors,
+                pal,
+            );
             let low = is_low(level, settings.good, settings.warn);
             let (_, _, charging) = status_visual(status, pal);
             let name = if status.label.is_empty() {
                 status.id.clone()
             } else {
-                status.label.clone()
+                logic::display_label(&status.label)
             };
             let fill = level.map_or(0.0, |value| (value / 100.0).clamp(0.0, 1.0));
             let pct = level.map_or_else(
@@ -448,7 +446,7 @@ fn minimal_preview_card(
                     pct,
                     14.5,
                     FontWeight::BOLD,
-                    if low { pal.low } else { pal.ink },
+                    if low { band } else { pal.ink },
                     metrics,
                 ))
                 .when_some(level, |el, _| {
@@ -525,8 +523,8 @@ fn minimal_preview_card(
     div()
         .relative()
         .size_full()
-        .p(px(metrics.s(16.0)))
-        .pb(px(metrics.s(14.0)))
+        .p(px(metrics.s(12.0)))
+        .pb(px(metrics.s(10.0)))
         .rounded(px(metrics.s(14.0)))
         .bg(pal.surface)
         .border_1()
@@ -587,8 +585,8 @@ fn minimal_preview_card(
                 .flex()
                 .items_end()
                 .justify_between()
-                .pt(px(metrics.s(10.0)))
-                .pb(px(metrics.s(14.0)))
+                .pt(px(metrics.s(6.0)))
+                .pb(px(metrics.s(8.0)))
                 .border_b_1()
                 .border_color(pal.line)
                 .child(
@@ -604,13 +602,13 @@ fn minimal_preview_card(
                         ))
                         .child(
                             div()
-                                .mt(px(metrics.s(6.0)))
+                                .mt(px(metrics.s(3.0)))
                                 .flex()
                                 .items_baseline()
                                 .gap(px(metrics.s(2.0)))
                                 .child(min_num(
                                     format!("{avg}"),
-                                    36.0,
+                                    32.0,
                                     FontWeight::BOLD,
                                     pal.ink,
                                     metrics,
@@ -625,7 +623,7 @@ fn minimal_preview_card(
                         )
                         .child(
                             div()
-                                .mt(px(metrics.s(12.0)))
+                                .mt(px(metrics.s(6.0)))
                                 .w(px(metrics.s(168.0)))
                                 .h(px(metrics.s(4.0)))
                                 .rounded(px(metrics.s(2.0)))
@@ -678,8 +676,8 @@ fn minimal_preview_card(
         .child(
             div()
                 .flex_none()
-                .mt(px(metrics.s(14.0)))
-                .mb(px(metrics.s(4.0)))
+                .mt(px(metrics.s(8.0)))
+                .mb(px(metrics.s(2.0)))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -775,7 +773,7 @@ fn minimal_hover_card(
     pal: Pal,
     metrics: Metrics,
 ) -> Div {
-    let shown = popup_statuses(statuses, settings.display);
+    let shown = hover_statuses(statuses);
     let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
     let mut body = div()
         .size_full()
@@ -812,7 +810,7 @@ fn minimal_hover_card(
                 .flex()
                 .items_center()
                 .child(min_txt(
-                    "还没有添加设备",
+                    hover_empty_text(statuses),
                     11.5,
                     FontWeight::NORMAL,
                     pal.ink3,
@@ -822,13 +820,21 @@ fn minimal_hover_card(
     }
     for status in visible {
         let level = level_of_status(status);
-        let band = band_color(level, settings.good, settings.warn, pal);
+        let device_colors = band_colors_from(Some(&status.colors));
+        let band = device_band_color(
+            level,
+            settings.good,
+            settings.warn,
+            &settings.band_colors,
+            &device_colors,
+            pal,
+        );
         let low = is_low(level, settings.good, settings.warn);
         let (_, label, charging) = status_visual(status, pal);
         let name = if status.label.is_empty() {
             status.id.clone()
         } else {
-            status.label.clone()
+            logic::display_label(&status.label)
         };
         let fill = level.map_or(0.0, |value| (value / 100.0).clamp(0.0, 1.0));
         let pct = level.map_or_else(
@@ -843,7 +849,7 @@ fn minimal_hover_card(
             pct,
             12.0,
             FontWeight::BOLD,
-            if low { pal.low } else { pal.ink },
+            if low { band } else { pal.ink },
             metrics,
         ));
         body = body.child(
@@ -910,15 +916,11 @@ impl Render for PanelView {
             refresh_finish_age,
         ) = {
             let app = self.state.read(cx);
-            let key = match self.mode {
-                PanelMode::Preview => "display_popup",
-                PanelMode::Hover => "display_tip",
-            };
             let (refreshing, refresh_age, refresh_finish_age) =
                 app.refresh_clock(Instant::now());
             (
                 Theme::from_id(app.theme),
-                PanelSettings::from_state(app, key),
+                PanelSettings::from_state(app),
                 app.statuses.clone(),
                 app.refresh_started,
                 match self.mode {
@@ -1016,7 +1018,13 @@ impl Render for PanelView {
                 PanelMode::Preview => {
                     let origin = popup_refresh_origin(self.refresh_bounds.get(), window_size, metrics);
                     let ripple = ripple_image.map(|image| {
-                        veil::ripple_layer(origin, metrics.zoom, refresh_fx.rings, image)
+                        veil::ripple_layer(
+                            origin,
+                            metrics.zoom,
+                            refresh_fx.rings,
+                            image,
+                            metrics.s(POPUP_RADIUS),
+                        )
                     });
                     preview_root(
                         texture,
@@ -1046,7 +1054,13 @@ impl Render for PanelView {
                     let origin = hover_refresh_origin(window_size, metrics);
                     let ripple = ripple_image.map(|image| {
                         let local = (origin.0, origin.1 - metrics.s(TOOLTIP_TOP));
-                        veil::ripple_layer(local, metrics.zoom, refresh_fx.rings, image)
+                        veil::ripple_layer(
+                            local,
+                            metrics.zoom,
+                            refresh_fx.rings,
+                            image,
+                            metrics.s(TOOLTIP_CARD_RADIUS),
+                        )
                     });
                     hover_root(
                         texture,
@@ -1235,7 +1249,7 @@ fn preview_card(
     refresh_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     bump_w: f32,
 ) -> impl IntoElement {
-    let shown = popup_statuses(statuses, settings.display);
+    let shown = connected_first(statuses.to_vec());
     let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
     let more = shown.len().saturating_sub(visible.len());
     let summary = summary_figures(statuses);
@@ -1349,7 +1363,7 @@ fn preview_card(
         .flex()
         .flex_col()
         .pb(px(metrics.s(POPUP_BOTTOM)))
-        // Header: 49.5 with a 13.5 title, 9.75 meta and two 33 px ghost buttons.
+        // Header: 44 with an 18 px title and two 33 px ghost buttons.
         .child(
             div()
                 .relative()
@@ -1359,23 +1373,21 @@ fn preview_card(
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(12.0)))
+                        .top(px(metrics.s(9.0)))
                         .left_0()
+                        .h(px(metrics.s(33.0)))
+                        .flex()
+                        .items_center()
                         .child(txt(
                             "VXE",
-                            TextSpec::new(FONT_BODY, 13.5, FontWeight::MEDIUM).scaled(metrics),
+                            TextSpec::new(FONT_BODY, 18.0, FontWeight::MEDIUM).scaled(metrics),
                             ink,
-                        ))
-                        .child(div().mt(px(metrics.s(6.0))).child(txt(
-                            "无线设备概览",
-                            TextSpec::new(FONT_BODY, 9.75, FontWeight::NORMAL).scaled(metrics),
-                            ink3,
-                        ))),
+                        )),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(8.25)))
+                        .top(px(metrics.s(9.0)))
                         .right_0()
                         .flex()
                         .items_center()
@@ -1424,7 +1436,7 @@ fn preview_card(
                         )),
                 ),
         )
-        // Hero: 102 px, ring at (13.5, 19.5), readout at x 110.25, stats at 217.5.
+        // Hero: 68 px（压缩自 102），ring at (12, 8) 52 px，readout 在 x 78，stats 右对齐容器右缘。
         .child(
             div()
                 .relative()
@@ -1434,9 +1446,9 @@ fn preview_card(
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(19.5)))
-                        .left(px(metrics.s(13.5)))
-                        .size(px(metrics.s(81.75)))
+                        .top(px(metrics.s(8.0)))
+                        .left(px(metrics.s(12.0)))
+                        .size(px(metrics.s(52.0)))
                         .child(ring_gauge(
                             &theme,
                             metrics,
@@ -1444,8 +1456,8 @@ fn preview_card(
                             hero_color,
                             track,
                             RingGaugeSpec {
-                                size: 81.75,
-                                thickness: 6.3,
+                                size: 52.0,
+                                thickness: 4.2,
                                 show_text: false,
                                 ..Default::default()
                             },
@@ -1462,7 +1474,7 @@ fn preview_card(
                                     metrics,
                                     tone,
                                     hero_color,
-                                    metrics.s(37.5),
+                                    metrics.s(24.0),
                                     vxe_ui::motion::orb_clock_ms(),
                                 )),
                         ),
@@ -1470,27 +1482,27 @@ fn preview_card(
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(31.5)))
-                        .left(px(metrics.s(110.25)))
+                        .top(px(metrics.s(14.0)))
+                        .left(px(metrics.s(78.0)))
                         .flex()
                         .items_baseline()
-                        .gap(px(metrics.s(3.0)))
+                        .gap(px(metrics.s(2.5)))
                         .child(txt(
                             summary.avg.to_string(),
-                            TextSpec::new(FONT_NUM, 24.0, FontWeight::MEDIUM).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 22.0, FontWeight::MEDIUM).scaled(metrics),
                             ink,
                         ))
                         .child(txt(
                             "%",
-                            TextSpec::new(FONT_NUM, 11.25, FontWeight::MEDIUM).scaled(metrics),
+                            TextSpec::new(FONT_NUM, 10.25, FontWeight::MEDIUM).scaled(metrics),
                             hero_color,
                         )),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(60.0)))
-                        .left(px(metrics.s(110.25)))
+                        .top(px(metrics.s(42.0)))
+                        .left(px(metrics.s(78.0)))
                         .whitespace_nowrap()
                         .child(txt(
                             format!("{} / {} 台设备在线", summary.online, summary.total),
@@ -1501,11 +1513,12 @@ fn preview_card(
                 .child(
                     div()
                         .absolute()
-                        .top(px(metrics.s(39.0)))
-                        .left(px(metrics.s(217.5)))
+                        .top(px(metrics.s(15.0)))
+                        .right(px(metrics.s(10.0)))
+                        .w(px(metrics.s(110.0)))
                         .flex()
                         .flex_col()
-                        .gap(px(metrics.s(12.0)))
+                        .gap(px(metrics.s(7.0)))
                         .child(hero_stat_row(
                             metrics,
                             online_dot,
@@ -1593,25 +1606,27 @@ fn hero_stat_row(
     value_color: Hsla,
 ) -> impl IntoElement {
     div()
+        .w_full()
         .flex()
         .items_center()
-        .gap(px(metrics.s(4.5)))
+        .gap(px(metrics.s(5.0)))
         .child(
             div()
                 .flex_none()
-                .w(px(metrics.s(5.0)))
+                .w(px(metrics.s(6.0)))
                 .flex()
                 .items_center()
-                .child(div().size(px(metrics.s(3.75))).rounded_full().bg(dot)),
+                .child(div().size(px(metrics.s(4.5))).rounded_full().bg(dot)),
         )
-        .child(div().flex_none().w(px(metrics.s(58.0))).child(txt(
+        .child(txt(
             label,
-            TextSpec::new(FONT_BODY, 11.25, FontWeight::NORMAL).scaled(metrics),
+            TextSpec::new(FONT_BODY, 12.75, FontWeight::NORMAL).scaled(metrics),
             label_color,
-        )))
+        ))
+        .child(div().flex_1())
         .child(txt(
             value,
-            TextSpec::new(FONT_NUM, 11.25, FontWeight::MEDIUM).scaled(metrics),
+            TextSpec::new(FONT_NUM, 13.5, FontWeight::MEDIUM).scaled(metrics),
             value_color,
         ))
 }
@@ -1633,7 +1648,7 @@ fn preview_row(
     let name = if status.label.is_empty() {
         status.id.clone()
     } else {
-        status.label.clone()
+        logic::display_label(&status.label)
     };
     let device_colors = band_colors_from(Some(&status.colors));
     let key = logic::level_color(
@@ -1751,7 +1766,7 @@ fn preview_row(
                 .when(charging, |el| {
                     el.child(line_icon(
                         LineIconName::Bolt,
-                        metrics.s(8.25),
+                        metrics.s(10.5),
                         tokens.color("good"),
                     ))
                 })
@@ -1776,7 +1791,7 @@ fn hover_card(
     marquee: &MarqueeActivity,
     bump_w: f32,
 ) -> impl IntoElement {
-    let shown = popup_statuses(statuses, settings.display);
+    let shown = hover_statuses(statuses);
     let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
     let ink3: Hsla = tokens.ink3().into();
     let sync_text = match settings.last_refresh.as_deref() {
@@ -1822,7 +1837,7 @@ fn hover_card(
                 .flex()
                 .items_center()
                 .child(txt(
-                    "还没有添加设备",
+                    hover_empty_text(statuses),
                     TextSpec::new(FONT_BODY, 11.05, FontWeight::NORMAL).scaled(metrics),
                     ink3,
                 )),
@@ -1846,7 +1861,7 @@ fn hover_row(
     let name = if status.label.is_empty() {
         status.id.clone()
     } else {
-        status.label.clone()
+        logic::display_label(&status.label)
     };
     let device_colors = band_colors_from(Some(&status.colors));
     let key = logic::level_color(
@@ -1895,7 +1910,7 @@ fn hover_row(
                         name,
                         TextSpec::new(FONT_BODY, 11.05, FontWeight::MEDIUM).scaled(metrics),
                         ink,
-                        px(metrics.s(127.5)),
+                        px(metrics.s(110.0)),
                         1.25,
                         marquee,
                     ),
@@ -2020,30 +2035,13 @@ fn txt(text: impl Into<SharedString>, spec: TextSpec, color: impl Into<Hsla>) ->
 }
 
 pub(crate) fn band_colors_from(map: Option<&Map<String, Value>>) -> logic::BandColors {
-    let mut colors = logic::BandColors::default();
-    let Some(map) = map else {
-        return colors;
-    };
-    for (key, band) in [
-        ("good", logic::BatteryBand::Good),
-        ("mid", logic::BatteryBand::Mid),
-        ("low", logic::BatteryBand::Low),
-    ] {
-        if let Some(color) = map
-            .get(key)
-            .and_then(Value::as_str)
-            .and_then(logic::ColorKey::from_str)
-        {
-            colors = colors.with(band, color);
-        }
-    }
-    colors
+    vxe_core::config::band_colors_from_value(map)
 }
 
 fn to_logic(status: &DeviceStatus) -> logic::DeviceStatus {
     logic::DeviceStatus {
         id: status.id.clone(),
-        label: status.label.clone(),
+        label: logic::display_label(&status.label),
         state: Some(match status.state {
             BatteryState::Ok => logic::BatteryState::Ok,
             BatteryState::Sleep => logic::BatteryState::Sleep,
@@ -2059,15 +2057,34 @@ fn to_logic(status: &DeviceStatus) -> logic::DeviceStatus {
     }
 }
 
-fn popup_statuses(statuses: &[DeviceStatus], display: logic::DeviceDisplay) -> Vec<DeviceStatus> {
-    if display.includes_absent() {
-        return statuses.to_vec();
-    }
+/// 点击面板：已连接（Ok）排最前，其余排在后面，未连接（Absent）最后。
+fn connected_first(mut statuses: Vec<DeviceStatus>) -> Vec<DeviceStatus> {
+    statuses.sort_by_key(|status| match status.state {
+        BatteryState::Ok => 0u8,
+        BatteryState::Sleep => 1u8,
+        BatteryState::Error => 2u8,
+        BatteryState::Absent => 3u8,
+    });
     statuses
-        .iter()
-        .filter(|status| logic::is_device_present(Some(&to_logic(status))))
-        .cloned()
-        .collect()
+}
+
+/// 悬停面板：隐去未连接条目，其余按 connected_first 排序。
+fn hover_statuses(statuses: &[DeviceStatus]) -> Vec<DeviceStatus> {
+    connected_first(
+        statuses
+            .iter()
+            .filter(|status| logic::is_device_present(Some(&to_logic(status))))
+            .cloned()
+            .collect(),
+    )
+}
+
+fn hover_empty_text(statuses: &[DeviceStatus]) -> &'static str {
+    if statuses.is_empty() {
+        "还没有添加设备"
+    } else {
+        "没有已连接的设备"
+    }
 }
 
 struct Summary {
@@ -2130,15 +2147,21 @@ fn state_color(tokens: &'static Tokens, status: &DeviceStatus) -> Hsla {
 }
 
 fn state_label(status: &DeviceStatus) -> &'static str {
-    logic::state_text(
-        Some(match status.state {
-            BatteryState::Ok => logic::BatteryState::Ok,
-            BatteryState::Sleep => logic::BatteryState::Sleep,
-            BatteryState::Absent => logic::BatteryState::Absent,
-            BatteryState::Error => logic::BatteryState::Error,
-        }),
-        status.charging,
-    )
+    match status.state {
+        BatteryState::Ok => crate::views::minimal_style::connection_label(status),
+        BatteryState::Sleep if status.charging => {
+            crate::views::minimal_style::connection_label(status)
+        }
+        _ => logic::state_text(
+            Some(match status.state {
+                BatteryState::Ok => logic::BatteryState::Ok,
+                BatteryState::Sleep => logic::BatteryState::Sleep,
+                BatteryState::Absent => logic::BatteryState::Absent,
+                BatteryState::Error => logic::BatteryState::Error,
+            }),
+            status.charging,
+        ),
+    }
 }
 
 fn level_text(level: Option<f64>) -> String {
@@ -2197,7 +2220,7 @@ mod tests {
 
     #[test]
     fn rows_clamp_per_mode() {
-        assert_eq!(clamp_rows(PanelMode::Preview, 99), 3);
+        assert_eq!(clamp_rows(PanelMode::Preview, 99), 4);
         assert_eq!(clamp_rows(PanelMode::Hover, 0), 1);
         assert_eq!(clamp_rows(PanelMode::Hover, 99), 6);
     }
@@ -2236,16 +2259,82 @@ mod tests {
     }
 
     #[test]
-    fn connected_display_hides_absent() {
+    fn preview_sorts_all_and_hover_hides_absent() {
         let list = vec![
+            status(0, BatteryState::Absent),
+            status(80, BatteryState::Ok),
+            status(40, BatteryState::Sleep),
+        ];
+        let preview = connected_first(list.clone());
+        assert_eq!(preview[0].state, BatteryState::Ok);
+        assert_eq!(preview[1].state, BatteryState::Sleep);
+        assert_eq!(preview[2].state, BatteryState::Absent);
+        let hover = hover_statuses(&list);
+        assert_eq!(hover.len(), 2);
+        assert_eq!(hover[0].state, BatteryState::Ok);
+        assert_eq!(hover[1].state, BatteryState::Sleep);
+    }
+
+    #[test]
+    fn connected_first_orders_states_stably() {
+        let mut list = vec![
+            status(0, BatteryState::Absent),
+            status(50, BatteryState::Error),
+            status(60, BatteryState::Sleep),
+            status(80, BatteryState::Ok),
+            status(70, BatteryState::Ok),
+        ];
+        list[3].label = "前".into();
+        list[4].label = "后".into();
+        let sorted = connected_first(list);
+        let states: Vec<BatteryState> = sorted.iter().map(|item| item.state).collect();
+        assert_eq!(
+            states,
+            vec![
+                BatteryState::Ok,
+                BatteryState::Ok,
+                BatteryState::Sleep,
+                BatteryState::Error,
+                BatteryState::Absent
+            ]
+        );
+        assert_eq!(sorted[0].label, "前");
+        assert_eq!(sorted[1].label, "后");
+    }
+
+    #[test]
+    fn hover_statuses_hides_absent_and_distinguishes_empty_text() {
+        let all = vec![
             status(80, BatteryState::Ok),
             status(0, BatteryState::Absent),
             status(50, BatteryState::Error),
         ];
-        assert_eq!(popup_statuses(&list, logic::DeviceDisplay::All).len(), 3);
-        assert_eq!(
-            popup_statuses(&list, logic::DeviceDisplay::Connected).len(),
-            2
-        );
+        let shown = hover_statuses(&all);
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|item| item.state != BatteryState::Absent));
+        assert_eq!(hover_empty_text(&[]), "还没有添加设备");
+        assert_eq!(hover_empty_text(&all), "没有已连接的设备");
+    }
+
+    #[test]
+    fn state_label_uses_actual_connection_link() {
+        let mut ok = status(80, BatteryState::Ok);
+        ok.link = "有线".into();
+        assert_eq!(state_label(&ok), "有线已连接");
+        ok.link = "2.4G".into();
+        assert_eq!(state_label(&ok), "2.4G已连接");
+        ok.link = "蓝牙".into();
+        assert_eq!(state_label(&ok), "蓝牙已连接");
+        ok.link = "手柄".into();
+        assert_eq!(state_label(&ok), "无线已连接");
+
+        let mut sleeping = status(60, BatteryState::Sleep);
+        sleeping.link = "有线".into();
+        assert_eq!(state_label(&sleeping), "休眠");
+        sleeping.charging = true;
+        assert_eq!(state_label(&sleeping), "有线已连接");
+
+        assert_eq!(state_label(&status(0, BatteryState::Absent)), "未连接");
+        assert_eq!(state_label(&status(0, BatteryState::Error)), "读取失败");
     }
 }
