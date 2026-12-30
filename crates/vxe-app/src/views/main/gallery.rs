@@ -5,13 +5,14 @@ mod rotate;
 
 use super::{
     BatteryStatus, FONT_BODY, LineIconName, MainView, Metrics, Snapshot, TextSpec, Theme, ThemeId,
-    band_tone_rgba, card_display, card_icon, now_ms, page_height_design, photo_band_rgba,
+    band_tone_rgba, bump_lift, card_display, card_icon, now_ms, page_height_design, photo_band_rgba,
     render_texture, statuses_for_display, summary_content_width, text_el, visible_ids,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Easing, Entity, FontWeight, Hsla, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Task, TimedTransformation, Transformation, Window, canvas, div, px, radians, svg,
+    AnyElement, Context, Easing, Entity, FontWeight, Hsla, LineCap, LineJoin, MouseButton,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions, Task, TimedTransformation,
+    Transformation, Window, canvas, div, px, radians, svg,
 };
 use image::RgbaImage;
 use motion::{Motion, Pose, slots};
@@ -23,6 +24,7 @@ use std::{
     time::Duration,
 };
 use vxe_core::ui_logic as logic;
+use vxe_ui::veil::RefreshFx;
 
 /// `Send` snapshot of one card's render inputs, for background theme pre-baking.
 pub(super) struct BakeCard {
@@ -95,6 +97,144 @@ fn ripple_ring_animation(
         .with_start_delay(Duration::from_millis(delay_ms.max(0.0) as u64))
 }
 
+fn paint_card_ring(
+    window: &mut Window,
+    center: gpui::Point<gpui::Pixels>,
+    angle_deg: f32,
+    scale: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    thickness: f32,
+    color: Hsla,
+) {
+    let line = thickness * scale;
+    if !line.is_finite() || line <= 0.0 {
+        return;
+    }
+    let radius = radius.min(width * 0.5).min(height * 0.5).max(0.01);
+    let half_w = width * 0.5;
+    let half_h = height * 0.5;
+    let k = radius * 0.552_284_8;
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    let map = |x: f32, y: f32| {
+        gpui::point(
+            center.x + px((x * cos - y * sin) * scale),
+            center.y + px((x * sin + y * cos) * scale),
+        )
+    };
+    let mut builder = PathBuilder::stroke(px(line)).with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: line,
+        line_cap: LineCap::Butt,
+        line_join: LineJoin::Round,
+        miter_limit: 4.0,
+    }));
+    builder.move_to(map(-half_w + radius, -half_h));
+    builder.line_to(map(half_w - radius, -half_h));
+    builder.cubic_bezier_to(
+        map(half_w, -half_h + radius),
+        map(half_w - radius + k, -half_h),
+        map(half_w, -half_h + radius - k),
+    );
+    builder.line_to(map(half_w, half_h - radius));
+    builder.cubic_bezier_to(
+        map(half_w - radius, half_h),
+        map(half_w, half_h - radius + k),
+        map(half_w - radius + k, half_h),
+    );
+    builder.line_to(map(-half_w + radius, half_h));
+    builder.cubic_bezier_to(
+        map(-half_w, half_h - radius),
+        map(-half_w + radius - k, half_h),
+        map(-half_w, half_h - radius + k),
+    );
+    builder.line_to(map(-half_w, -half_h + radius));
+    builder.cubic_bezier_to(
+        map(-half_w + radius, -half_h),
+        map(-half_w, -half_h + radius - k),
+        map(-half_w + radius - k, -half_h),
+    );
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_card_refresh(
+    window: &mut Window,
+    origin: gpui::Point<gpui::Pixels>,
+    pose: Pose,
+    m: Metrics,
+    fx: RefreshFx,
+) {
+    if fx.glow <= 0.001 && fx.pulse.is_none() {
+        return;
+    }
+    let scale = m.zoom * pose.scale;
+    if scale <= 0.0 {
+        return;
+    }
+    let center = origin + gpui::point(px(m.s(408.0 + pose.x)), px(m.s(pose.y)));
+    if fx.glow > 0.001 {
+        let halo = Hsla::from(gpui::Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.45 * fx.glow,
+        });
+        paint_card_ring(
+            window,
+            center,
+            pose.angle,
+            scale,
+            card::W + 1.5,
+            card::H + 1.5,
+            card::RADIUS + 0.75,
+            1.5,
+            halo,
+        );
+        let border = Hsla::from(gpui::Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.85 * fx.glow,
+        });
+        paint_card_ring(
+            window,
+            center,
+            pose.angle,
+            scale,
+            card::W - 1.0,
+            card::H - 1.0,
+            card::RADIUS - 0.5,
+            1.0,
+            border,
+        );
+    }
+    if let Some((spread, alpha)) = fx.pulse
+        && spread > 0.05
+        && alpha > 0.001
+    {
+        let halo = Hsla::from(gpui::Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: alpha,
+        });
+        paint_card_ring(
+            window,
+            center,
+            pose.angle,
+            scale,
+            card::W + spread,
+            card::H + spread,
+            card::RADIUS + spread * 0.5,
+            spread,
+            halo,
+        );
+    }
+}
+
 /// Assemble the painted layers of one card (shared by live render and pre-bake).
 fn build_layers(images: card::Layers, density: f32) -> TileSet {
     let mut layers = Vec::with_capacity(4);
@@ -162,6 +302,8 @@ pub(super) struct Gallery {
     tiles: HashMap<usize, Rc<TileSet>>,
     stamp: Option<(ThemeId, u64, u32)>,
     readings: Vec<Reading>,
+    readings_key: Option<ReadingsKey>,
+    ids_key: Option<(u64, String)>,
     density: f32,
     direction: i32,
     notice: Option<(i32, f64)>,
@@ -180,6 +322,8 @@ impl Default for Gallery {
             tiles: HashMap::new(),
             stamp: None,
             readings: Vec::new(),
+            readings_key: None,
+            ids_key: None,
             density: 0.,
             direction: -1,
             notice: None,
@@ -187,6 +331,46 @@ impl Default for Gallery {
             reduced: false,
         }
     }
+}
+
+#[derive(PartialEq)]
+struct ReadingsKey {
+    statuses_revision: u64,
+    revision: u64,
+    theme: ThemeId,
+    good: i32,
+    warn: i32,
+    display_summary: String,
+    photo_cards: usize,
+    /// 卡片图片异步加载完成后 source 指针会变化，需纳入读数缓存键。
+    media_fingerprint: u64,
+}
+
+fn media_fingerprint(snap: &Snapshot) -> u64 {
+    let Some(cards) = snap.photo_cards.as_ref() else {
+        return 0;
+    };
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (id, card) in cards.iter() {
+        let ptr = card
+            .media
+            .as_ref()
+            .and_then(|media| {
+                media
+                    .source
+                    .borrow()
+                    .as_ref()
+                    .map(|source| std::sync::Arc::as_ptr(source) as usize)
+            })
+            .unwrap_or(0);
+        for byte in id.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= ptr as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 #[derive(PartialEq)]
@@ -323,22 +507,29 @@ impl Gallery {
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) {
-        let ids = visible_ids(&snap.statuses, &snap.display_summary);
-        let n = ids.len();
-        if ids != self.ids {
-            let old = self.ids.get(
-                (self.motion.pos.round() as isize).rem_euclid(self.ids.len().max(1) as isize)
-                    as usize,
-            );
-            let paused = self.motion.paused && n >= 4;
-            self.motion = Motion::default();
-            self.motion.paused = paused;
-            self.motion.pos = ids.iter().position(|id| Some(id) == old).unwrap_or(0) as f32;
-            self.timer = None;
-            self.ids = ids;
-            self.hover = None;
-            self.clear(window);
+        let ids_key_changed = self.ids_key.as_ref().is_none_or(|(rev, display)| {
+            *rev != snap.statuses_revision || display != &snap.display_summary
+        });
+        if ids_key_changed {
+            let ids = visible_ids(&snap.statuses, &snap.display_summary);
+            self.ids_key = Some((snap.statuses_revision, snap.display_summary.clone()));
+            if ids != self.ids {
+                let old = self.ids.get(
+                    (self.motion.pos.round() as isize)
+                        .rem_euclid(self.ids.len().max(1) as isize)
+                        as usize,
+                );
+                let paused = self.motion.paused && ids.len() >= 4;
+                self.motion = Motion::default();
+                self.motion.paused = paused;
+                self.motion.pos = ids.iter().position(|id| Some(id) == old).unwrap_or(0) as f32;
+                self.timer = None;
+                self.ids = ids;
+                self.hover = None;
+                self.clear(window);
+            }
         }
+        let n = self.ids.len();
         self.active = true;
         let density =
             (Metrics::main(snap.ui_scale).zoom * window.scale_factor() * 1.5).clamp(1.25, 2.5);
@@ -358,36 +549,63 @@ impl Gallery {
             }
         }
         let tokens = super::theme_static(snap.theme).tokens();
-        let readings: Vec<_> = snap
-            .statuses
-            .iter()
-            .filter(|s| super::is_shown(s, &snap.display_summary))
-            .map(|s| {
-                let source = snap
-                    .photo_cards
-                    .as_ref()
-                    .and_then(|c| c.get(&s.id))
-                    .and_then(|c| c.media.as_ref())
-                    .and_then(|m| m.source.borrow().as_ref().map(std::sync::Arc::as_ptr));
-                let fields = card_display(s, snap.good, snap.warn);
-                Reading {
-                    source,
-                    level: fields.level,
-                    chip: fields.chip.text,
-                    color: photo_band_rgba(fields.level, s, snap, tokens),
-                    low: fields.low,
-                    link: fields.link,
-                }
-            })
-            .collect();
-        self.tiles.retain(|index, tile| {
-            if self.readings.get(*index) == readings.get(*index) {
-                return true;
-            }
-            drop_layers(&tile.layers, window);
-            false
+        let photo_cards = snap
+            .photo_cards
+            .as_ref()
+            .map_or(0, |cards| std::rc::Rc::as_ptr(cards) as usize);
+        let media_fingerprint = media_fingerprint(snap);
+        let readings_changed = self.readings_key.as_ref().is_none_or(|key| {
+            key.statuses_revision != snap.statuses_revision
+                || key.revision != revision
+                || key.theme != snap.theme
+                || key.good != snap.good
+                || key.warn != snap.warn
+                || key.display_summary != snap.display_summary
+                || key.photo_cards != photo_cards
+                || key.media_fingerprint != media_fingerprint
         });
-        self.readings = readings;
+        if readings_changed {
+            let readings: Vec<_> = snap
+                .statuses
+                .iter()
+                .filter(|s| super::is_shown(s, &snap.display_summary))
+                .map(|s| {
+                    let source = snap
+                        .photo_cards
+                        .as_ref()
+                        .and_then(|c| c.get(&s.id))
+                        .and_then(|c| c.media.as_ref())
+                        .and_then(|m| m.source.borrow().as_ref().map(std::sync::Arc::as_ptr));
+                    let fields = card_display(s, snap.good, snap.warn);
+                    Reading {
+                        source,
+                        level: fields.level,
+                        chip: fields.chip.text,
+                        color: photo_band_rgba(fields.level, s, snap, tokens),
+                        low: fields.low,
+                        link: fields.link,
+                    }
+                })
+                .collect();
+            self.tiles.retain(|index, tile| {
+                if self.readings.get(*index) == readings.get(*index) {
+                    return true;
+                }
+                drop_layers(&tile.layers, window);
+                false
+            });
+            self.readings = readings;
+            self.readings_key = Some(ReadingsKey {
+                statuses_revision: snap.statuses_revision,
+                revision,
+                theme: snap.theme,
+                good: snap.good,
+                warn: snap.warn,
+                display_summary: snap.display_summary.clone(),
+                photo_cards,
+                media_fingerprint,
+            });
+        }
         self.reduced = reduced;
         if reduced && self.motion.moving() {
             self.motion.settle(n);
@@ -430,6 +648,9 @@ impl Gallery {
         m: Metrics,
     ) -> AnyElement {
         let density = self.density.max(1.);
+        let mut pose = pose;
+        pose.y += bump_lift(snap.refresh_fx.bump_weight());
+        let refresh_fx = snap.refresh_fx;
         let tile = self
             .tiles
             .entry(pose.index)
@@ -455,6 +676,7 @@ impl Gallery {
                         for layer in layers.layers.iter() {
                             layer.paint(pose, bounds.origin, m, window);
                         }
+                        paint_card_refresh(window, bounds.origin, pose, m, refresh_fx);
                     },
                 )
                 .size_full(),

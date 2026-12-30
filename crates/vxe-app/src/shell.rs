@@ -299,10 +299,16 @@ pub struct Shell {
     last_window_gone: Option<Instant>,
     /// Last tray icon key + tooltip applied, so unchanged refreshes skip GDI.
     tray_key: RefCell<Option<(TrayKey, String)>>,
+    /// 上次托盘命令失败记录：key + tooltip + 下次重试时刻 + 连续失败次数。
+    tray_retry: RefCell<Option<(TrayKey, String, Instant, u32)>>,
     /// Notification-area icon visibility currently applied to the tray thread.
     tray_visible: Cell<bool>,
     /// Last taskbar effect key + visibility pushed to the overlay.
     taskbar_key: RefCell<Option<(TaskbarEffectKey, bool)>>,
+    /// taskbar 效果最近一次计算的 (store revision, statuses revision)。
+    taskbar_input: Cell<Option<(u64, u64)>>,
+    taskbar_scale_checked: Cell<Option<Instant>>,
+    last_taskbar_icon_check: Option<Instant>,
     /// Pre-expansion Add window size while an Add-flow test window is open.
     diag_fit_restore: Option<(f64, f64)>,
 }
@@ -323,8 +329,12 @@ impl Shell {
             gpu_attached,
             last_window_gone: None,
             tray_key: RefCell::new(None),
+            tray_retry: RefCell::new(None),
             tray_visible: Cell::new(true),
             taskbar_key: RefCell::new(None),
+            taskbar_input: Cell::new(None),
+            taskbar_scale_checked: Cell::new(None),
+            last_taskbar_icon_check: None,
             diag_fit_restore: None,
         }
     }
@@ -362,6 +372,22 @@ impl Shell {
 
     /// Refresh the icons of all taskbar windows for the current theme and their own DPI.
     pub fn sync_taskbar_icons(&mut self, theme: ThemeId) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let theme_changed = self
+            .entries
+            .iter()
+            .any(|entry| entry.applied_icon.map(|(applied, _)| applied) != Some(theme));
+        let now = Instant::now();
+        if !theme_changed
+            && self
+                .last_taskbar_icon_check
+                .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.last_taskbar_icon_check = Some(now);
         sync_taskbar_icons(&mut self.entries, theme);
     }
 
@@ -416,14 +442,26 @@ impl Shell {
         if !visible {
             // 隐藏时清缓存，恢复显示后强制重推当前 icon/tip。
             let had_cache = self.tray_key.borrow_mut().take().is_some();
+            self.tray_retry.borrow_mut().take();
             return acted || had_cache;
         }
         let (key, tooltip) = tray_key(&state.store, &state.statuses);
+        {
+            let retry = self.tray_retry.borrow();
+            if let Some((failed_key, failed_tip, until, _)) = retry.as_ref()
+                && *failed_key == key
+                && failed_tip == &tooltip
+                && Instant::now() < *until
+            {
+                return acted;
+            }
+        }
         let (icon_changed, tip_changed) = match self.tray_key.borrow().as_ref() {
             Some((cached, cached_tip)) => (*cached != key, cached_tip != &tooltip),
             None => (true, true),
         };
         if !icon_changed && !tip_changed {
+            self.tray_retry.borrow_mut().take();
             return acted;
         }
         let icon_ok = !icon_changed || self.set_tray_icon(&key.icon());
@@ -439,9 +477,27 @@ impl Shell {
         let ok = icon_ok && tip_ok;
         if ok {
             // Only remember a successful apply; a failed NIM_MODIFY must be
-            // retried on the next refresh instead of being cached as done.
+            // retried instead of being cached as done.
             *self.tray_key.borrow_mut() = Some((key, tooltip));
+            self.tray_retry.borrow_mut().take();
             acted = true;
+        } else {
+            let failures = {
+                let retry = self.tray_retry.borrow();
+                retry
+                    .as_ref()
+                    .filter(|(failed_key, failed_tip, _, _)| {
+                        *failed_key == key && failed_tip == &tooltip
+                    })
+                    .map_or(1, |(_, _, _, count)| count.saturating_add(1))
+            };
+            let delay_ms = (500u64 << failures.min(4)).min(8_000);
+            *self.tray_retry.borrow_mut() = Some((
+                key,
+                tooltip,
+                Instant::now() + Duration::from_millis(delay_ms),
+                failures,
+            ));
         }
         ok || acted
     }
@@ -452,6 +508,19 @@ impl Shell {
         let Some(taskbar) = &self.taskbar else {
             return;
         };
+        let input_key = (state.store.revision(), state.statuses_revision);
+        let input_changed = self.taskbar_input.get() != Some(input_key);
+        let now = Instant::now();
+        let scale_due = self
+            .taskbar_scale_checked
+            .get()
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1));
+        if !input_changed && !scale_due {
+            return;
+        }
+        if scale_due {
+            self.taskbar_scale_checked.set(Some(now));
+        }
         let mode = TaskbarMode::parse(state.store.tray_taskbar_mode());
         let style = TaskbarStyle::parse(state.store.taskbar_style());
         let color = TaskbarColor::parse(state.store.taskbar_color());
@@ -487,6 +556,7 @@ impl Shell {
         };
         let signature = (key, visible);
         if self.taskbar_key.borrow().as_ref() == Some(&signature) {
+            self.taskbar_input.set(Some(input_key));
             return;
         }
         let brand = if empty {
@@ -508,6 +578,7 @@ impl Shell {
         };
         if taskbar.set_update(update) {
             *self.taskbar_key.borrow_mut() = Some(signature);
+            self.taskbar_input.set(Some(input_key));
         }
     }
 
@@ -620,9 +691,7 @@ impl Shell {
         if let Some((left, top, right, bottom)) = self.surface_rect(SurfaceId::Alert) {
             let center = ((left + right) / 2, (top + bottom) / 2);
             self.state.update(cx, |app, _| {
-                let _ = app
-                    .store
-                    .set("alert_pos", serde_json::json!([center.0, center.1]));
+                app.set_store_deferred("alert_pos", serde_json::json!([center.0, center.1]));
             });
             println!("[alert] position saved {center:?}");
         }
@@ -850,6 +919,13 @@ impl Shell {
                 && let Some(entry) = self.entries.iter().find(|e| e.id == id)
             {
                 Surface::from_raw(entry.hwnd).show(activate);
+                if let Some(key) = key
+                    && !cx.reduce_motion()
+                {
+                    let triggers = cx.default_global::<crate::fluid::Triggers>();
+                    triggers.release(id);
+                    triggers.active.insert(id, key);
+                }
                 return;
             }
             let triggers = cx.default_global::<crate::fluid::Triggers>();
@@ -1090,8 +1166,12 @@ impl Shell {
             }
             let deadline = Instant::now() + Duration::from_millis(3000);
             while !ready.get() && Instant::now() < deadline {
+                let closed = cx.update(|cx| handle.update(cx, |_, _, _| ()).is_err());
+                if closed || !surface.is_visible() {
+                    break;
+                }
                 cx.background_executor()
-                    .timer(Duration::from_millis(8))
+                    .timer(Duration::from_millis(16))
                     .await;
             }
             cx.update(|cx| {
@@ -1546,6 +1626,7 @@ impl Shell {
         if let Some(tray) = self.tray.take() {
             tray.shutdown();
         }
+        self.shutdown_taskbar();
         self.release_hotkey();
     }
 

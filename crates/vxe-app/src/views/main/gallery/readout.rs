@@ -27,7 +27,12 @@ fn detail(
     paired: bool,
 ) -> Div {
     let fields = card_display(status, snap.good, snap.warn);
-    let (brand, model) = names(status, snap);
+    let (brand, model) = snap
+        .photo_cards
+        .as_ref()
+        .and_then(|cards| cards.get(&status.id))
+        .map(|card| (card.draft.brand.clone(), card.draft.name.clone()))
+        .unwrap_or_else(|| (fields.brand.clone(), fields.model.clone()));
     let p = |v| px(m.s(v));
     let ink: Hsla = tokens.ink().into();
     let tone: Hsla = photo_band_rgba(fields.level, status, snap, tokens).into();

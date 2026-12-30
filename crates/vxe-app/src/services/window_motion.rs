@@ -116,22 +116,31 @@ pub fn start_ticker(cx: &mut App, state: &Entity<AppState>) {
                 .await;
             let active = cx.update(|cx| {
                 let (frames, active) = state.update(cx, |app, _| {
-                    let frames = app.window_motion.clone();
+                    let frames: Vec<_> = app
+                        .window_motion
+                        .iter()
+                        .filter_map(|(id, motion)| {
+                            if motion.started.is_none() {
+                                return None;
+                            }
+                            Some((
+                                *id,
+                                motion.window?,
+                                motion.kind,
+                                motion.generation,
+                                motion.flight,
+                            ))
+                        })
+                        .collect();
                     app.motion_ticker = app.prune_window_motion();
                     (frames, app.motion_ticker)
                 });
-                for (id, motion) in frames {
-                    let Some(handle) = motion.window else {
-                        continue;
-                    };
-                    if motion.started.is_none() {
-                        continue;
-                    }
-                    if let Some(flight) = motion.flight {
+                for (id, handle, kind, generation, flight) in frames {
+                    if let Some(flight) = flight {
                         use crate::state::WindowMotionKind::{Enter, Settled};
-                        if motion.kind != Enter
+                        if kind != Enter
                             || !state.read(cx).window_motion.get(&id).is_some_and(|m| {
-                                m.kind == Settled && m.generation == motion.generation
+                                m.kind == Settled && m.generation == generation
                             })
                         {
                             continue;
@@ -148,7 +157,7 @@ pub fn start_ticker(cx: &mut App, state: &Entity<AppState>) {
                                     .get(&id)
                                     .is_some_and(|m| {
                                         m.kind == crate::state::WindowMotionKind::Settled
-                                            && m.generation == motion.generation
+                                            && m.generation == generation
                                             && m.flight.is_some()
                                     });
                                 if !settled {
@@ -193,7 +202,7 @@ pub fn start_ticker(cx: &mut App, state: &Entity<AppState>) {
                                 surface.thumbnail_clip([0, 0, panel[2], panel[3]]);
                                 state_for_frame.update(cx, |app, _| {
                                     if let Some(entry) = app.window_motion.get_mut(&id)
-                                        && entry.generation == motion.generation
+                                        && entry.generation == generation
                                     {
                                         entry.flight = None;
                                     }

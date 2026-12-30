@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use vxe_core::battery::profiles::{self, Profile};
@@ -30,10 +31,10 @@ use vxe_core::battery::{
 };
 use vxe_core::config::{self, Store, band_colors_from_value};
 use vxe_core::refresh_policy::{TrayLevelSource, average_level, display_level};
-use vxe_core::tray_icon::{IconStyle, Tier, quantize, render_neutral, render_style};
+use vxe_core::tray_icon::{IconStyle, quantize, render_neutral, render_style};
 use vxe_core::ui_logic::{BandColors, band_color, band_of};
 use vxe_win::{
-    bleadv, bt, gatt, hid, hidbatt, hidpp, passive, rfcomm, serial, stdhid, wgi, xinput,
+    bleadv, bt, gatt, ghub, hid, hidbatt, hidpp, passive, rfcomm, serial, stdhid, wgi, xinput,
 };
 
 /// 非 profile 通道的一次性枚举结果。
@@ -53,6 +54,8 @@ struct ChannelLevels {
     stdhid: HashMap<String, (u8, bool)>,
     /// 罗技 HID++：路径#槽位 → 运行时读数与身份。
     hidpp: HashMap<String, hidpp::HidppDevice>,
+    /// G HUB 本地只读桥接快照（仅 HID++ 被占用时兜底）。
+    ghub: Vec<ghub::GhubDevice>,
     /// GATT 电池服务：MAC → 电量。
     gatt: HashMap<String, u8>,
     /// BLE 广播 TWS：MAC → 三路读数。
@@ -129,6 +132,12 @@ impl ChannelLevels {
         } else {
             HashMap::new()
         };
+        let ghub = if wants(hidpp::PROFILE_ID) {
+            ghub::snapshot_wait(Duration::from_millis(800))
+        } else {
+            ghub::stop();
+            Vec::new()
+        };
         // 后台常驻组件：GATT 15 秒轮询、BLE 广播事件驱动、RFCOMM 60 秒轮询，
         // 都不该放进刷新路径里现读；没有对应设备时停止轮询线程，添加页扫描时再拉起。
         let gatt = if wants(gatt::PROFILE_ID) {
@@ -168,6 +177,7 @@ impl ChannelLevels {
             hidbatt,
             stdhid,
             hidpp,
+            ghub,
             gatt,
             tws,
             rfcomm,
@@ -188,7 +198,7 @@ struct HidppReading {
 }
 
 /// 添加设备与旧配置生成的默认 HID++ 名称形态「罗技设备 N」。
-fn is_default_hidpp_label(label: &str) -> bool {
+pub(crate) fn is_default_hidpp_label(label: &str) -> bool {
     let Some(rest) = label.trim().strip_prefix("罗技设备 ") else {
         return false;
     };
@@ -223,11 +233,24 @@ impl ChannelLevels {
                 }
             }
         }
+        let link = if chosen.wired { "有线" } else { "2.4G" };
+        let native_ok = chosen.blocked.is_none() && chosen.level.is_some();
+        if !native_ok
+            && let Some(reading) = ghub::reading_for_devices(dev, Some(chosen), &self.ghub)
+        {
+            return Some(HidppReading {
+                level: Some(reading.level),
+                charging: reading.charging,
+                link,
+                name: name.or_else(|| (!reading.name.is_empty()).then_some(reading.name)),
+                blocked: None,
+            });
+        }
         if let Some(blocked) = chosen.blocked {
             return Some(HidppReading {
                 level: None,
                 charging: false,
-                link: if chosen.wired { "有线" } else { "2.4G" },
+                link,
                 name,
                 blocked: Some(blocked),
             });
@@ -235,7 +258,7 @@ impl ChannelLevels {
         Some(HidppReading {
             level: chosen.level,
             charging: chosen.charging,
-            link: if chosen.wired { "有线" } else { "2.4G" },
+            link,
             name,
             blocked: None,
         })
@@ -580,7 +603,6 @@ pub fn merge_last_levels(
 pub struct TrayKey {
     pub style: IconStyle,
     pub level: u8,
-    pub tier: Tier,
     /// 绘制色：平均值用默认绿/蓝/红；自选设备 / 最低电量跟随该设备的颜色。
     pub color: [u8; 3],
     pub neutral: bool,
@@ -647,14 +669,12 @@ pub fn tray_key(store: &Store, statuses: &[DeviceStatus]) -> (TrayKey, String) {
         Some((level, color)) => TrayKey {
             style,
             level: quantize(level),
-            tier: Tier::of(level, good, warn),
             color,
             neutral: false,
         },
         None => TrayKey {
             style,
             level: 0,
-            tier: Tier::Low,
             color: [0, 0, 0],
             neutral: true,
         },
@@ -922,7 +942,6 @@ mod tests {
         assert!(!key.neutral);
         assert_eq!(key.style, IconStyle::Bolt);
         assert_eq!(key.level, 80, "(83 + 84) / 2 = 83.5 → half-even 84 → 80");
-        assert_eq!(key.tier, Tier::Good);
         assert_eq!(tip, "", "托盘提示文本留空");
         assert_eq!(key.icon().len(), 16_384);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -968,7 +987,6 @@ mod tests {
             status("b", BatteryState::Ok, Some(90), None),
         ];
         assert_eq!(tray_key(&store, &statuses).0.level, 30);
-        assert_eq!(tray_key(&store, &statuses).0.tier, Tier::Mid);
 
         let min_path = temp_config("tray-min");
         let min = store_at(&min_path, json!({"tray_level_mode": "min"}));
@@ -1195,5 +1213,76 @@ mod tests {
         let info = read_one(&dev, &HashMap::new(), &recovered, None);
         assert_eq!((info.state, info.level), (BatteryState::Ok, Some(62)));
         assert_eq!(recovered.hidpp_reading(&dev).unwrap().blocked, None);
+    }
+
+    fn ghub_gpw5(level: Option<u8>, charging: bool) -> ghub::GhubDevice {
+        ghub::GhubDevice {
+            id: "dev00000000".to_owned(),
+            unit: Some(0x30CB_F8C6),
+            model: "pro_x_2_superstrike_wireless_mouse".to_owned(),
+            display_name: "PRO X2 SUPERSTRIKE".to_owned(),
+            extended_name: "PRO X2 SUPERSTRIKE Wireless Mouse".to_owned(),
+            state: "ACTIVE".to_owned(),
+            percentage: level,
+            charging,
+            interface_ids: vec![(0x046D, 0xC54D)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn blocked_hidpp_falls_back_to_ghub_bridge() {
+        let mut blocked = hidpp_runtime("p#1", "罗技设备 1", None, false, 0, false);
+        blocked.level = None;
+        blocked.blocked = Some(hidpp::BlockedReason::OpenFailed { win32: 32 });
+        let mut channels = hidpp_channels(vec![blocked]);
+        channels.ghub = vec![ghub_gpw5(Some(66), false)];
+        let dev = hidpp_spec("p#1", "罗技设备 1");
+
+        let info = read_one(&dev, &HashMap::new(), &channels, None);
+        assert_eq!(
+            (info.state, info.level, info.charging),
+            (BatteryState::Ok, Some(66), false)
+        );
+        let reading = channels.hidpp_reading(&dev).expect("ghub fallback");
+        assert_eq!(reading.blocked, None);
+        assert_eq!(reading.level, Some(66));
+        assert_eq!(reading.name.as_deref(), Some("PRO X2 SUPERSTRIKE"));
+        let status = status_of(
+            &dev,
+            info,
+            hidpp::PROFILE_ID.to_owned(),
+            channels.hidpp_reading(&dev),
+        );
+        assert_eq!(status.state, BatteryState::Ok);
+        assert_eq!(status.label, "PRO X2 SUPERSTRIKE");
+
+        // G HUB 也没有有效读数时保持原来的阻塞状态。
+        channels.ghub = vec![ghub_gpw5(None, false)];
+        let blocked = channels.hidpp_reading(&dev).expect("still blocked");
+        assert_eq!(blocked.level, None);
+        assert_eq!(
+            blocked.blocked,
+            Some(hidpp::BlockedReason::OpenFailed { win32: 32 })
+        );
+        assert_eq!(
+            read_one(&dev, &HashMap::new(), &channels, None).state,
+            BatteryState::Error
+        );
+    }
+
+    #[test]
+    fn native_hidpp_reading_wins_over_ghub() {
+        let native = hidpp_runtime("p#1", "PRO X2 SUPERSTRIKE", None, false, 80, false);
+        let mut channels = hidpp_channels(vec![native]);
+        channels.ghub = vec![ghub_gpw5(Some(66), true)];
+        let dev = hidpp_spec("p#1", "罗技 Logitech GPW5 雪豹 鼠标");
+        let reading = channels.hidpp_reading(&dev).expect("native reading");
+        assert_eq!(reading.level, Some(80));
+        assert!(!reading.charging);
+        assert_eq!(
+            read_one(&dev, &HashMap::new(), &channels, None).level,
+            Some(80)
+        );
     }
 }

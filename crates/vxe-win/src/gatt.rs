@@ -73,7 +73,14 @@ fn mac_of(address: u64) -> String {
 
 /// 阻塞等一个 WinRT 异步操作完成；超时、取消或出错都返回 `None`。
 fn block_on<T: windows::core::RuntimeType + 'static>(op: &IAsyncOperation<T>) -> Option<T> {
-    let deadline = Instant::now() + OPERATION_TIMEOUT;
+    block_on_timeout(op, OPERATION_TIMEOUT)
+}
+
+fn block_on_timeout<T: windows::core::RuntimeType + 'static>(
+    op: &IAsyncOperation<T>,
+    timeout: Duration,
+) -> Option<T> {
+    let deadline = Instant::now() + timeout;
     loop {
         match op.Status().ok()? {
             AsyncStatus::Completed => return op.GetResults().ok(),
@@ -100,12 +107,8 @@ fn buffer_bytes(buffer: &windows::Storage::Streams::IBuffer) -> Option<Vec<u8>> 
     Some(bytes)
 }
 
-/// 读一只 BLE 设备的电池电量；没有电池服务或读失败返回 `None`。
-fn read_device(device_id: &HSTRING) -> Option<(u64, u8, String)> {
-    use windows::Devices::Bluetooth::BluetoothLEDevice;
-
-    let from_id = BluetoothLEDevice::FromIdAsync(device_id).ok()?;
-    let device = block_on(&from_id)?;
+/// 读一只已打开的 BLE 设备电池电量；没有电池服务或读失败返回 `None`。
+fn read_ledevice(device: &windows::Devices::Bluetooth::BluetoothLEDevice) -> Option<(u64, u8, String)> {
     let address = device.BluetoothAddress().ok()?;
     let label = device
         .Name()
@@ -148,6 +151,23 @@ fn read_device(device_id: &HSTRING) -> Option<(u64, u8, String)> {
     None
 }
 
+/// 读一只 BLE 设备的电池电量；没有电池服务或读失败返回 `None`。
+fn read_device(device_id: &HSTRING) -> Option<(u64, u8, String)> {
+    use windows::Devices::Bluetooth::BluetoothLEDevice;
+
+    let from_id = BluetoothLEDevice::FromIdAsync(device_id).ok()?;
+    let device = block_on(&from_id)?;
+    read_ledevice(&device)
+}
+
+fn read_address(address: u64) -> Option<(u64, u8, String)> {
+    use windows::Devices::Bluetooth::BluetoothLEDevice;
+
+    let from_addr = BluetoothLEDevice::FromBluetoothAddressAsync(address).ok()?;
+    let device = block_on_timeout(&from_addr, Duration::from_secs(3))?;
+    read_ledevice(&device)
+}
+
 /// One endpoint may be reachable through several Windows enumeration surfaces.
 #[derive(Default)]
 struct CandidateIds {
@@ -178,61 +198,79 @@ impl CandidateIds {
     }
 }
 
+const ENUM_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_GATT_CANDIDATES: usize = 24;
+
 /// Merge device IDs from the PnP/known-device and BLE endpoint/interface surfaces.
 fn candidate_ids() -> CandidateIds {
     use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothLEDevice};
 
     let mut found = CandidateIds::default();
     for (addr, _) in crate::bt::present_addrs() {
+        if found.addresses.len() >= MAX_GATT_CANDIDATES {
+            break;
+        }
         if let Ok(address) = u64::from_str_radix(&addr, 16) {
             found.push_address(address);
-            if let Ok(selector) = BluetoothLEDevice::GetDeviceSelectorFromBluetoothAddress(address)
-                && let Ok(operation) = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-                && let Some(infos) = block_on(&operation)
-            {
-                for info in infos.into_iter() {
-                    if let Ok(id) = info.Id() {
-                        found.push_id(id);
-                    }
-                }
-            }
         }
     }
-    let selectors = [
+    let mut selectors: Vec<(HSTRING, bool)> = [
         BluetoothLEDevice::GetDeviceSelector().ok(),
         BluetoothLEDevice::GetDeviceSelectorFromPairingState(true).ok(),
         BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(
             BluetoothConnectionStatus::Connected,
         )
         .ok(),
-    ];
-    for selector in selectors.into_iter().flatten() {
-        let Ok(operation) = DeviceInformation::FindAllAsyncAqsFilter(&selector) else {
-            continue;
-        };
-        let Some(infos) = block_on(&operation) else {
-            continue;
-        };
-        for info in infos.into_iter() {
-            if let Ok(id) = info.Id() {
-                found.push_id(id);
-            }
-        }
-    }
+    ]
+    .into_iter()
+    .flatten()
+    .map(|selector| (selector, false))
+    .collect();
     // Interface GUIDs select the BLE device interface class directly; DeviceClass has no
     // DeviceInterface variant in WinRT.
-    let interface_selector = HSTRING::from(
-        "System.Devices.InterfaceClassGuid:=\"{781aee18-7733-4ce4-add0-91f41c67b592}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True",
-    );
-    if let Ok(operation) = DeviceInformation::FindAllAsyncAqsFilter(&interface_selector)
-        && let Some(infos) = block_on(&operation)
-    {
-        for info in infos.into_iter() {
-            let Ok(id) = info.Id() else { continue };
-            let text = id.to_string();
-            if text.contains("BTHLEDevice") || text.contains("{0000180f-") {
-                found.push_id(id);
+    selectors.push((
+        HSTRING::from(
+            "System.Devices.InterfaceClassGuid:=\"{781aee18-7733-4ce4-add0-91f41c67b592}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True",
+        ),
+        true,
+    ));
+    let per_selector = std::thread::scope(|scope| {
+        let handles: Vec<_> = selectors
+            .into_iter()
+            .map(|(selector, interface_only)| {
+                scope.spawn(move || -> Vec<HSTRING> {
+                    let mut ids = Vec::new();
+                    let Ok(operation) = DeviceInformation::FindAllAsyncAqsFilter(&selector) else {
+                        return ids;
+                    };
+                    let Some(infos) = block_on_timeout(&operation, ENUM_TIMEOUT) else {
+                        return ids;
+                    };
+                    for info in infos.into_iter() {
+                        let Ok(id) = info.Id() else { continue };
+                        if interface_only {
+                            let text = id.to_string();
+                            if !text.contains("BTHLEDevice") && !text.contains("{0000180f-") {
+                                continue;
+                            }
+                        }
+                        ids.push(id);
+                    }
+                    ids
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_default())
+            .collect::<Vec<_>>()
+    });
+    for ids in per_selector {
+        for id in ids {
+            if found.ids.len() >= MAX_GATT_CANDIDATES {
+                break;
             }
+            found.push_id(id);
         }
     }
     found
@@ -240,25 +278,29 @@ fn candidate_ids() -> CandidateIds {
 
 /// Read each discovered device once per polling round, keyed by its Bluetooth MAC.
 fn scan_once() {
-    let candidates = candidate_ids();
-    let mut seen = HashSet::new();
-    for (addr, _) in crate::bt::present_addrs() {
-        if let Ok(address) = u64::from_str_radix(&addr, 16) {
-            seen.insert(address);
+    let mut candidates = candidate_ids();
+    let addresses: Vec<u64> = candidates.addresses.drain(..).take(MAX_GATT_CANDIDATES).collect();
+    let ids: Vec<HSTRING> = candidates.ids.drain(..).take(MAX_GATT_CANDIDATES).collect();
+    let results = std::thread::scope(|scope| {
+        let mut tasks = Vec::new();
+        for address in addresses {
+            tasks.push(scope.spawn(move || read_address(address)));
         }
-    }
-    let ids = candidates.ids;
-    for id in ids {
-        if let Some((address, level, label)) = read_device(&id)
-            && seen.insert(address)
-        {
+        for id in ids {
+            tasks.push(scope.spawn(move || read_device(&id)));
+        }
+        tasks
+            .into_iter()
+            .filter_map(|task| task.join().ok().flatten())
+            .collect::<Vec<_>>()
+    });
+    let now = Instant::now();
+    let mut seen = HashSet::new();
+    for (address, level, label) in results {
+        if seen.insert(address) {
             lock_cache().insert(
                 mac_of(address),
-                Entry {
-                    level,
-                    label,
-                    at: Instant::now(),
-                },
+                Entry { level, label, at: now },
             );
         }
     }
@@ -274,6 +316,11 @@ pub fn start() {
 /// 停止后台轮询线程（配置不再需要 GATT 时调用）；之后可被 [`start`] 重新拉起。
 pub fn stop() {
     POLLER.stop();
+}
+
+/// 延长轮询保留期：期间 `stop()` 不会立刻杀线程，到期后自动退出。
+pub fn retain(duration: std::time::Duration) {
+    POLLER.retain(duration);
 }
 
 /// 缓存里未过期的 GATT 电量读数。

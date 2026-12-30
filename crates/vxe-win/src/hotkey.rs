@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -228,28 +228,43 @@ impl Drop for HotkeyHandle {
 /// Starts the hotkey thread with `combo` already registered.
 pub fn start(combo: HotkeyCombo) -> Result<(HotkeyHandle, Receiver<HotkeyEvent>), HotkeyError> {
     let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, HotkeyError>>();
+    let (gate_tx, gate_rx) = mpsc::channel::<bool>();
     let (events_tx, events_rx) = mpsc::channel::<HotkeyEvent>();
     let (commands_tx, commands_rx) = mpsc::channel::<HotkeyCommand>();
 
     let join = thread::Builder::new()
         .name("vxe-hotkey".to_owned())
-        .spawn(move || hotkey_thread(combo, commands_rx, events_tx, ready_tx))
+        .spawn(move || hotkey_thread(combo, commands_rx, events_tx, ready_tx, gate_rx))
         .map_err(|error| HotkeyError::Spawn(error.to_string()))?;
 
     match ready_rx.recv_timeout(START_TIMEOUT) {
-        Ok(Ok(hwnd)) => Ok((
-            HotkeyHandle {
-                commands: commands_tx,
-                hwnd,
-                join: Some(join),
-            },
-            events_rx,
-        )),
+        Ok(Ok(hwnd)) => {
+            let _ = gate_tx.send(true);
+            Ok((
+                HotkeyHandle {
+                    commands: commands_tx,
+                    hwnd,
+                    join: Some(join),
+                },
+                events_rx,
+            ))
+        }
         Ok(Err(error)) => {
+            let _ = gate_tx.send(false);
             let _ = join.join();
             Err(error)
         }
-        Err(_) => Err(HotkeyError::StartupTimeout),
+        Err(_) => {
+            let _ = gate_tx.send(false);
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !join.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if join.is_finished() {
+                let _ = join.join();
+            }
+            Err(HotkeyError::StartupTimeout)
+        }
     }
 }
 
@@ -337,6 +352,7 @@ fn hotkey_thread(
     commands: Receiver<HotkeyCommand>,
     events: Sender<HotkeyEvent>,
     ready: Sender<Result<isize, HotkeyError>>,
+    gate: Receiver<bool>,
 ) {
     let state = match build_state(combo, commands, events) {
         Ok(state) => state,
@@ -347,7 +363,16 @@ fn hotkey_thread(
     };
     let hwnd = state.window.hwnd;
     HOTKEY.with(|slot| *slot.borrow_mut() = Some(state));
-    let _ = ready.send(Ok(hwnd.0 as isize));
+    if ready.send(Ok(hwnd.0 as isize)).is_err() {
+        let taken = HOTKEY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
+    if !gate.recv_timeout(START_TIMEOUT).unwrap_or(false) {
+        let taken = HOTKEY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
 
     message_loop();
 
@@ -443,18 +468,7 @@ unsafe extern "system" fn window_proc(
 }
 
 fn wake(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
-    // SAFETY: PostMessageW is thread-safe; a dead HWND only makes it fail.
-    unsafe {
-        let _ = PostMessageW(
-            Some(HWND(hwnd as *mut c_void)),
-            WM_APP_WAKE,
-            WPARAM(0),
-            LPARAM(0),
-        );
-    }
+    crate::hidden_window::post_wake(hwnd, WM_APP_WAKE);
 }
 
 fn modifier_bit(token: &str) -> Option<u32> {

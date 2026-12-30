@@ -338,6 +338,9 @@ pub struct AppState {
     pub(crate) devices_revision: u64,
     /// Pseudo status vector derived from `devices` + `last_levels`.
     pub statuses: Vec<DeviceStatus>,
+    /// 每次 `statuses` 内容变更时递增（驱动 Rc 状态快照缓存）。
+    pub(crate) statuses_revision: u64,
+    pub(crate) statuses_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<DeviceStatus>>)>>,
     /// Effective UI theme.
     pub theme: ThemeId,
     /// Per-surface window enter / leave animations (logical surface id).
@@ -409,6 +412,57 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 共享的当前状态快照；仅在 `statuses_revision` 变化时复制一次。
+    pub(crate) fn statuses_rc(&self) -> std::rc::Rc<Vec<DeviceStatus>> {
+        let revision = self.statuses_revision;
+        if let Some((cached_revision, statuses)) = self.statuses_cache.borrow().as_ref()
+            && *cached_revision == revision
+        {
+            return statuses.clone();
+        }
+        let statuses = std::rc::Rc::new(self.statuses.clone());
+        *self.statuses_cache.borrow_mut() = Some((revision, statuses.clone()));
+        statuses
+    }
+
+    fn mark_statuses_changed(&mut self) {
+        self.statuses_revision = self.statuses_revision.wrapping_add(1);
+    }
+
+    /// 把一次 Store 变更延迟到后台线程写盘；测试环境保持同步以便直接检查文件。
+    pub(crate) fn persist_deferred(&mut self, pairs: &[(&str, Value)]) {
+        for (key, value) in pairs {
+            self.store.set_no_save(key, value.clone());
+        }
+        let snapshot = match self.store.snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                eprintln!("[state] serialize deferred config failed: {error}");
+                return;
+            }
+        };
+        #[cfg(test)]
+        {
+            if let Err(error) = snapshot.write_if_current() {
+                eprintln!("[state] deferred config persist failed: {error}");
+            }
+        }
+        #[cfg(not(test))]
+        {
+            let _ = std::thread::Builder::new()
+                .name("vxe-config-write".to_owned())
+                .spawn(move || {
+                    if let Err(error) = snapshot.write_if_current() {
+                        eprintln!("[state] deferred config persist failed: {error}");
+                    }
+                });
+        }
+    }
+
+    pub(crate) fn set_store_deferred(&mut self, key: &str, value: Value) {
+        self.persist_deferred(&[(key, value)]);
+    }
+
     /// Load the real config and return the shared state entity.
     ///
     /// `Store::load` honours `VXE_CONFIG_DIR` through the core `OnceLock`; this
@@ -620,6 +674,8 @@ impl AppState {
             devices,
             devices_revision: 0,
             statuses,
+            statuses_revision: 0,
+            statuses_cache: Default::default(),
             theme,
             window_motion: HashMap::new(),
             motion_generation: 0,
@@ -1072,9 +1128,7 @@ impl AppState {
             return false;
         }
         self.theme = want;
-        if let Err(error) = self.store.set("ui_theme", json!(want.as_str())) {
-            eprintln!("[state] persist ui_theme failed: {error}");
-        }
+        self.persist_deferred(&[("ui_theme", json!(want.as_str()))]);
         true
     }
 
@@ -1168,22 +1222,25 @@ impl AppState {
         id: &str,
         fields: Map<String, Value>,
     ) -> Result<(), String> {
+        let renamed = fields.contains_key("label");
         self.store
             .update_device(id, fields)
             .map_err(|error| error.to_string())?;
         self.devices = self.store.devices().to_vec();
         sync_device_appearance(&self.devices, &mut self.statuses);
         self.card_revision = self.card_revision.wrapping_add(1);
-        if let Some(label) = self
-            .devices
-            .iter()
-            .find(|device| device.get("id").and_then(Value::as_str) == Some(id))
-            .and_then(|device| device.get("label"))
-            .and_then(Value::as_str)
+        if renamed
+            && let Some(label) = self
+                .devices
+                .iter()
+                .find(|device| device.get("id").and_then(Value::as_str) == Some(id))
+                .and_then(|device| device.get("label"))
+                .and_then(Value::as_str)
             && let Some(status) = self.statuses.iter_mut().find(|status| status.id == id)
         {
             status.label = label.to_owned();
         }
+        self.mark_statuses_changed();
         Ok(())
     }
 
@@ -1192,30 +1249,52 @@ impl AppState {
         self.panel_cache.clear();
     }
 
+    /// 仅返回后台已解码并 adopt 的壁纸；缓存未就绪时返回 None，绝不在 UI 线程同步解码。
     pub fn load_saved_background(&self) -> Option<Arc<image::RgbaImage>> {
-        if let Some(cached) = self.saved_background_cache.borrow().as_ref() {
-            return cached.source.clone();
-        }
-        let source = self.decode_saved_background();
-        *self.saved_background_cache.borrow_mut() = Some(SavedBackground {
-            source: source.clone(),
-        });
-        source
-    }
-
-    fn decode_saved_background(&self) -> Option<Arc<image::RgbaImage>> {
-        Self::decode_saved_background_file(self.background_rotation())
+        self.saved_background_cache
+            .borrow()
+            .as_ref()
+            .and_then(|cached| cached.source.clone())
     }
 
     /// 读 `background.dat` 并按存储角度旋转；可在后台线程调用（不碰 UI 状态）。
+    /// 以文件元数据 + 旋转角为键做单飞缓存，冷启动多处同时解码只执行一次。
     pub(crate) fn decode_saved_background_file(rotation: i32) -> Option<Arc<image::RgbaImage>> {
+        #[derive(Clone, PartialEq, Eq)]
+        struct Key {
+            len: u64,
+            modified: Option<std::time::SystemTime>,
+            rotation: i32,
+        }
+        static CACHE: OnceLock<Mutex<Option<(Key, Arc<image::RgbaImage>)>>> = OnceLock::new();
+        let rotation = rotation.rem_euclid(360);
+        let path = crate::services::images::background_path();
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() == 0 {
+            return None;
+        }
+        let key = Key {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            rotation,
+        };
+        let cache = CACHE.get_or_init(|| Mutex::new(None));
+        let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_key, image)) = guard.as_ref()
+            && *cached_key == key
+        {
+            return Some(image.clone());
+        }
+        // 持有缓存锁完成解码，同一文件被多处冷启动同时请求时只解码一次。
         let source = crate::services::images::read_background_preview()?;
-        Some(Arc::new(match rotation.rem_euclid(360) {
+        let rotated = Arc::new(match rotation {
             90 => image::imageops::rotate90(&source),
             180 => image::imageops::rotate180(&source),
             270 => image::imageops::rotate270(&source),
             _ => source,
-        }))
+        });
+        *guard = Some((key, rotated.clone()));
+        Some(rotated)
     }
 
     pub(crate) fn background_rotation(&self) -> i32 {
@@ -1238,8 +1317,23 @@ impl AppState {
     }
 
     /// 后台解码完成后写回缓存（由前景线程调用）。
-    pub(crate) fn adopt_saved_background(&self, source: Option<Arc<image::RgbaImage>>) {
-        *self.saved_background_cache.borrow_mut() = Some(SavedBackground { source });
+    pub(crate) fn adopt_saved_background(&mut self, source: Option<Arc<image::RgbaImage>>) {
+        let same = self
+            .saved_background_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cached| match (&cached.source, &source) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            });
+        *self.saved_background_cache.borrow_mut() = Some(SavedBackground {
+            source: source.clone(),
+        });
+        if !same {
+            self.background_revision = self.background_revision.wrapping_add(1);
+            self.panel_cache.clear();
+        }
     }
 
     pub fn background_layer<'a>(
@@ -1341,6 +1435,7 @@ impl AppState {
         self.devices = self.store.devices().to_vec();
         let levels = last_levels(&self.store);
         self.statuses = crate::services::refresh::pseudo_statuses(&self.devices, &levels);
+        self.mark_statuses_changed();
     }
 
     /// Start a real device refresh on a worker thread.
@@ -1440,12 +1535,10 @@ impl AppState {
         let mut levels = last_levels(&self.store);
         reconcile_statuses(&self.devices, &mut statuses, &levels);
         if crate::services::refresh::merge_last_levels(&self.devices, &mut statuses, &mut levels) {
-            // `Store::set` writes `config.json` atomically, so no extra save.
-            if let Err(error) = self.store.set("last_levels", Value::Object(levels)) {
-                eprintln!("[state] persist last_levels failed: {error}");
-            }
+            self.persist_deferred(&[("last_levels", Value::Object(levels))]);
         }
         self.statuses = statuses;
+        self.mark_statuses_changed();
         self.refreshing = false;
         self.refresh_finished = Some(Instant::now());
         self.last_refresh = Some(now_stamp());
@@ -1548,6 +1641,15 @@ impl AppState {
         ticks
     }
 
+    /// Alt+F4 / 用户直接关闭提醒窗：复位定位与显示状态，避免 `poll_alert_tick` 永久早退。
+    pub fn finish_alert_window_closed(&mut self) {
+        self.alert_position_mode = false;
+        self.alert_showing = false;
+        self.alert_started = None;
+        self.alert_wait_started = None;
+        self.current_alert = None;
+    }
+
     /// Start the 5850 ms timeline once the capsule's first frame is visible.
     pub fn mark_alert_visible(&mut self, now: Instant) -> bool {
         if self.alert_showing && self.alert_started.is_none() {
@@ -1613,7 +1715,15 @@ fn reconcile_statuses(
         }
         if let Some(mut status) = by_id.remove(&spec.id) {
             if !spec.label.is_empty() {
-                status.label = spec.label.clone();
+                // 配置仍是默认「罗技设备 N」时保留刷新线程解析出的运行时真名；
+                // 用户自定义名称仍以配置为准。
+                let keep_runtime =
+                    crate::services::refresh::is_default_hidpp_label(&spec.label)
+                        && !status.label.trim().is_empty()
+                        && !crate::services::refresh::is_default_hidpp_label(&status.label);
+                if !keep_runtime {
+                    status.label = spec.label.clone();
+                }
             }
             status.vid = spec.vid.clone();
             status.pid = spec.pid.clone();
@@ -2257,6 +2367,88 @@ mod tests {
             state.card_device_for_display(&state.devices[0])["card_dx"],
             2
         );
+    }
+
+    #[test]
+    fn reconcile_keeps_runtime_hidpp_label_but_applies_user_rename() {
+        let path = temp_config("runtime-label");
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&json!({
+                "devices": [
+                    {"id": "default", "label": "罗技设备 1", "vid": "046D", "pid": "C54D"},
+                    {"id": "custom", "label": "自定义鼠标", "vid": "046D", "pid": "C54E"}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut state = state_at(&path);
+        let mut runtime = status("default", BatteryState::Ok, Some(66), None);
+        runtime.label = "PRO X2 SUPERSTRIKE".into();
+        let mut custom = status("custom", BatteryState::Ok, Some(55), None);
+        custom.label = "Runtime Name".into();
+        assert!(state.apply_refresh(vec![runtime, custom]));
+        assert_eq!(state.statuses[0].label, "PRO X2 SUPERSTRIKE");
+        assert_eq!(state.statuses[1].label, "自定义鼠标");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn save_device_fields_preserves_runtime_label_unless_renamed() {
+        let path = temp_config("runtime-label-fields");
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&json!({
+                "devices": [{"id": "a", "label": "罗技设备 1", "vid": "046D", "pid": "C54D"}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut state = state_at(&path);
+        let mut runtime = status("a", BatteryState::Ok, Some(66), None);
+        runtime.label = "PRO X2 SUPERSTRIKE".into();
+        assert!(state.apply_refresh(vec![runtime]));
+        state
+            .save_device_fields("a", Map::from_iter([("color".to_owned(), json!("purple"))]))
+            .unwrap();
+        assert_eq!(state.statuses[0].label, "PRO X2 SUPERSTRIKE");
+        state
+            .save_device_fields("a", Map::from_iter([("label".to_owned(), json!("我的鼠标"))]))
+            .unwrap();
+        assert_eq!(state.statuses[0].label, "我的鼠标");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn closing_alert_window_resets_position_and_show_state() {
+        let path = temp_config("alert-window-closed");
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&json!({
+                "notify_low": true,
+                "notify_level": 20,
+                "alert_mode": "popup",
+                "devices": [{"id": "a", "label": "A", "vid": "1", "pid": "2"}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut state = state_at(&path);
+        assert!(state.apply_refresh(vec![status("a", BatteryState::Ok, Some(10), None)]));
+        let t0 = Instant::now();
+        assert!(matches!(
+            state.poll_alert_tick(t0).as_slice(),
+            [AlertTick::Show(_)]
+        ));
+        state.alert_position_mode = true;
+        state.finish_alert_window_closed();
+        assert!(!state.alert_position_mode);
+        assert!(!state.alert_showing);
+        assert!(state.alert_started.is_none());
+        assert!(state.alert_wait_started.is_none());
+        assert!(state.current_alert.is_none());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

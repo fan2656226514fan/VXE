@@ -5,11 +5,8 @@
 //!
 //! - [`glass_card`] — baked `card_bg` glass texture + `--card-bg` gradient,
 //!   1 px hairline, inset top highlight, hover border/shadow/static lift;
-//! - [`glass_panel`] — the texture-less fallback used by placeholders;
-//! - [`list_row`] — the 54 / 42.5 px popup/tooltip rows;
-//! - [`skeleton_card`] — glass-tinted skeleton with a driver-supplied sheen phase;
+//! - [`photo_card_surface`] — photo cards with animated `--card-shadow` hover;
 //! - [`ring_gauge`] — the 150°→390° arc via [`gpui::PathBuilder`];
-//! - [`battery_bar`] — track + fill bar;
 //! - [`battery_orb`] — three ripple rings plus the lightning core, sampled by phase;
 //! - [`scroll_view`] — clipped content plus a 4 px thumb in an 8 px gutter that is
 //!   visible only while `ScrollViewState` says the caller is scrolling;
@@ -27,12 +24,11 @@
 //!
 //! # Sizing convention
 //!
-//! Parameters named `*_design` and the sizes in [`RingGaugeSpec`],
-//! [`SkeletonKind`] layouts, row densities and [`glass_card_radius`] are design
-//! pixels and are multiplied by [`Metrics::s`] inside the primitive. Plain sizes
-//! (`battery_bar_with`, [`battery_orb`]'s `size`, [`scroll_view`]'s thumb math)
-//! are layout pixels: callers pass `metrics.s(design)` when a design size is
-//! meant. `tracked_text` takes an already-scaled [`TextSpec`] because its
+//! Parameters named `*_design` and the sizes in [`RingGaugeSpec`] and
+//! [`glass_card_radius`] are design pixels and are multiplied by [`Metrics::s`]
+//! inside the primitive. Plain sizes ([`battery_orb`]'s `size`, [`scroll_view`]'s
+//! thumb math) are layout pixels: callers pass `metrics.s(design)` when a design
+//! size is meant. `tracked_text` takes an already-scaled [`TextSpec`] because its
 //! signature has no [`Metrics`] argument.
 //!
 //! # Known GPUI limits (documented, not silently dropped)
@@ -46,9 +42,10 @@
 //!   `paint_image`'s `corner_radii` and rounded gradient/border layers.
 //! - GPUI's own `overflow_y_scroll` scrollbars are platform-drawn, so
 //!   [`scroll_view`] clips content itself and draws the VXE 4 px thumb. The
-//!   caller owns `ScrollViewState` (offset / content height / fade deadline) and
-//!   may feed wheel deltas through [`scroll_view_with_handler`].
+//!   caller owns `ScrollViewState` (offset / content height / fade deadline).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::Location;
 
 use gpui::prelude::FluentBuilder;
@@ -57,7 +54,7 @@ use gpui::{
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, LineCap, LineJoin,
     ParentElement, PathBuilder, PathStyle, Pixels, ScrollDelta, ShapedLine, SharedString,
     StrokeOptions, Style, Styled, TextAlign, TextStyle, Transformation, Window, canvas, div,
-    linear_color_stop, linear_gradient, point, px, relative, size as gpui_size, svg,
+    linear_color_stop, linear_gradient, point, px, size as gpui_size, svg,
 };
 
 use super::controls::ControlStyle;
@@ -76,20 +73,6 @@ use crate::theme::Theme;
 pub const CARD_LINE_PX: f32 = 1.0;
 /// Hover lift in design pixels (`--lift: -1px`).
 pub const CARD_LIFT_PX: f32 = 1.0;
-/// Popup row height.
-pub const ROW_POPUP_HEIGHT: f32 = 54.0;
-/// Tooltip row height.
-pub const ROW_TOOLTIP_HEIGHT: f32 = 42.5;
-/// Default battery bar width.
-pub const BAR_WIDTH: f32 = 120.0;
-/// Default battery bar height.
-pub const BAR_HEIGHT: f32 = 4.5;
-/// Default battery bar radius.
-pub const BAR_RADIUS: f32 = 2.25;
-/// Tooltip row bar height.
-pub const ROW_BAR_HEIGHT: f32 = 3.825;
-/// Tooltip row bar radius.
-pub const ROW_BAR_RADIUS: f32 = 1.912;
 /// Scrollbar thumb width (4 px thumb inside an 8 px gutter).
 pub const SCROLL_THUMB_PX: f32 = 4.0;
 /// Scrollbar gutter width.
@@ -211,52 +194,7 @@ pub fn glass_card(
     )
 }
 
-/// [`glass_card`] with the 260 ms hover border / highlight fade.
-///
-/// The card stays static; a hover-faded overlay paints the animated
-/// `--card-line` → `--card-line-hover` hairline and its inset highlight on top,
-/// matching the `box-shadow 0.26 s / border-color 0.18 s` transition. The
-/// 1 px `translateY(-1px)` lift is not reproduced (GPUI has no div transform).
-pub fn glass_card_fade(
-    id: impl Into<SharedString>,
-    theme: &Theme,
-    metrics: Metrics,
-    textures: &GlassTextures,
-    window_size: (f32, f32),
-    radius_design: f32,
-    child: impl IntoElement,
-) -> impl IntoElement {
-    let radius = glass_card_radius(metrics, radius_design);
-    let line = metrics.s(CARD_LINE_PX);
-    let edge = token_color(theme, "card-line");
-    let edge_hover = token_color(theme, "card-line-hover");
-    let element_id = ElementId::Name(id.into());
-    let overlay_id = element_id.clone();
-    let overlay = hover_fade(element_id, 260.0, move |progress| {
-        let color: Hsla = lerp_color(edge.into(), edge_hover.into(), progress).into();
-        div()
-            .id(overlay_id.clone())
-            .absolute()
-            .inset_0()
-            .rounded(px(radius))
-            .border(px(line))
-            .border_color(color)
-            .shadow(vec![inset_highlight(metrics, color)])
-    });
-    div()
-        .relative()
-        .child(glass_card_static(
-            theme,
-            metrics,
-            textures,
-            window_size,
-            radius_design,
-            child,
-        ))
-        .child(overlay)
-}
-
-/// The static card paint shared by [`glass_card`] and [`glass_card_fade`].
+/// The static card paint used by [`glass_card`].
 pub fn glass_card_static(
     theme: &Theme,
     metrics: Metrics,
@@ -426,454 +364,10 @@ pub fn window_texture(
     .inset_0()
 }
 
-/// Simpler glass surface without a baked backdrop (skeletons, placeholders).
-///
-/// Same gradient, hairline and inset highlight as [`glass_card`], but no
-/// `paint_image`. Use it when no window-sampled texture exists or a placeholder
-/// must not depend on the wallpaper pipeline.
-pub fn glass_panel(
-    theme: &Theme,
-    metrics: Metrics,
-    radius_design: f32,
-    child: impl IntoElement,
-) -> impl IntoElement {
-    let radius = glass_card_radius(metrics, radius_design);
-    let edge = token_color(theme, "card-line");
-    div()
-        .relative()
-        .rounded(px(radius))
-        .border(px(metrics.s(CARD_LINE_PX)))
-        .border_color(edge)
-        .bg(card_gradient(theme))
-        .shadow(vec![inset_highlight(metrics, edge)])
-        .child(child)
-}
-
 fn inset_highlight(metrics: Metrics, color: Hsla) -> BoxShadow {
     BoxShadow::new(px(0.0), px(metrics.s(CARD_LINE_PX)), color).inset()
 }
 
-// ---------------------------------------------------------------------------
-// List rows
-// ---------------------------------------------------------------------------
-
-/// Row geometry from the old components: 54 px popup rows, 42.5 px tooltip rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowDensity {
-    /// Popup row — bordered tile, no bar.
-    Popup,
-    /// Tooltip row — borderless row with the 209 × 3.825 bar.
-    Tooltip,
-}
-
-impl RowDensity {
-    /// Design height of this row.
-    pub const fn height_design(self) -> f32 {
-        match self {
-            RowDensity::Popup => ROW_POPUP_HEIGHT,
-            RowDensity::Tooltip => ROW_TOOLTIP_HEIGHT,
-        }
-    }
-
-    /// Design horizontal padding (popup 12, tooltip 0 — the tooltip panel pads).
-    pub const fn pad_design(self) -> f32 {
-        match self {
-            RowDensity::Popup => 12.0,
-            RowDensity::Tooltip => 0.0,
-        }
-    }
-
-    /// Whether the row draws its own hairline tile.
-    pub const fn bordered(self) -> bool {
-        matches!(self, RowDensity::Popup)
-    }
-}
-
-/// Format a level (`percent()`): `--` / `N%` (no clamping —
-/// the text shows the reading, the bar clamps the fill).
-pub fn percent_text(level: Option<f32>) -> String {
-    match level {
-        Some(value) if value.is_finite() => format!("{}%", value.round() as i32),
-        _ => "--".to_owned(),
-    }
-}
-
-/// A device row: name + state + percent (+ a battery bar for tooltip density).
-///
-/// The hover style lifts by a static `--lift` (no transition available in GPUI),
-/// and only popup rows change border/shadow.
-pub fn list_row(
-    theme: &Theme,
-    metrics: Metrics,
-    density: RowDensity,
-    name: impl Into<SharedString>,
-    state: impl Into<SharedString>,
-    level: Option<f32>,
-    color: impl Into<Hsla>,
-) -> impl IntoElement {
-    let height = metrics.s(density.height_design());
-    let pad = metrics.s(density.pad_design());
-    let lift = metrics.s(CARD_LIFT_PX);
-    let ink = token_color(theme, "ink");
-    let ink3 = token_color(theme, "ink2");
-    let edge = token_color(theme, "card-line");
-    let edge_hover = token_color(theme, "card-line-hover");
-    let track = token_color(theme, "track");
-    let bar_color: Hsla = color.into();
-    let dim = level.is_none();
-    let name: SharedString = name.into();
-    let state: SharedString = state.into();
-    let state_popup = state.clone();
-    let state_tooltip = state;
-
-    let (name_size, state_size, percent_size, gap) = match density {
-        RowDensity::Popup => (
-            metrics.font(11.25),
-            metrics.font(9.75),
-            metrics.font(11.25),
-            metrics.s(6.0),
-        ),
-        RowDensity::Tooltip => (
-            metrics.font(11.05),
-            metrics.font(11.05),
-            metrics.font(11.05),
-            metrics.s(5.1),
-        ),
-    };
-
-    let head = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(gap))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(name_size))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ink)
-                .child(name),
-        )
-        .when(density == RowDensity::Popup, |row| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(state_size))
-                    .text_color(ink3)
-                    .child(state_popup),
-            )
-        })
-        .when(density == RowDensity::Tooltip, |row| {
-            row.child(
-                div()
-                    .flex_grow_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(state_size))
-                    .text_color(ink3)
-                    .child(state_tooltip),
-            )
-        })
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(percent_size))
-                .font_family(crate::text::FONT_NUM)
-                .font_weight(FontWeight::BOLD)
-                .text_color(if dim { ink3 } else { ink })
-                .child(percent_text(level)),
-        );
-
-    let mut row = div()
-        .relative()
-        .w_full()
-        .h(px(height))
-        .px(px(pad))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .child(head);
-
-    let bar_margin = match density {
-        RowDensity::Popup => metrics.s(6.0),
-        RowDensity::Tooltip => metrics.s(7.65),
-    };
-    row = row.child(
-        div()
-            .w_full()
-            .h(px(metrics.s(ROW_BAR_HEIGHT)))
-            .mt(px(bar_margin))
-            .rounded(px(metrics.s(ROW_BAR_RADIUS)))
-            .bg(track)
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(bar_fill_fraction(level)))
-                    .rounded(px(metrics.s(ROW_BAR_RADIUS)))
-                    .bg(bar_color),
-            ),
-    );
-
-    if density.bordered() {
-        row = row
-            .border(px(metrics.s(CARD_LINE_PX)))
-            .border_color(edge)
-            .rounded(px(metrics.s(theme.tokens.r_tile())));
-    }
-
-    let bordered = density.bordered();
-    row.hover(move |style| {
-        let style = style.top(px(-lift));
-        if bordered {
-            style
-                .border_color(edge_hover)
-                .shadow(vec![inset_highlight(metrics, edge_hover)])
-        } else {
-            style
-        }
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Skeletons
-// ---------------------------------------------------------------------------
-
-/// Skeleton card content mirrors the placeholder layouts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkeletonKind {
-    /// No inner blocks (a plain tinted rectangle).
-    Plain,
-    /// One short line.
-    Line,
-    /// Small dot + two lines (desktop cards).
-    Card,
-    /// Large dot + two lines + trailing chip (device rows).
-    Row,
-    /// Photo/device card: two lines, an image block, one line.
-    Photo,
-    /// Summary hero: ring, number block, two side lines.
-    Hero,
-    /// Settings card: heading + three wide lines.
-    Wide,
-}
-
-/// Clamp a sheen phase into `0..=1` (driver time is free-running).
-pub fn skeleton_sheen_phase(phase: f32) -> f32 {
-    if phase.is_finite() {
-        phase.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
-/// Horizontal origin of the sheen band. Phase 0 starts entirely left of the
-/// card, phase 1 ends entirely right of it, matching `background-position`
-/// Skeleton sheen sweep: `110% → -110%`.
-pub fn skeleton_sheen_x(phase: f32, width: f32, band: f32) -> f32 {
-    let width = width.max(0.0);
-    let band = band.max(0.0);
-    -band + skeleton_sheen_phase(phase) * (width + band)
-}
-
-/// Glass-tinted skeleton card with a caller-driven sheen.
-///
-/// `width`, `height` and `radius` are **design** pixels and are scaled by
-/// `metrics`; `phase` is the 0..1 sheen position (clamped). No timers or
-/// animations are created here — the driver advances `phase`.
-pub fn skeleton_card(
-    theme: &Theme,
-    metrics: Metrics,
-    kind: SkeletonKind,
-    width: f32,
-    height: f32,
-    radius: f32,
-    phase: f32,
-) -> impl IntoElement {
-    let w = metrics.s(width.max(0.0));
-    let h = metrics.s(height.max(0.0));
-    let r = glass_card_radius(metrics, radius);
-    let edge = token_color(theme, "card-line");
-    let track = token_color(theme, "track");
-    let ctrl = metrics.s(theme.tokens.r_ctrl());
-
-    let block = |bw: f32, bh: f32| {
-        div()
-            .flex_none()
-            .w(px(metrics.s(bw)))
-            .h(px(metrics.s(bh)))
-            .rounded(px(ctrl))
-            .bg(track)
-    };
-
-    let mut inner = div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .flex_col()
-        .gap(px(metrics.s(14.0)))
-        .p(px(metrics.s(22.0)));
-
-    inner = match kind {
-        SkeletonKind::Plain => inner,
-        SkeletonKind::Line => inner.child(block(196.0, 14.0)),
-        SkeletonKind::Card => inner
-            .flex_row()
-            .items_center()
-            .gap(px(metrics.s(18.0)))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(metrics.s(30.0)))
-                    .rounded_full()
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics.s(14.0)))
-                    .child(block(196.0, 14.0))
-                    .child(block(96.0, 11.0)),
-            ),
-        SkeletonKind::Row => inner
-            .flex_row()
-            .items_center()
-            .gap(px(metrics.s(24.0)))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(metrics.s(48.0)))
-                    .rounded_full()
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics.s(14.0)))
-                    .child(block(196.0, 14.0))
-                    .child(block(96.0, 11.0)),
-            )
-            .child(
-                div()
-                    .ml_auto()
-                    .w(px(metrics.s(86.0)))
-                    .h(px(metrics.s(30.0)))
-                    .rounded(px(metrics.s(theme.tokens.r_row())))
-                    .bg(track),
-            ),
-        SkeletonKind::Photo => inner
-            .child(block(196.0, 14.0))
-            .child(block(148.0, 11.0))
-            .child(
-                div()
-                    .flex_grow_1()
-                    .w_full()
-                    .min_h(px(metrics.s(120.0)))
-                    .rounded(px(metrics.s(theme.tokens.r_tile())))
-                    .bg(track),
-            )
-            .child(block(96.0, 11.0)),
-        SkeletonKind::Hero => inner
-            .flex_row()
-            .items_center()
-            .gap(px(metrics.s(28.0)))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(metrics.s(93.0)))
-                    .rounded_full()
-                    .border(px(metrics.s(8.0)))
-                    .border_color(track),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics.s(16.0)))
-                    .child(block(96.0, 36.0))
-                    .child(block(148.0, 11.0)),
-            )
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics.s(18.0)))
-                    .child(block(148.0, 14.0))
-                    .child(block(96.0, 11.0)),
-            ),
-        SkeletonKind::Wide => inner
-            .child(block(132.0, 20.0))
-            .child(
-                div()
-                    .w(relative(0.78))
-                    .h(px(metrics.s(14.0)))
-                    .rounded(px(ctrl))
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .w(relative(0.78))
-                    .h(px(metrics.s(14.0)))
-                    .rounded(px(ctrl))
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .w(relative(0.78))
-                    .h(px(metrics.s(14.0)))
-                    .rounded(px(ctrl))
-                    .bg(track),
-            ),
-    };
-
-    let sheen_color = token_color(theme, "ink").opacity(0.06);
-    let sheen = canvas(
-        move |_, _, _| (),
-        move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
-            let cw = f32::from(bounds.size.width);
-            let ch = f32::from(bounds.size.height);
-            if cw <= 0.0 || ch <= 0.0 {
-                return;
-            }
-            let band = cw * 0.32;
-            let x = skeleton_sheen_x(phase, cw, band);
-            let skew = ch * 0.268; // tan(15°): the 105deg CSS stripe
-            let mut builder = PathBuilder::fill();
-            builder.move_to(point(bounds.origin.x + px(x), bounds.origin.y));
-            builder.line_to(point(bounds.origin.x + px(x + band), bounds.origin.y));
-            builder.line_to(point(
-                bounds.origin.x + px(x + band - skew),
-                bounds.origin.y + px(ch),
-            ));
-            builder.line_to(point(
-                bounds.origin.x + px(x - skew),
-                bounds.origin.y + px(ch),
-            ));
-            builder.close();
-            if let Ok(path) = builder.build() {
-                window.paint_path(path, sheen_color);
-            }
-        },
-    )
-    .absolute()
-    .inset_0();
-
-    div()
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .rounded(px(r))
-        .border(px(metrics.s(CARD_LINE_PX)))
-        .border_color(edge)
-        .bg(card_gradient(theme))
-        .overflow_hidden()
-        .child(inner)
-        .child(sheen)
-}
 
 // ---------------------------------------------------------------------------
 // Ring gauge
@@ -1113,105 +607,6 @@ fn paint_arc(
 }
 
 // ---------------------------------------------------------------------------
-// Battery bar
-// ---------------------------------------------------------------------------
-
-/// Clamp a level to the bar percentage: null/NaN → 0, otherwise `0..=100`.
-pub fn bar_fill_percent(level: Option<f32>) -> f32 {
-    match level {
-        Some(value) if value.is_finite() => value.clamp(0.0, 100.0),
-        _ => 0.0,
-    }
-}
-
-/// Fill fraction (0..1), for CSS-style relative widths.
-pub fn bar_fill_fraction(level: Option<f32>) -> f32 {
-    bar_fill_percent(level) / 100.0
-}
-
-/// Fill width in pixels for an arbitrary track width.
-#[cfg(test)]
-pub fn bar_fill_width(level: Option<f32>, width: f32) -> f32 {
-    let width = if width.is_finite() {
-        width.max(0.0)
-    } else {
-        0.0
-    };
-    width * bar_fill_fraction(level)
-}
-
-/// Bar geometry, with the defaults (120 × 4.5, radius 2.25).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BatteryBarSpec {
-    /// Track width.
-    pub width: f32,
-    /// Track height.
-    pub height: f32,
-    /// Corner radius.
-    pub radius: f32,
-}
-
-impl Default for BatteryBarSpec {
-    fn default() -> Self {
-        Self {
-            width: BAR_WIDTH,
-            height: BAR_HEIGHT,
-            radius: BAR_RADIUS,
-        }
-    }
-}
-
-/// Default-sized battery bar.
-pub fn battery_bar(
-    level: Option<f32>,
-    color: impl Into<Hsla>,
-    track: impl Into<Hsla>,
-) -> impl IntoElement {
-    battery_bar_with(level, color, track, BatteryBarSpec::default())
-}
-
-/// Battery bar with explicit geometry.
-pub fn battery_bar_with(
-    level: Option<f32>,
-    color: impl Into<Hsla>,
-    track: impl Into<Hsla>,
-    spec: BatteryBarSpec,
-) -> impl IntoElement {
-    let width = if spec.width.is_finite() {
-        spec.width.max(0.0)
-    } else {
-        0.0
-    };
-    let height = if spec.height.is_finite() {
-        spec.height.max(0.0)
-    } else {
-        0.0
-    };
-    let radius = if spec.radius.is_finite() {
-        spec.radius.max(0.0)
-    } else {
-        0.0
-    };
-    let color: Hsla = color.into();
-    let track: Hsla = track.into();
-    div()
-        .relative()
-        .flex_none()
-        .w(px(width))
-        .h(px(height))
-        .rounded(px(radius))
-        .bg(track)
-        .overflow_hidden()
-        .child(
-            div()
-                .h_full()
-                .w(relative(bar_fill_fraction(level)))
-                .rounded(px(radius))
-                .bg(color),
-        )
-}
-
-// ---------------------------------------------------------------------------
 // Battery orb
 // ---------------------------------------------------------------------------
 
@@ -1444,6 +839,7 @@ impl ScrollViewState {
     }
 
     /// True while the thumb should be visible (overflowing and recently scrolled).
+    #[cfg(test)]
     pub fn thumb_visible(&self, now_ms: f64) -> bool {
         self.content_height > self.viewport_height + 0.5 && now_ms < self.scroll_active_until_ms
     }
@@ -1578,7 +974,7 @@ pub fn scroll_delta_px(delta: ScrollDelta) -> f32 {
 ///
 /// `height_design` is the viewport height in design pixels (scaled by `metrics`);
 /// `content` is laid out unconstrained and shifted by `state.offset`. The thumb
-/// is drawn only while `state.thumb_visible(now_ms)`.
+/// is drawn only while the content overflows and the state is still active.
 pub fn scroll_view(
     theme: &Theme,
     metrics: Metrics,
@@ -1587,34 +983,8 @@ pub fn scroll_view(
     height_design: f32,
     content: impl IntoElement,
 ) -> impl IntoElement {
-    build_scroll_view(theme, metrics, state, now_ms, height_design, content, None)
+    build_scroll_view(theme, metrics, state, now_ms, height_design, content)
 }
-
-/// Same as [`scroll_view`], but forwards wheel deltas to `on_scroll`.
-///
-/// The caller typically does `state.scroll_by(delta); state.mark_scrolled(now)`
-/// and notifies the view.
-pub fn scroll_view_with_handler(
-    theme: &Theme,
-    metrics: Metrics,
-    state: ScrollViewState,
-    now_ms: f64,
-    height_design: f32,
-    content: impl IntoElement,
-    on_scroll: impl Fn(f32) + 'static,
-) -> impl IntoElement {
-    build_scroll_view(
-        theme,
-        metrics,
-        state,
-        now_ms,
-        height_design,
-        content,
-        Some(Box::new(on_scroll)),
-    )
-}
-
-type ScrollHandler = Box<dyn Fn(f32) + 'static>;
 
 fn build_scroll_view(
     theme: &Theme,
@@ -1623,7 +993,6 @@ fn build_scroll_view(
     now_ms: f64,
     height_design: f32,
     content: impl IntoElement,
-    on_scroll: Option<ScrollHandler>,
 ) -> impl IntoElement {
     let viewport = metrics.s(height_design.max(0.0));
     let offset = if state.offset.is_finite() {
@@ -1668,15 +1037,6 @@ fn build_scroll_view(
                         .bg(thumb_color),
                 ),
         );
-    }
-
-    if let Some(handler) = on_scroll {
-        root = root.on_scroll(move |event, _window, _cx| {
-            let delta = scroll_delta_px(event.delta);
-            if delta != 0.0 {
-                handler(delta);
-            }
-        });
     }
 
     root
@@ -1791,6 +1151,28 @@ impl Element for TrackedTextElement {
     }
 }
 
+#[derive(Clone)]
+struct CachedGlyph {
+    line: ShapedLine,
+    width: f32,
+    ascent: f32,
+    descent: f32,
+}
+
+type GlyphKey = (char, usize, u32, u32, u32);
+
+thread_local! {
+    static GLYPH_CACHE: RefCell<HashMap<GlyphKey, CachedGlyph>> = RefCell::new(HashMap::new());
+}
+
+fn color_bits(color: Hsla) -> u32 {
+    let rgba: gpui::Rgba = color.into();
+    (u32::from((rgba.r * 255.0).round() as u8) << 24)
+        | (u32::from((rgba.g * 255.0).round() as u8) << 16)
+        | (u32::from((rgba.b * 255.0).round() as u8) << 8)
+        | u32::from((rgba.a * 255.0).round() as u8)
+}
+
 fn shape_tracked_run(
     text: &str,
     spec: TextSpec,
@@ -1815,29 +1197,57 @@ fn shape_tracked_run(
         color,
         ..TextStyle::default()
     };
+    let family_key = spec.family.as_ptr() as usize;
+    let color_key = color_bits(color);
 
     let mut glyphs = Vec::with_capacity(count);
     let mut width = 0.0f32;
     let mut ascent = 0.0f32;
     let mut descent = 0.0f32;
     for (index, ch) in text.chars().enumerate() {
-        let glyph: SharedString = ch.to_string().into();
-        let run = style.to_run(glyph.len());
-        let line =
-            window
-                .text_system()
-                .shape_line(glyph, px(size), std::slice::from_ref(&run), None);
-        let advance = tracked_advance(f32::from(line.width()), size, tracking_em, index, count);
-        let glyph_ascent = f32::from(line.ascent);
-        let glyph_descent = f32::from(line.descent);
+        let key: GlyphKey = (
+            ch,
+            family_key,
+            size.to_bits(),
+            spec.weight.0.to_bits(),
+            color_key,
+        );
+        let cached = GLYPH_CACHE.with_borrow(|cache| cache.get(&key).cloned());
+        let glyph = match cached {
+            Some(glyph) => glyph,
+            None => {
+                let glyph_text: SharedString = ch.to_string().into();
+                let run = style.to_run(glyph_text.len());
+                let line = window.text_system().shape_line(
+                    glyph_text,
+                    px(size),
+                    std::slice::from_ref(&run),
+                    None,
+                );
+                let glyph = CachedGlyph {
+                    width: f32::from(line.width()),
+                    ascent: f32::from(line.ascent),
+                    descent: f32::from(line.descent),
+                    line,
+                };
+                GLYPH_CACHE.with_borrow_mut(|cache| {
+                    if cache.len() >= 512 {
+                        cache.clear();
+                    }
+                    cache.insert(key, glyph.clone());
+                });
+                glyph
+            }
+        };
+        let advance = tracked_advance(glyph.width, size, tracking_em, index, count);
         width += advance;
-        ascent = ascent.max(glyph_ascent);
-        descent = descent.max(glyph_descent);
+        ascent = ascent.max(glyph.ascent);
+        descent = descent.max(glyph.descent);
         glyphs.push(TrackedGlyph {
-            line,
+            line: glyph.line,
             advance: px(advance),
-            ascent: px(glyph_ascent),
-            descent: px(glyph_descent),
+            ascent: px(glyph.ascent),
+            descent: px(glyph.descent),
         });
     }
 
@@ -1875,7 +1285,7 @@ pub fn tracked_text(
 }
 
 /// Width of a tracked run from measured advances: `Σ tracked_advance(aᵢ)`.
-pub fn tracked_run_width(advances: &[f32], size: f32, tracking_em: f32) -> f32 {
+fn tracked_run_width(advances: &[f32], size: f32, tracking_em: f32) -> f32 {
     advances
         .iter()
         .enumerate()
@@ -1887,7 +1297,7 @@ pub fn tracked_run_width(advances: &[f32], size: f32, tracking_em: f32) -> f32 {
 ///
 /// Uses per-character advance estimates (ASCII ≈ 0.55 em, CJK ≈ 1 em,
 /// whitespace ≈ 0.3 em). For pixel-exact width, shape the run (as
-/// [`tracked_text`] does) or use [`tracked_run_width`] with real advances.
+/// [`tracked_text`] does) or sum [`tracked_advance`] over real advances.
 pub fn tracked_text_width(text: &str, spec: TextSpec, tracking_em: f32) -> f32 {
     let size = if spec.size.is_finite() {
         spec.size.max(0.0)
@@ -1995,30 +1405,6 @@ mod tests {
     }
 
     #[test]
-    fn bar_percent_and_width_clamp() {
-        approx(bar_fill_percent(None), 0.0);
-        approx(bar_fill_percent(Some(f32::NAN)), 0.0);
-        approx(bar_fill_percent(Some(-5.0)), 0.0);
-        approx(bar_fill_percent(Some(42.5)), 42.5);
-        approx(bar_fill_percent(Some(150.0)), 100.0);
-
-        approx(bar_fill_width(Some(42.5), BAR_WIDTH), 51.0);
-        approx(bar_fill_width(Some(100.0), BAR_WIDTH), 120.0);
-        approx(bar_fill_width(Some(100.0), -20.0), 0.0);
-        approx(bar_fill_width(Some(100.0), f32::NAN), 0.0);
-        approx(bar_fill_fraction(Some(25.0)), 0.25);
-    }
-
-    #[test]
-    fn bar_spec_defaults_match_battery_bar() {
-        let spec = BatteryBarSpec::default();
-        approx(spec.width, 120.0);
-        approx(spec.height, 4.5);
-        approx(spec.radius, 2.25);
-        assert_eq!((BAR_WIDTH, BAR_HEIGHT, BAR_RADIUS), (120.0, 4.5, 2.25));
-    }
-
-    #[test]
     fn orb_ring_states_sample_the_ripple_delays() {
         let start = orb_ring_states(OrbTone::Good, 0.0);
         approx(start[0].0, 0.8);
@@ -2050,17 +1436,6 @@ mod tests {
         approx(orb_core_opacity(OrbTone::Good, 1200.0), 1.0);
         assert!(orb_glow_alpha(OrbTone::Good, 0.0) == 0.0);
         assert!(orb_glow_alpha(OrbTone::Low, 1200.0) > orb_glow_alpha(OrbTone::Low, 0.0));
-    }
-
-    #[test]
-    fn skeleton_sheen_phase_and_offset() {
-        approx(skeleton_sheen_phase(-1.0), 0.0);
-        approx(skeleton_sheen_phase(2.0), 1.0);
-        approx(skeleton_sheen_phase(f32::NAN), 0.0);
-        approx(skeleton_sheen_x(0.0, 200.0, 60.0), -60.0);
-        approx(skeleton_sheen_x(0.5, 200.0, 60.0), 70.0);
-        approx(skeleton_sheen_x(1.0, 200.0, 60.0), 200.0);
-        approx(skeleton_sheen_x(2.0, 200.0, 60.0), 200.0);
     }
 
     #[test]
@@ -2161,27 +1536,6 @@ mod tests {
         approx(glass_card_radius(Metrics::main(1.0), -4.0), 0.0);
         approx(glass_card_radius(Metrics::main(1.0), f32::NAN), 0.0);
         approx(Theme::dark().tokens.r_card(), 16.0);
-    }
-
-    #[test]
-    fn row_heights_match_popup_and_tooltip() {
-        approx(RowDensity::Popup.height_design(), 54.0);
-        approx(RowDensity::Tooltip.height_design(), 42.5);
-        let metrics = Metrics::main(1.0);
-        approx(metrics.s(ROW_POPUP_HEIGHT), 43.2);
-        approx(metrics.s(ROW_TOOLTIP_HEIGHT), 34.0);
-        approx(metrics.s(ROW_BAR_HEIGHT), 3.06);
-        assert!(RowDensity::Popup.bordered());
-        assert!(!RowDensity::Tooltip.bordered());
-    }
-
-    #[test]
-    fn percent_text_matches_old_format() {
-        assert_eq!(percent_text(None), "--");
-        assert_eq!(percent_text(Some(f32::NAN)), "--");
-        assert_eq!(percent_text(Some(85.4)), "85%");
-        assert_eq!(percent_text(Some(85.6)), "86%");
-        assert_eq!(percent_text(Some(140.0)), "140%");
     }
 
     #[test]

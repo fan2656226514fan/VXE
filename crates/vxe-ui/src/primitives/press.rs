@@ -166,8 +166,8 @@ fn scaled_bounds(bounds: Bounds<Pixels>, center: Point<Pixels>, scale: f32) -> B
 pub trait PressExt: IntoElement + Sized {
     /// Add left-button feedback without taking over click or hover handling.
     #[track_caller]
-    fn press_feedback(self) -> impl IntoElement {
-        press_feedback(self)
+    fn press_feedback(self, metrics: Metrics) -> impl IntoElement {
+        press_feedback(self, metrics)
     }
 }
 
@@ -179,8 +179,8 @@ impl PressExt for Div {}
 /// GPUI does not propagate paint bounds to already laid-out descendants; use the
 /// control constructors for coordinated scaling of text and glyphs.
 #[track_caller]
-pub fn press_feedback(child: impl IntoElement) -> impl IntoElement {
-    Pressed::new(child.into_element(), Metrics::default(), None)
+pub fn press_feedback(child: impl IntoElement, metrics: Metrics) -> impl IntoElement {
+    Pressed::new(child.into_element(), metrics, None)
 }
 
 struct Pressed<E> {
@@ -205,7 +205,13 @@ impl<E: Element> Pressed<E> {
     }
 }
 
-fn listen(window: &mut Window, hitbox: &Hitbox, state: Rc<Cell<Press>>, reduced: bool) {
+fn listen(
+    window: &mut Window,
+    hitbox: &Hitbox,
+    state: Rc<Cell<Press>>,
+    reduced: bool,
+    needs_recover: bool,
+) {
     let view = window.current_view();
     let hit = hitbox.id;
     let down = state.clone();
@@ -233,11 +239,13 @@ fn listen(window: &mut Window, hitbox: &Hitbox, state: Rc<Cell<Press>>, reduced:
         }
     };
     let recover = release.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase == DispatchPhase::Capture && event.pressed_button.is_none() {
-            recover(cx);
-        }
-    });
+    if needs_recover {
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && event.pressed_button.is_none() {
+                recover(cx);
+            }
+        });
+    }
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
             release(cx);
@@ -333,7 +341,10 @@ impl<E: Element> Element for Pressed<E> {
                 Press::Rest
             });
         }
-        listen(window, hit, state, reduced);
+        // GPUI 每帧清空 window mouse listeners，只能逐帧重登记；静止态跳过
+        // mousemove 恢复监听，按下/动画态才注册全部。
+        let needs_recover = !matches!(state.get(), Press::Rest);
+        listen(window, hit, state, reduced, needs_recover);
         if let Some(parts) = &self.parts {
             parts.0.set((bounds.center(), frame.scale));
         }
@@ -663,9 +674,16 @@ mod tests {
             div()
                 .id("press-test")
                 .on_click(|_, _, _| {})
-                .press_feedback(),
+                .press_feedback(Metrics::main(2.0)),
         );
-        accepts(div().press_feedback());
-        accepts(press_feedback(div().id("other")));
+        accepts(div().press_feedback(Metrics::default()));
+        accepts(press_feedback(div().id("other"), Metrics::default()));
+    }
+
+    #[test]
+    fn press_feedback_keeps_supplied_surface_metrics() {
+        let metrics = Metrics::main(2.0);
+        let pressed = Pressed::new(div(), metrics, None);
+        assert_eq!(pressed.metrics.s(1.0), metrics.s(1.0));
     }
 }

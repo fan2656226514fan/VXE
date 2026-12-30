@@ -29,6 +29,23 @@ fn is_synthetic_full(status: BatteryStatus, remaining: i32, full: i32) -> bool {
     status == BatteryStatus::Discharging && remaining == full && full == 1000
 }
 
+const XBOX_BLUETOOTH_PIDS: [u16; 8] = [
+    0x02E0, 0x02FD, 0x0B05, 0x0B0C, 0x0B13, 0x0B20, 0x0B21, 0x0B22,
+];
+
+/// Xbox 蓝牙手柄在 WGI 下恒报 remaining=100 / full=1000 的占位值，不能显示成 10%。
+fn is_xbox_bluetooth_placeholder(
+    vendor_id: u16,
+    product_id: u16,
+    remaining: i32,
+    full: i32,
+) -> bool {
+    vendor_id == 0x045E
+        && XBOX_BLUETOOTH_PIDS.contains(&product_id)
+        && remaining == 100
+        && full == 1000
+}
+
 /// 容量 → 百分比；读不到容量或遇到合成假满报告时返回 `None`。
 fn level_from(status: BatteryStatus, remaining: i32, full: i32) -> Option<u8> {
     if full <= 0 || remaining < 0 {
@@ -40,7 +57,7 @@ fn level_from(status: BatteryStatus, remaining: i32, full: i32) -> Option<u8> {
     Some(((i64::from(remaining) * 100) / i64::from(full)).clamp(0, 100) as u8)
 }
 
-fn level_of(report: &BatteryReport) -> Option<u8> {
+fn level_of(report: &BatteryReport, vendor_id: u16, product_id: u16) -> Option<u8> {
     let remaining = report
         .RemainingCapacityInMilliwattHours()
         .ok()?
@@ -51,6 +68,9 @@ fn level_of(report: &BatteryReport) -> Option<u8> {
         .ok()?
         .Value()
         .ok()?;
+    if is_xbox_bluetooth_placeholder(vendor_id, product_id, remaining, full) {
+        return None;
+    }
     level_from(report.Status().ok()?, remaining, full)
 }
 
@@ -68,11 +88,11 @@ pub fn read_all() -> Vec<PadDevice> {
         let Ok(report) = controller.TryGetBatteryReport() else {
             continue;
         };
-        let Some(level) = level_of(&report) else {
-            continue;
-        };
         let vendor_id = controller.HardwareVendorId().unwrap_or(0);
         let product_id = controller.HardwareProductId().unwrap_or(0);
+        let Some(level) = level_of(&report, vendor_id, product_id) else {
+            continue;
+        };
         let label = controller
             .DisplayName()
             .ok()
@@ -121,7 +141,9 @@ pub fn diagnose_target(index: u32) -> crate::diag::TargetProbe {
             );
         }
     };
-    match level_of(&report) {
+    let vendor_id = controller.HardwareVendorId().unwrap_or(0);
+    let product_id = controller.HardwareProductId().unwrap_or(0);
+    match level_of(&report, vendor_id, product_id) {
         Some(level) => TargetProbe::present(
             Ok(Some((level, charging_of(&report)))),
             format!("Windows.Gaming.Input API 返回 {level}%（{label}）"),
@@ -135,8 +157,20 @@ pub fn diagnose_target(index: u32) -> crate::diag::TargetProbe {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROFILE_ID, is_synthetic_full, level_from};
+    use super::{PROFILE_ID, is_synthetic_full, is_xbox_bluetooth_placeholder, level_from};
     use windows::System::Power::BatteryStatus;
+
+    #[test]
+    fn xbox_bluetooth_placeholder_is_rejected_only_for_its_pid() {
+        assert!(is_xbox_bluetooth_placeholder(0x045E, 0x0B13, 100, 1000));
+        assert!(is_xbox_bluetooth_placeholder(0x045E, 0x0B20, 100, 1000));
+        assert!(!is_xbox_bluetooth_placeholder(0x045E, 0x0B13, 700, 1000));
+        assert!(!is_xbox_bluetooth_placeholder(0x045E, 0x0B13, 100, 900));
+        assert!(!is_xbox_bluetooth_placeholder(0x045E, 0x028E, 100, 1000));
+        assert!(!is_xbox_bluetooth_placeholder(0x1234, 0x0B13, 100, 1000));
+        assert_eq!(level_from(BatteryStatus::Discharging, 700, 1000), Some(70));
+        assert_eq!(level_from(BatteryStatus::Discharging, 640, 1000), Some(64));
+    }
 
     #[test]
     fn profile_id_matches_the_core_constant_contract() {

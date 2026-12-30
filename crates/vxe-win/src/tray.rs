@@ -24,7 +24,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vxe_core::tray_icon::{self, IconStyle};
 use windows::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
@@ -313,30 +313,42 @@ pub fn start(options: TrayOptions) -> Result<(TrayHandle, Receiver<TrayEvent>), 
     }
 
     let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, TrayError>>();
+    let (gate_tx, gate_rx) = mpsc::channel::<bool>();
     let (events_tx, events_rx) = mpsc::channel::<TrayEvent>();
     let (commands_tx, commands_rx) = mpsc::channel::<TrayCommand>();
 
     let join = thread::Builder::new()
         .name("vxe-tray".to_owned())
-        .spawn(move || tray_thread(options, commands_rx, events_tx, ready_tx))
+        .spawn(move || tray_thread(options, commands_rx, events_tx, ready_tx, gate_rx))
         .map_err(|error| TrayError::Spawn(error.to_string()))?;
 
     match ready_rx.recv_timeout(START_TIMEOUT) {
-        Ok(Ok(hwnd)) => Ok((
-            TrayHandle {
-                commands: commands_tx,
-                hwnd,
-                join: Some(join),
-            },
-            events_rx,
-        )),
+        Ok(Ok(hwnd)) => {
+            let _ = gate_tx.send(true);
+            Ok((
+                TrayHandle {
+                    commands: commands_tx,
+                    hwnd,
+                    join: Some(join),
+                },
+                events_rx,
+            ))
+        }
         Ok(Err(error)) => {
+            let _ = gate_tx.send(false);
             let _ = join.join();
             Err(error)
         }
         Err(_) => {
-            // Startup handshake lost; the thread is detached rather than joined
-            // so a wedged Win32 call cannot hang the caller.
+            let _ = gate_tx.send(false);
+            // 等待线程收到取消后自行释放窗口/图标；有限等待避免卡住调用方。
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !join.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if join.is_finished() {
+                let _ = join.join();
+            }
             Err(TrayError::StartupTimeout)
         }
     }
@@ -737,6 +749,7 @@ fn tray_thread(
     commands: Receiver<TrayCommand>,
     events: Sender<TrayEvent>,
     ready: Sender<Result<isize, TrayError>>,
+    gate: Receiver<bool>,
 ) {
     let state = match build_state(options, commands, events) {
         Ok(state) => state,
@@ -747,7 +760,16 @@ fn tray_thread(
     };
     let hwnd = state.tray.window.hwnd;
     TRAY.with(|slot| *slot.borrow_mut() = Some(state));
-    let _ = ready.send(Ok(hwnd.0 as isize));
+    if ready.send(Ok(hwnd.0 as isize)).is_err() {
+        let taken = TRAY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
+    if !gate.recv_timeout(START_TIMEOUT).unwrap_or(false) {
+        let taken = TRAY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
 
     message_loop();
 
@@ -825,12 +847,14 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match msg {
         WM_CLOSE => {
-            TRAY.with(|slot| {
-                if let Some(state) = slot.borrow_mut().as_mut() {
-                    state.tray.shutdown_icon();
-                    state.tray.window.mark_destroyed();
-                }
-            });
+            let mut state = TRAY.with(|slot| slot.borrow_mut().take());
+            if let Some(state) = state.as_mut() {
+                state.tray.shutdown_icon();
+                state.tray.window.mark_destroyed();
+            }
+            if let Some(state) = state {
+                TRAY.with(|slot| *slot.borrow_mut() = Some(state));
+            }
             // SAFETY: `hwnd` belongs to this window procedure and stays valid
             // until DestroyWindow returns.
             unsafe {
@@ -846,21 +870,24 @@ unsafe extern "system" fn window_proc(
         WM_APP_TRAY => {
             let code = (lparam.0 as u32) & 0xFFFF;
             if let Some(event) = classify_notify(code) {
-                TRAY.with(|slot| {
-                    if let Some(state) = slot.borrow().as_ref() {
-                        let _ = state.events.send(event);
-                    }
+                let sender = TRAY.with(|slot| {
+                    slot.borrow().as_ref().map(|state| state.events.clone())
                 });
+                if let Some(sender) = sender {
+                    let _ = sender.send(event);
+                }
             }
             LRESULT(0)
         }
         WM_APP_WAKE => {
-            let keep_running = TRAY.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .map(|state| state.drain_commands())
-                    .unwrap_or(false)
-            });
+            let mut state = TRAY.with(|slot| slot.borrow_mut().take());
+            let keep_running = state
+                .as_mut()
+                .map(|state| state.drain_commands())
+                .unwrap_or(false);
+            if let Some(state) = state {
+                TRAY.with(|slot| *slot.borrow_mut() = Some(state));
+            }
             if !keep_running {
                 // SAFETY: posted to our own live window; WM_CLOSE performs the
                 // icon delete + DestroyWindow + PostQuitMessage sequence.
@@ -878,28 +905,30 @@ unsafe extern "system" fn window_proc(
                 let device_type =
                     unsafe { (*(lparam.0 as *const DEV_BROADCAST_HDR)).dbch_devicetype };
                 if device_type == DBT_DEVTYP_DEVICEINTERFACE {
-                    TRAY.with(|slot| {
-                        if let Some(state) = slot.borrow().as_ref() {
-                            let _ = state.events.send(TrayEvent::DeviceChanged);
-                        }
+                    let sender = TRAY.with(|slot| {
+                        slot.borrow().as_ref().map(|state| state.events.clone())
                     });
+                    if let Some(sender) = sender {
+                        let _ = sender.send(TrayEvent::DeviceChanged);
+                    }
                 }
             }
             // SAFETY: default handling for messages the tray pipeline does not consume.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_TIMER if wparam.0 == BLINK_TIMER_ID => {
-            TRAY.with(|slot| {
-                if let Some(state) = slot.borrow_mut().as_mut() {
-                    state.tray.blink_tick();
-                }
-            });
+            let mut state = TRAY.with(|slot| slot.borrow_mut().take());
+            if let Some(state) = state.as_mut() {
+                state.tray.blink_tick();
+            }
+            if let Some(state) = state {
+                TRAY.with(|slot| *slot.borrow_mut() = Some(state));
+            }
             LRESULT(0)
         }
         _ => {
-            let handled = TRAY.with(|slot| -> Option<LRESULT> {
-                let mut slot = slot.borrow_mut();
-                let state = slot.as_mut()?;
+            let mut state = TRAY.with(|slot| slot.borrow_mut().take());
+            let handled = state.as_mut().and_then(|state| {
                 if msg == state.tray.taskbar_created {
                     // Explorer restarted: the shell-side icon is gone, re-add
                     // icon + tooltip + v4 version (S7 procedure).
@@ -908,6 +937,9 @@ unsafe extern "system" fn window_proc(
                 }
                 None
             });
+            if let Some(state) = state {
+                TRAY.with(|slot| *slot.borrow_mut() = Some(state));
+            }
             handled.unwrap_or_else(|| {
                 // SAFETY: default handling for messages the tray pipeline does not consume.
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -917,18 +949,7 @@ unsafe extern "system" fn window_proc(
 }
 
 fn wake(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
-    // SAFETY: PostMessageW is thread-safe; a dead HWND only makes it fail.
-    unsafe {
-        let _ = PostMessageW(
-            Some(HWND(hwnd as *mut c_void)),
-            WM_APP_WAKE,
-            WPARAM(0),
-            LPARAM(0),
-        );
-    }
+    crate::hidden_window::post_wake(hwnd, WM_APP_WAKE);
 }
 
 fn destroy_hicon(icon: &mut Option<HICON>) {

@@ -32,10 +32,10 @@ use std::time::{Duration, Instant};
 use crate::fluid::Triggers;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Background, Bounds, BoxShadow, ClickEvent, Context, Corners, Div, Entity,
-    FontWeight, Hsla, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba, SharedString,
-    Subscription, Task, Window, canvas, div, img, linear_color_stop, linear_gradient, point, px,
-    solid_background, svg,
+    AnyElement, App, Background, Bounds, BoxShadow, ClickEvent, Context, Corners, Div, ElementId,
+    Entity, FontWeight, Hsla, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba,
+    SharedString, Subscription, Task, Window, canvas, div, img, linear_color_stop, linear_gradient,
+    point, px, solid_background, svg,
 };
 use image::RgbaImage;
 use serde_json::{Map, Value};
@@ -244,6 +244,7 @@ pub struct MainView {
     observed_scale: f32,
     window_size: (f32, f32),
     background_revision: Option<u64>,
+    snapshot_cache: Option<(SnapshotCacheKey, Rc<SnapshotData>)>,
     custom_wallpaper: Option<std::sync::Arc<RgbaImage>>,
     /// Target-theme glass textures baked in the background during a theme
     /// reveal, keyed by `(theme, physical_w, physical_h, scale_bits, bg_revision)`.
@@ -595,6 +596,7 @@ impl MainView {
             observed_scale: window.scale_factor(),
             window_size: (CANVAS_W * 0.8, CANVAS_H * 0.8),
             background_revision: None,
+            snapshot_cache: None,
             custom_wallpaper: None,
             prebaked_glass: None,
             bake_pending: None,
@@ -796,11 +798,11 @@ impl MainView {
                         match AppState::decode_saved_background_file(rotation) {
                             Some(arc) => arc,
                             None => shared_wallpaper()
-                                .unwrap_or_else(|| std::sync::Arc::new(crate::views::fallback_wallpaper(*theme))),
+                                .unwrap_or_else(|| crate::views::fallback_wallpaper(*theme)),
                         }
                     } else {
                         shared_wallpaper()
-                            .unwrap_or_else(|| std::sync::Arc::new(crate::views::fallback_wallpaper(*theme)))
+                            .unwrap_or_else(|| crate::views::fallback_wallpaper(*theme))
                     };
                     let loaded = load_saved.then(|| source.clone());
                     let textures =
@@ -817,10 +819,14 @@ impl MainView {
                 {
                     return;
                 }
+                let mut key = key;
                 if let Some(source) = loaded_custom {
                     state.update(cx, |app, _| {
                         app.adopt_saved_background(Some(source.clone()))
                     });
+                    let revision = state.read(cx).background_revision;
+                    view.background_revision = Some(revision);
+                    key.4 = revision;
                     view.custom_wallpaper = Some(source);
                 }
                 view.prebaked_glass = Some((key, textures));
@@ -972,12 +978,12 @@ impl MainView {
                                     match AppState::decode_saved_background_file(rotation) {
                                         Some(arc) => arc,
                                         None => shared_wallpaper().unwrap_or_else(|| {
-                                            std::sync::Arc::new(crate::views::fallback_wallpaper(*theme))
+                                            crate::views::fallback_wallpaper(*theme)
                                         }),
                                     }
                                 } else {
                                     shared_wallpaper().unwrap_or_else(|| {
-                                        std::sync::Arc::new(crate::views::fallback_wallpaper(*theme))
+                                        crate::views::fallback_wallpaper(*theme)
                                     })
                                 };
                                 let loaded = load_saved.then(|| source.clone());
@@ -1001,10 +1007,14 @@ impl MainView {
                                 return;
                             }
                             view.bake_pending = None;
+                            let mut prebaked_key = prebaked_key;
                             if let Some(source) = loaded_custom {
                                 state.update(cx, |app, _| {
                                     app.adopt_saved_background(Some(source.clone()))
                                 });
+                                let revision = state.read(cx).background_revision;
+                                view.background_revision = Some(revision);
+                                prebaked_key.4 = revision;
                                 view.custom_wallpaper = Some(source);
                             }
                             view.prebaked_glass = Some((prebaked_key, textures));
@@ -1760,6 +1770,7 @@ impl MainView {
                     app.devices = app.store.devices().to_vec();
                     app.devices_revision = app.devices_revision.wrapping_add(1);
                     app.statuses.retain(|status| status.id != id);
+                    app.statuses_revision = app.statuses_revision.wrapping_add(1);
                     app.card_revision = app.card_revision.wrapping_add(1);
                     println!("[main] device removed {id}");
                 }
@@ -1825,6 +1836,7 @@ impl MainView {
             match app.store.reorder_devices(&ids) {
                 Ok(()) => {
                     app.statuses = reordered;
+                    app.statuses_revision = app.statuses_revision.wrapping_add(1);
                     app.devices = app.store.devices().to_vec();
                     println!("[main] reorder {source} -> {target}");
                 }
@@ -1926,10 +1938,26 @@ impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Triggers::reset_layout(cx);
         let _render_probe = RenderProbe::new();
-        let app = self.state.read(cx);
-        let mut snap = snapshot(app);
-        let library_eligible = app.page == MainPage::Devices && snap.ui_style != "minimal";
-        let reset_revision = app.settings_reset_revision;
+        let previous_cache = self.snapshot_cache.take();
+        let (cache_key, snap_data, sidebar_collapsed, app_page, app_reset_revision) = {
+            let app = self.state.read(cx);
+            let key = snapshot_cache_key(app);
+            let data = match previous_cache {
+                Some((cached_key, cached_data)) if cached_key == key => cached_data,
+                _ => Rc::new(snapshot_data(app)),
+            };
+            (
+                key,
+                data,
+                app.sidebar_collapsed,
+                app.page,
+                app.settings_reset_revision,
+            )
+        };
+        self.snapshot_cache = Some((cache_key, snap_data.clone()));
+        let mut snap = snapshot_with_data(snap_data, sidebar_collapsed);
+        let library_eligible = app_page == MainPage::Devices && snap.ui_style != "minimal";
+        let reset_revision = app_reset_revision;
         if self.taskbar_drag_source.is_some() && !cx.has_active_drag() {
             self.taskbar_drag_source = None;
             self.taskbar_drag_target = None;
@@ -1991,7 +2019,7 @@ impl Render for MainView {
         let refresh_started = self.state.read(cx).refresh_started;
         let theme = theme_static(snap.theme);
         let motion = window_motion::frame(self.state.read(cx), SurfaceId::Main);
-        let metrics = window_motion::metrics(Metrics::main(snap.ui_scale), &motion);
+        let metrics = window_motion::metrics(Metrics::main(snap.ui_scale));
         let window_scale = window.scale_factor();
         if (self.observed_scale - window_scale).abs() > f32::EPSILON {
             self.observed_scale = window_scale;
@@ -2131,13 +2159,17 @@ impl Render for MainView {
         // the 140 ms exit, then the new page enters from 6 px.
         let kind = snap.page;
         if let Some(pin_ms) = page_freeze {
-            let from = self.last_snap.clone().unwrap_or_else(|| snap.clone());
-            self.page_anim = Some(PageAnim {
-                from,
-                clock: PageClock {
-                    start_ms: now - f64::from(pin_ms),
-                },
-            });
+            let frozen_for_page = self.page_anim.is_none()
+                || self.last_kind.is_some_and(|previous| previous != kind);
+            if frozen_for_page {
+                let from = self.last_snap.clone().unwrap_or_else(|| snap.clone());
+                self.page_anim = Some(PageAnim {
+                    from,
+                    clock: PageClock {
+                        start_ms: now - f64::from(pin_ms),
+                    },
+                });
+            }
         } else if self.painted
             && let (Some(previous), Some(previous_snap)) = (self.last_kind, self.last_snap.as_ref())
             && previous != kind
@@ -2592,13 +2624,41 @@ impl std::ops::Deref for Snapshot {
     }
 }
 
+#[derive(PartialEq)]
+struct SnapshotCacheKey {
+    store_revision: u64,
+    statuses_revision: u64,
+    devices_revision: u64,
+    theme: ThemeId,
+    page: MainPage,
+    collapsed: bool,
+    refreshing: bool,
+    scale_preview: Option<SurfaceId>,
+    autostart_error: Option<String>,
+}
+
+fn snapshot_cache_key(state: &AppState) -> SnapshotCacheKey {
+    SnapshotCacheKey {
+        store_revision: state.store.revision(),
+        statuses_revision: state.statuses_revision,
+        devices_revision: state.devices_revision,
+        theme: state.theme,
+        page: state.page,
+        collapsed: state.sidebar_collapsed,
+        refreshing: state.refreshing,
+        scale_preview: state.scale_preview,
+        autostart_error: state.autostart_error.clone(),
+    }
+}
+
 struct SnapshotData {
     theme: ThemeId,
     page: MainPage,
     collapsed: bool,
     refreshing: bool,
+    statuses_revision: u64,
     last_refresh: Option<String>,
-    statuses: Vec<BatteryStatus>,
+    statuses: Rc<Vec<BatteryStatus>>,
     devices: usize,
     good: i32,
     warn: i32,
@@ -2645,20 +2705,37 @@ struct SnapshotData {
     device_options: Vec<(String, String)>,
 }
 
+fn snapshot_with_data(data: Rc<SnapshotData>, collapsed: bool) -> Snapshot {
+    Snapshot {
+        data,
+        sidebar_w: if collapsed { SIDEBAR_MIN_W } else { SIDEBAR_W },
+        photo_cards: None,
+        photo_replay: None,
+        photo_editing: false,
+        active_config: None,
+        refresh_fx: RefreshFx::default(),
+    }
+}
+
 fn snapshot(state: &AppState) -> Snapshot {
+    snapshot_with_data(Rc::new(snapshot_data(state)), state.sidebar_collapsed)
+}
+
+fn snapshot_data(state: &AppState) -> SnapshotData {
     let ui_style = crate::views::minimal_style::store_ui_style(&state.store).to_owned();
     let page = if ui_style == "minimal" && state.page == MainPage::Devices {
         MainPage::Summary
     } else {
         state.page
     };
-    let data = SnapshotData {
+    SnapshotData {
         theme: state.theme,
         page,
         collapsed: state.sidebar_collapsed,
         refreshing: state.refreshing,
+        statuses_revision: state.statuses_revision,
         last_refresh: state.last_refresh.clone(),
-        statuses: state.statuses.clone(),
+        statuses: state.statuses_rc(),
         devices: state.devices.len(),
         good: state.store.good_level(),
         warn: state.store.warn_level(),
@@ -2767,19 +2844,6 @@ fn snapshot(state: &AppState) -> Snapshot {
                 Some((id.to_owned(), label.to_owned()))
             })
             .collect(),
-    };
-    Snapshot {
-        data: Rc::new(data),
-        sidebar_w: if state.sidebar_collapsed {
-            SIDEBAR_MIN_W
-        } else {
-            SIDEBAR_W
-        },
-        photo_cards: None,
-        photo_replay: None,
-        photo_editing: false,
-        active_config: None,
-        refresh_fx: RefreshFx::default(),
     }
 }
 
@@ -3432,7 +3496,7 @@ fn photo_grid_button(
                 })
             })
     })
-    .with_press()
+    .with_press(style.metrics)
     .on_hover(move |hovered, _, cx| {
         hover_view.update(cx, |view, cx| {
             let now = now_ms();
@@ -4204,6 +4268,356 @@ fn photo_typography(card_w: f32) -> PhotoTypography {
     }
 }
 
+struct PhotoCardModel<'a> {
+    fields: CardDisplay,
+    appearance: Option<&'a PhotoCardAppearance>,
+    typ: PhotoTypography,
+    level: Option<f32>,
+    batt: Hsla,
+    brand: SharedString,
+    model: SharedString,
+    watermark: SharedString,
+    wm_size: f32,
+    wm_color: Hsla,
+    pct_text: SharedString,
+    pct_color: Hsla,
+    bump_w: f32,
+    tone: OrbTone,
+    photo_replay: Option<f64>,
+}
+
+fn photo_card_model<'a>(
+    status: &BatteryStatus,
+    snap: &'a Snapshot,
+    tokens: &'static Tokens,
+    card_w: f32,
+    card_h: f32,
+) -> PhotoCardModel<'a> {
+    let fields = card_display(status, snap.good, snap.warn);
+    let level = fields.level;
+    let batt: Hsla = photo_band_rgba(level, status, snap, tokens).into();
+    let typ = photo_typography(card_w);
+    let appearance = snap
+        .photo_cards
+        .as_ref()
+        .and_then(|cards| cards.get(&status.id));
+    let brand = appearance
+        .map_or(fields.brand.as_str(), |a| a.draft.brand.as_str())
+        .to_owned();
+    let model = appearance
+        .map_or(fields.model.as_str(), |a| a.draft.name.as_str())
+        .to_owned();
+    let watermark = appearance
+        .map_or_else(|| card_icon(status).watermark(), |a| a.draft.wm.as_str())
+        .to_owned();
+    let wm_size = watermark_font_size(card_w, card_h, &watermark);
+    let wm_color: Hsla = tokens.color("pcard-wm").into();
+    let bump_w = snap.refresh_fx.bump_weight();
+    let pct_text = logic::percent(level.map(f64::from));
+    let base_pct_color: Hsla = if fields.low {
+        tokens.color("ink-low").into()
+    } else {
+        tokens.ink().into()
+    };
+    let pct_color = bumped_pct_color(base_pct_color, tokens.accent().into(), bump_w);
+    PhotoCardModel {
+        fields,
+        appearance,
+        typ,
+        level,
+        batt,
+        brand: brand.into(),
+        model: model.into(),
+        watermark: watermark.into(),
+        wm_size,
+        wm_color,
+        pct_text: pct_text.into(),
+        pct_color,
+        bump_w,
+        tone: orb_tone(level, snap),
+        photo_replay: snap.photo_replay,
+    }
+}
+
+fn photo_card_ghost(
+    model: &PhotoCardModel<'_>,
+    card_w: f32,
+    card_h: f32,
+    theme: &'static Theme,
+    metrics: Metrics,
+    tokens: &'static Tokens,
+) -> Option<PhotoGhost> {
+    let ink: Hsla = tokens.ink().into();
+    let ink2: Hsla = tokens.ink2().into();
+    let ink3: Hsla = tokens.ink3().into();
+    model.appearance.map(|appearance| PhotoGhost {
+        card_w,
+        card_h,
+        typ: model.typ,
+        appearance: appearance.clone(),
+        brand: model.brand.clone(),
+        model: model.model.clone(),
+        wm: model.watermark.clone(),
+        pct: model.pct_text.clone(),
+        link: model.fields.link.clone().into(),
+        ident: model.fields.ident.clone().into(),
+        power: model.fields.power.to_owned().into(),
+        chip: model.fields.chip,
+        level: model.level,
+        low: model.fields.low,
+        tone: model.tone,
+        theme,
+        batt: model.batt,
+        ink,
+        ink2,
+        ink3,
+        wm_color: model.wm_color,
+        metrics,
+        tokens,
+    })
+}
+
+fn photo_card_power_row(
+    model: &PhotoCardModel<'_>,
+    metrics: Metrics,
+    tokens: &'static Tokens,
+) -> Div {
+    let ink: Hsla = tokens.ink().into();
+    let typ = model.typ;
+    div()
+        .relative()
+        .top(px(metrics.s(bump_lift(model.bump_w))))
+        .mt(px(metrics.s(typ.content_w * 0.026)))
+        .flex()
+        .items_center()
+        .gap(px(metrics.s(typ.gap_batt)))
+        .child(battery_glyph(metrics, typ.content_w, model.level, model.batt, ink))
+        .child(styled_text(
+            model.pct_text.clone(),
+            typ.pct,
+            FontWeight::BOLD,
+            model.pct_color,
+            metrics,
+            FONT_NUM,
+            1.15,
+        ))
+        .when(model.fields.low, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .rounded_full()
+                    .px(px(metrics.s(typ.content_w * 0.02)))
+                    .py(px(metrics.s(typ.content_w * 0.006)))
+                    .bg(tokens.color("danger-bg"))
+                    .child(styled_text(
+                        "低电量",
+                        typ.tag,
+                        FontWeight::SEMIBOLD,
+                        tokens.color("ink-low").into(),
+                        metrics,
+                        FONT_BODY,
+                        1.15,
+                    )),
+            )
+        })
+}
+
+fn photo_card_meta_section(
+    model: &PhotoCardModel<'_>,
+    metrics: Metrics,
+    tokens: &'static Tokens,
+) -> Div {
+    let ink: Hsla = tokens.ink().into();
+    let ink3: Hsla = tokens.ink3().into();
+    let typ = model.typ;
+    let fields = &model.fields;
+    let appearance = model.appearance;
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(metrics.s(typ.gap_meta)))
+        .when(appearance.is_none_or(|a| a.draft.link), |el| {
+            el.child(photo_meta_link_row(&fields.link, typ, metrics, ink3, ink))
+        })
+        .when(appearance.is_none_or(|a| a.draft.ident), |el| {
+            el.child(photo_meta_row(
+                "设备标识",
+                &fields.ident,
+                typ,
+                metrics,
+                ink3,
+                ink,
+                FONT_MONO,
+            ))
+        })
+        .when(
+            !typ.compact && appearance.is_none_or(|a| a.draft.power),
+            |el| {
+                el.child(photo_meta_row(
+                    "供电状态",
+                    fields.power,
+                    typ,
+                    metrics,
+                    ink3,
+                    ink,
+                    FONT_BODY,
+                ))
+            },
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn photo_card_shell(
+    surface_id: impl Into<ElementId>,
+    theme: &'static Theme,
+    metrics: Metrics,
+    tokens: &'static Tokens,
+    textures: &GlassTextures,
+    window_size: (f32, f32),
+    card_w: f32,
+    card_h: f32,
+    model: &PhotoCardModel<'_>,
+    orb_size: f32,
+    top: Div,
+    overlays: Vec<Div>,
+    after_content: Option<AnyElement>,
+) -> AnyElement {
+    let stage = div().relative().flex_1().min_h(px(0.0));
+    let watermark_el =
+        vertical_watermark(&model.watermark, model.wm_size, metrics, model.wm_color);
+    // The media layer is absolute inset 0: the orb is centred on the whole
+    // card, not on the middle grid row.
+    let orb_layer = model
+        .appearance
+        .is_none_or(|appearance| !appearance.has_picture())
+        .then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(photo_card_orb(
+                    theme,
+                    metrics,
+                    model.tone,
+                    model.batt,
+                    metrics.s(orb_size),
+                    vxe_ui::motion::orb_clock_ms(),
+                ))
+        });
+    let bot = div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_end()
+        .gap(px(metrics.s(model.typ.content_w * 0.02)))
+        .child(photo_card_meta_section(model, metrics, tokens))
+        .when(!model.typ.compact, |el| {
+            el.child(photo_chip(model.fields.chip, model.typ, metrics, tokens))
+        });
+    let appearance = model.appearance;
+    photo_card_surface(
+        surface_id,
+        ControlStyle::new(*theme, metrics),
+        textures,
+        window_size,
+        div()
+            .relative()
+            .w_full()
+            .h(px(metrics.s(card_h)))
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(metrics.s(card_w * 0.032)))
+                    .flex()
+                    .items_center()
+                    .child(watermark_el),
+            )
+            .when(appearance.is_none_or(|a| a.draft.glow), |el| {
+                el.child(photo_glow(card_w, card_h, metrics, theme.id))
+            })
+            .when_some(
+                appearance.and_then(|a| {
+                    a.picture(card_w, card_h, metrics, theme.id, model.photo_replay)
+                }),
+                |el, picture| el.child(picture),
+            )
+            .when_some(orb_layer, |el, orb| el.child(orb))
+            .children(overlays)
+            .child(
+                div()
+                    .size_full()
+                    .pt(px(metrics.s(model.typ.pad_top)))
+                    .px(px(metrics.s(model.typ.pad_x)))
+                    .pb(px(metrics.s(model.typ.pad_bottom)))
+                    .flex()
+                    .flex_col()
+                    .child(top)
+                    .child(stage)
+                    .child(bot),
+            )
+            .when_some(after_content, |el, child| el.child(child)),
+    )
+    .into_any_element()
+}
+
+fn with_device_drag_target(
+    el: gpui::Stateful<gpui::Div>,
+    id: &str,
+    view: &Entity<MainView>,
+) -> gpui::Stateful<gpui::Div> {
+    let move_view = view.clone();
+    let move_target = id.to_owned();
+    let drop_view = view.clone();
+    let drop_target = id.to_owned();
+    el.on_drag_move::<DeviceDrag>(move |event, _, cx| {
+        let source = event.drag(cx).id.clone();
+        if source == move_target {
+            return;
+        }
+        let view = move_view.clone();
+        let target = move_target.clone();
+        view.update(cx, |view, cx| {
+            if view.drag_target.as_deref() != Some(target.as_str()) {
+                view.drag_target = Some(target);
+                cx.notify();
+            }
+        });
+    })
+    .on_drop(move |payload: &DeviceDrag, _, cx| {
+        let source = payload.id.clone();
+        let target = drop_target.clone();
+        drop_view.update(cx, |view, cx| {
+            view.commit_device_reorder(source, target, cx)
+        });
+    })
+}
+
+fn with_device_drag_source(
+    el: gpui::Stateful<gpui::Div>,
+    payload: DeviceDrag,
+    ghost: Option<PhotoGhost>,
+    view: &Entity<MainView>,
+) -> gpui::Stateful<gpui::Div> {
+    let drag_start_view = view.clone();
+    el.on_drag(payload, move |payload, _, _, cx| {
+        drag_start_view.update(cx, |view, cx| {
+            view.drag_source = Some(payload.id.clone());
+            view.ensure_fx_ticker(cx);
+            cx.notify();
+        });
+        let label: SharedString = payload.label.clone().into();
+        let photo = ghost.clone();
+        cx.new(move |_| DragGhost { label, photo })
+    })
+}
+
 fn photo_summary_card(
     status: &BatteryStatus,
     snap: &Snapshot,
@@ -4221,44 +4635,19 @@ fn photo_summary_card(
     let ink: Hsla = tokens.ink().into();
     let ink2: Hsla = tokens.ink2().into();
     let ink3: Hsla = tokens.ink3().into();
-    let fields = card_display(status, snap.good, snap.warn);
-    let level = fields.level;
-    let batt: Hsla = photo_band_rgba(level, status, snap, tokens).into();
-    let typ = photo_typography(card_w);
-    let appearance = snap
-        .photo_cards
-        .as_ref()
-        .and_then(|cards| cards.get(&status.id));
-    let brand = appearance.map_or(fields.brand.as_str(), |a| a.draft.brand.as_str());
-    let model = appearance.map_or(fields.model.as_str(), |a| a.draft.name.as_str());
-    let watermark =
-        appearance.map_or_else(|| card_icon(status).watermark(), |a| a.draft.wm.as_str());
-    let wm_size = watermark_font_size(card_w, card_h, watermark);
-    let wm_color: Hsla = tokens.color("pcard-wm").into();
+    let model = photo_card_model(status, snap, tokens, card_w, card_h);
+    // 总览与设备页的卡片尺寸不同，保留各自既有的 orb 直径规则。
     let orb_size = (card_w * 0.46).min(card_h * 0.3);
     let card_id = format!("summary-photo-{}", status.id);
-    let pct_text = logic::percent(level.map(f64::from));
-    let bump_w = snap.refresh_fx.bump_weight();
-    let pct_color = bumped_pct_color(
-        if fields.low {
-            tokens.color("ink-low").into()
-        } else {
-            ink
-        },
-        tokens.accent().into(),
-        bump_w,
-    );
-
-    let watermark_el = vertical_watermark(watermark, wm_size, metrics, wm_color);
-
+    let ghost = photo_card_ghost(&model, card_w, card_h, theme, metrics, tokens);
     let top = div()
         .flex_none()
         .flex()
         .flex_col()
         .child(
             styled_text(
-                brand.to_owned(),
-                typ.brand,
+                model.brand.clone(),
+                model.typ.brand,
                 FontWeight::EXTRA_BOLD,
                 ink,
                 metrics,
@@ -4268,10 +4657,10 @@ fn photo_summary_card(
             .truncate(),
         )
         .child(
-            div().mt(px(metrics.s(typ.gap_model))).child(
+            div().mt(px(metrics.s(model.typ.gap_model))).child(
                 styled_text(
-                    model.to_owned(),
-                    typ.model,
+                    model.model.clone(),
+                    model.typ.model,
                     FontWeight::NORMAL,
                     ink2,
                     metrics,
@@ -4281,147 +4670,9 @@ fn photo_summary_card(
                 .truncate(),
             ),
         )
-        .child(
-            div()
-                .relative()
-                .top(px(metrics.s(bump_lift(bump_w))))
-                .mt(px(metrics.s(typ.content_w * 0.026)))
-                .flex()
-                .items_center()
-                .gap(px(metrics.s(typ.gap_batt)))
-                .child(battery_glyph(metrics, typ.content_w, level, batt, ink))
-                .child(styled_text(
-                    pct_text.clone(),
-                    typ.pct,
-                    FontWeight::BOLD,
-                    pct_color,
-                    metrics,
-                    FONT_NUM,
-                    1.15,
-                ))
-                .when(fields.low, |el| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .rounded_full()
-                            .px(px(metrics.s(typ.content_w * 0.02)))
-                            .py(px(metrics.s(typ.content_w * 0.006)))
-                            .bg(tokens.color("danger-bg"))
-                            .child(styled_text(
-                                "低电量",
-                                typ.tag,
-                                FontWeight::SEMIBOLD,
-                                tokens.color("ink-low").into(),
-                                metrics,
-                                FONT_BODY,
-                                1.15,
-                            )),
-                    )
-                }),
-        );
+        .child(photo_card_power_row(&model, metrics, tokens));
 
-    let stage = div().relative().flex_1().min_h(px(0.0));
-    // The media layer is absolute inset 0: the orb is centred on the whole
-    // card, not on the middle grid row.
-    let orb_layer = appearance
-        .is_none_or(|appearance| !appearance.has_picture())
-        .then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(photo_card_orb(
-                    theme,
-                    metrics,
-                    orb_tone(level, snap),
-                    batt,
-                    metrics.s(orb_size),
-                    vxe_ui::motion::orb_clock_ms(),
-                ))
-        });
-
-    let bot = div()
-        .relative()
-        .flex_none()
-        .flex()
-        .items_end()
-        .gap(px(metrics.s(typ.content_w * 0.02)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(metrics.s(typ.gap_meta)))
-                .when(appearance.is_none_or(|a| a.draft.link), |el| {
-                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink3, ink))
-                })
-                .when(appearance.is_none_or(|a| a.draft.ident), |el| {
-                    el.child(photo_meta_row(
-                        "设备标识",
-                        &fields.ident,
-                        typ,
-                        metrics,
-                        ink3,
-                        ink,
-                        FONT_MONO,
-                    ))
-                })
-                .when(
-                    !typ.compact && appearance.is_none_or(|a| a.draft.power),
-                    |el| {
-                        el.child(photo_meta_row(
-                            "供电状态",
-                            fields.power,
-                            typ,
-                            metrics,
-                            ink3,
-                            ink,
-                            FONT_BODY,
-                        ))
-                    },
-                ),
-        )
-        .when(!typ.compact, |el| {
-            el.child(photo_chip(fields.chip, typ, metrics, tokens))
-        });
-
-    let ghost: Option<PhotoGhost> = appearance.map(|appearance| PhotoGhost {
-        card_w,
-        card_h,
-        typ,
-        appearance: appearance.clone(),
-        brand: brand.to_owned().into(),
-        model: model.to_owned().into(),
-        wm: watermark.to_owned().into(),
-        pct: pct_text.clone().into(),
-        link: fields.link.clone().into(),
-        ident: fields.ident.clone().into(),
-        power: fields.power.to_owned().into(),
-        chip: fields.chip,
-        level,
-        low: fields.low,
-        tone: orb_tone(level, snap),
-        theme,
-        batt,
-        ink,
-        ink2,
-        ink3,
-        wm_color,
-        metrics,
-        tokens,
-    });
-
-    let ghost_for_drag = ghost.clone();
-    let drag_start_view = view.clone();
-    let move_view = view.clone();
-    let move_target = status.id.clone();
-    let drop_view = view.clone();
-    let drop_target = status.id.clone();
-    let drag_target = status.id.clone();
-    div()
+    let card = div()
         .id(card_id)
         .flex_none()
         .relative()
@@ -4434,75 +4685,26 @@ fn photo_summary_card(
         .on_click(move |_, _, _| {
             crate::state::send_global_action(summary_card_click_action());
         })
-        .on_drag_move::<DeviceDrag>(move |event, _, cx| {
-            let source = event.drag(cx).id.clone();
-            if source == drag_target {
-                return;
-            }
-            let view = move_view.clone();
-            let target = move_target.clone();
-            view.update(cx, |view, cx| {
-                if view.drag_target.as_deref() != Some(target.as_str()) {
-                    view.drag_target = Some(target);
-                    cx.notify();
-                }
-            });
-        })
-        .on_drop(move |payload: &DeviceDrag, _, cx| {
-            let source = payload.id.clone();
-            let target = drop_target.clone();
-            drop_view.update(cx, |view, cx| {
-                view.commit_device_reorder(source, target, cx)
-            });
-        })
-        .child(photo_card_surface(
+        .child(photo_card_shell(
             "summary-photo-surface",
-            ControlStyle::new(*theme, metrics),
+            theme,
+            metrics,
+            tokens,
             textures,
             window_size,
-            div()
-                .relative()
-                .w_full()
-                .h(px(metrics.s(card_h)))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(metrics.s(card_w * 0.032)))
-                        .flex()
-                        .items_center()
-                        .child(watermark_el),
-                )
-                .when(appearance.is_none_or(|a| a.draft.glow), |el| {
-                    el.child(photo_glow(card_w, card_h, metrics, theme.id))
-                })
-                .when_some(
-                    appearance.and_then(|a| {
-                        a.picture(card_w, card_h, metrics, theme.id, snap.photo_replay)
-                    }),
-                    |el, picture| el.child(picture),
-                )
-                .when_some(orb_layer, |el, orb| el.child(orb))
-                .child(
-                    div()
-                        .size_full()
-                        .pt(px(metrics.s(typ.pad_top)))
-                        .px(px(metrics.s(typ.pad_x)))
-                        .pb(px(metrics.s(typ.pad_bottom)))
-                        .flex()
-                        .flex_col()
-                        .child(top)
-                        .child(stage)
-                        .child(bot),
-                ),
+            card_w,
+            card_h,
+            &model,
+            orb_size,
+            top,
+            Vec::new(),
+            None,
         ))
         .when_some(
             refresh_card_overlay(metrics, tokens, &snap.refresh_fx),
             |el, overlay| el.child(overlay),
         )
-        .child(
+        .child(with_device_drag_source(
             div()
                 .id(gpui::ElementId::named_usize(
                     "summary-grip",
@@ -4526,24 +4728,15 @@ fn photo_summary_card(
                         a: 0.28,
                     }))
                 })
-                .on_drag(
-                    DeviceDrag {
-                        id: status.id.clone(),
-                        label: logic::display_label(&status.label),
-                    },
-                    move |payload, _, _, cx| {
-                        drag_start_view.update(cx, |view, cx| {
-                            view.drag_source = Some(payload.id.clone());
-                            view.ensure_fx_ticker(cx);
-                            cx.notify();
-                        });
-                        let label: SharedString = payload.label.clone().into();
-                        let photo = ghost_for_drag.clone();
-                        cx.new(move |_| DragGhost { label, photo })
-                    },
-                )
                 .child(line_icon(LineIconName::Move, metrics.s(15.0), ink3)),
-        )
+            DeviceDrag {
+                id: status.id.clone(),
+                label: logic::display_label(&status.label),
+            },
+            ghost,
+            view,
+        ));
+    with_device_drag_target(card, &status.id, view)
 }
 
 #[derive(Clone)]
@@ -5353,7 +5546,7 @@ fn photo_empty_tile(
                         )),
                 ),
         ))
-        .press_feedback()
+        .press_feedback(metrics)
 }
 
 /// Size the SVG from photo-card container units, not from a fixed device zoom.
@@ -5541,15 +5734,7 @@ fn card_display(status: &BatteryStatus, good: i32, warn: i32) -> CardDisplay {
 }
 
 fn card_ident(status: &BatteryStatus) -> String {
-    if status.vid.trim().is_empty() && status.pid.trim().is_empty() {
-        if status.id.is_empty() {
-            "—".to_owned()
-        } else {
-            status.id.clone()
-        }
-    } else {
-        logic::device_ident(&status.vid, &status.pid, "")
-    }
+    logic::card_ident_text(&status.profile, &status.vid, &status.pid, &status.id)
 }
 
 /// Device silhouette resolved with `ui_logic::card::resolve_card_icon`.
@@ -6380,71 +6565,19 @@ fn photo_device_card(
     let ink2: Hsla = tokens.ink2().into();
     let ink3: Hsla = tokens.ink3().into();
     let accent: Hsla = tokens.accent().into();
-    let fields = card_display(status, snap.good, snap.warn);
-    let level = fields.level;
-    let batt: Hsla = photo_band_rgba(level, status, snap, tokens).into();
-    let typ = photo_typography(card_w);
-    let appearance = snap
-        .photo_cards
-        .as_ref()
-        .and_then(|cards| cards.get(&status.id));
-    let brand = appearance.map_or(fields.brand.as_str(), |a| a.draft.brand.as_str());
-    let model = appearance.map_or(fields.model.as_str(), |a| a.draft.name.as_str());
-    let watermark =
-        appearance.map_or_else(|| card_icon(status).watermark(), |a| a.draft.wm.as_str());
-    let wm_size = watermark_font_size(card_w, card_h, watermark);
-    let wm_color: Hsla = tokens.color("pcard-wm").into();
+    let model = photo_card_model(status, snap, tokens, card_w, card_h);
+    let typ = model.typ;
+    // 设备页使用独立的 frame-height 上限公式；总览页仍用上方简化公式。
     let orb_size = photo_card_orb_size(card_w, card_h);
     let card_id = format!("device-photo-{}", status.id);
     let fade_key: SharedString = format!("pcard-hover-{}", status.id).into();
     let id = status.id.clone();
     let label = status.label.clone();
-    let pct_text = logic::percent(level.map(f64::from));
-    let bump_w = snap.refresh_fx.bump_weight();
-    let pct_color = bumped_pct_color(
-        if fields.low {
-            tokens.color("ink-low").into()
-        } else {
-            ink
-        },
-        accent,
-        bump_w,
-    );
     let grip_bg = grip_background();
-    let ghost: Option<PhotoGhost> = appearance.map(|appearance| PhotoGhost {
-        card_w,
-        card_h,
-        typ,
-        appearance: appearance.clone(),
-        brand: brand.to_owned().into(),
-        model: model.to_owned().into(),
-        wm: watermark.to_owned().into(),
-        pct: pct_text.clone().into(),
-        link: fields.link.clone().into(),
-        ident: fields.ident.clone().into(),
-        power: fields.power.to_owned().into(),
-        chip: fields.chip,
-        level,
-        low: fields.low,
-        tone: orb_tone(level, snap),
-        theme,
-        batt,
-        ink,
-        ink2,
-        ink3,
-        wm_color,
-        metrics,
-        tokens,
-    });
-    let ghost_for_drag = ghost.clone();
+    let ghost = photo_card_ghost(&model, card_w, card_h, theme, metrics, tokens);
 
     let hover_view = view.clone();
     let hover_id = id.clone();
-    let drag_view = view.clone();
-    let drag_source = id.clone();
-    let move_target = id.clone();
-    let drop_view = view.clone();
-    let drop_target = id.clone();
     let pending_view = view.clone();
     let pending_id = id.clone();
     let delete_view = view.clone();
@@ -6455,7 +6588,7 @@ fn photo_device_card(
     let rename_view = view.clone();
     let rename_id = id.clone();
     let rename_label = label.clone();
-    let model_tip: SharedString = model.to_owned().into();
+    let model_tip: SharedString = model.model.clone();
     let tip_style = ControlStyle::new(*theme, metrics);
 
     // Header: brand / model (rename target) / mini battery + percent.
@@ -6470,7 +6603,7 @@ fn photo_device_card(
         .pr(px(metrics.s(controls_reserve)))
         .child(
             styled_text(
-                brand.to_owned(),
+                model.brand.clone(),
                 typ.brand,
                 FontWeight::EXTRA_BOLD,
                 ink,
@@ -6512,7 +6645,7 @@ fn photo_device_card(
                     });
                 })
                 .child(styled_text(
-                    model.to_owned(),
+                    model.model.clone(),
                     typ.model,
                     FontWeight::NORMAL,
                     ink2,
@@ -6522,111 +6655,7 @@ fn photo_device_card(
                 )),
         );
     }
-    top = top.child(
-        div()
-            .relative()
-            .top(px(metrics.s(bump_lift(bump_w))))
-            .mt(px(metrics.s(typ.content_w * 0.026)))
-            .flex()
-            .items_center()
-            .gap(px(metrics.s(typ.gap_batt)))
-            .child(battery_glyph(metrics, typ.content_w, level, batt, ink))
-            .child(styled_text(
-                pct_text,
-                typ.pct,
-                FontWeight::BOLD,
-                pct_color,
-                metrics,
-                FONT_NUM,
-                1.15,
-            ))
-            .when(fields.low, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .rounded_full()
-                        .px(px(metrics.s(typ.content_w * 0.02)))
-                        .py(px(metrics.s(typ.content_w * 0.006)))
-                        .bg(tokens.color("danger-bg"))
-                        .child(styled_text(
-                            "低电量",
-                            typ.tag,
-                            FontWeight::SEMIBOLD,
-                            tokens.color("ink-low").into(),
-                            metrics,
-                            FONT_BODY,
-                            1.15,
-                        )),
-                )
-            }),
-    );
-
-    let stage = div().relative().flex_1().min_h(px(0.0));
-    // The media layer is absolute inset 0: the orb is centred on the whole
-    // card, not on the middle grid row.
-    let orb_layer = appearance
-        .is_none_or(|appearance| !appearance.has_picture())
-        .then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(photo_card_orb(
-                    theme,
-                    metrics,
-                    orb_tone(level, snap),
-                    batt,
-                    metrics.s(orb_size),
-                    vxe_ui::motion::orb_clock_ms(),
-                ))
-        });
-
-    let bot = div()
-        .relative()
-        .flex_none()
-        .flex()
-        .items_end()
-        .gap(px(metrics.s(typ.content_w * 0.02)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(metrics.s(typ.gap_meta)))
-                .when(appearance.is_none_or(|a| a.draft.link), |el| {
-                    el.child(photo_meta_link_row(&fields.link, typ, metrics, ink3, ink))
-                })
-                .when(appearance.is_none_or(|a| a.draft.ident), |el| {
-                    el.child(photo_meta_row(
-                        "设备标识",
-                        &fields.ident,
-                        typ,
-                        metrics,
-                        ink3,
-                        ink,
-                        FONT_MONO,
-                    ))
-                })
-                .when(!typ.compact && appearance.is_none_or(|a| a.draft.power), |el| {
-                    el.child(photo_meta_row(
-                        "供电状态",
-                        fields.power,
-                        typ,
-                        metrics,
-                        ink3,
-                        ink,
-                        FONT_BODY,
-                    ))
-                }),
-        )
-        .when(!typ.compact, |el| {
-            el.child(photo_chip(fields.chip, typ, metrics, tokens))
-        });
-
-    let watermark_el = vertical_watermark(watermark, wm_size, metrics, wm_color);
+    top = top.child(photo_card_power_row(&model, metrics, tokens));
 
     // Top-right controls: grip (idle) / delete + config (hover) / confirm pill.
     let controls: AnyElement = if pending {
@@ -6662,7 +6691,7 @@ fn photo_device_card(
                     a: 0.96,
                 }),
             ))
-            .press_feedback()
+            .press_feedback(metrics)
             .into_any_element()
     } else if snap.photo_editing {
         let cfg_hover_view = config_view.clone();
@@ -6724,7 +6753,7 @@ fn photo_device_card(
                             cx.stop_propagation();
                             Triggers::open(cx, format!("cfg-{cfg_click_id}"));
                         })
-                        .press_feedback()
+                        .press_feedback(metrics)
                         .into_any_element()
                 }
             })
@@ -6777,14 +6806,13 @@ fn photo_device_card(
                             p,
                         )
                     })
-                    .press_feedback(),
+                    .press_feedback(metrics),
             )
             .into_any_element()
     } else {
         let grip_view = view.clone();
         let grip_id = id.clone();
-        let drag_start_view = drag_view.clone();
-        let drag_id = drag_source;
+        let drag_id = id.clone();
         let drag_label = label.clone();
         let diag_view = view.clone();
         let diag_device_id = id.clone();
@@ -6831,9 +6859,9 @@ fn photo_device_card(
                         metrics.s(15.0),
                         diag_icon_color,
                     ))
-                    .press_feedback(),
+                    .press_feedback(metrics),
             )
-            .child(
+            .child(with_device_drag_source(
                 div()
                     .id(gpui::ElementId::named_usize(
                         "device-photo-grip",
@@ -6857,24 +6885,14 @@ fn photo_device_card(
                     .on_hover(move |hovered, _, cx| {
                         notify_hover(&grip_view, &grip_id, *hovered, cx)
                     })
-                    .on_drag(
-                        DeviceDrag {
-                            id: drag_id,
-                            label: drag_label,
-                        },
-                        move |payload, _, _, cx| {
-                            drag_start_view.update(cx, |view, cx| {
-                                view.drag_source = Some(payload.id.clone());
-                                view.ensure_fx_ticker(cx);
-                                cx.notify();
-                            });
-                            let label: SharedString = payload.label.clone().into();
-                            let photo = ghost_for_drag.clone();
-                            cx.new(move |_| DragGhost { label, photo })
-                        },
-                    )
                     .child(line_icon(LineIconName::Move, metrics.s(15.0), ink3)),
-            )
+                DeviceDrag {
+                    id: drag_id,
+                    label: drag_label,
+                },
+                ghost,
+                view,
+            ))
             .into_any_element()
     };
 
@@ -6884,11 +6902,7 @@ fn photo_device_card(
     let card_hover_id = id.clone();
     let card_lottie_view = view.clone();
     let card_lottie_id = id.clone();
-    let card_drag_view = drag_view.clone();
-    let card_drag_target = move_target;
-    let card_drop_view = drop_view;
-    let card_drop_target = drop_target;
-    div()
+    let card = div()
         .id(card_id)
         .flex_none()
         .relative()
@@ -6919,27 +6933,6 @@ fn photo_device_card(
                 });
             }
         })
-        .on_drag_move::<DeviceDrag>(move |event, _, cx| {
-            let source = event.drag(cx).id.clone();
-            if source == card_drag_target {
-                return;
-            }
-            let view = card_drag_view.clone();
-            let target = card_drag_target.clone();
-            view.update(cx, |view, cx| {
-                if view.drag_target.as_deref() != Some(target.as_str()) {
-                    view.drag_target = Some(target);
-                    cx.notify();
-                }
-            });
-        })
-        .on_drop(move |payload: &DeviceDrag, _, cx| {
-            let source = payload.id.clone();
-            let target = card_drop_target.clone();
-            card_drop_view.update(cx, |view, cx| {
-                view.commit_device_reorder(source, target, cx)
-            });
-        })
         .on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
             if let Some(path) = paths.0.first() {
                 cx.stop_propagation();
@@ -6949,75 +6942,50 @@ fn photo_device_card(
                 ));
             }
         })
-        .child(photo_card_surface(
-            fade_key,
-            ControlStyle::new(*theme, metrics),
-            textures,
-            window_size,
-            div()
-                .relative()
-                .w_full()
-                .h(px(metrics.s(card_h)))
-                .overflow_hidden()
-                .child(
+        .child({
+            let mut overlays = Vec::new();
+            if snap.photo_editing {
+                overlays.push(
                     div()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(metrics.s(card_w * 0.032)))
-                        .flex()
-                        .items_center()
-                        .child(watermark_el),
-                )
-                .when(appearance.is_none_or(|a| a.draft.glow), |el| {
-                    el.child(photo_glow(card_w, card_h, metrics, theme.id))
-                })
-                .when_some(
-                    appearance.and_then(|a| {
-                        a.picture(card_w, card_h, metrics, theme.id, snap.photo_replay)
-                    }),
-                    |el, picture| el.child(picture),
-                )
-                .when_some(orb_layer, |el, orb| el.child(orb))
-                .when(snap.photo_editing, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset(px(metrics.s(6.0)))
-                            .rounded(px(metrics.s(14.0)))
-                            .border_1()
-                            .border_dashed()
-                            .border_color(accent.opacity(0.55)),
-                    )
-                })
-                .when(drag_target, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset(px(metrics.s(2.0)))
-                            .rounded(px(metrics.s(18.0)))
-                            .border_1()
-                            .border_color(accent),
-                    )
-                })
-                .child(
+                        .inset(px(metrics.s(6.0)))
+                        .rounded(px(metrics.s(14.0)))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(accent.opacity(0.55)),
+                );
+            }
+            if drag_target {
+                overlays.push(
                     div()
-                        .size_full()
-                        .pt(px(metrics.s(typ.pad_top)))
-                        .px(px(metrics.s(typ.pad_x)))
-                        .pb(px(metrics.s(typ.pad_bottom)))
-                        .flex()
-                        .flex_col()
-                        .child(top)
-                        .child(stage)
-                        .child(bot),
-                )
-                .child(controls),
-        ))
+                        .absolute()
+                        .inset(px(metrics.s(2.0)))
+                        .rounded(px(metrics.s(18.0)))
+                        .border_1()
+                        .border_color(accent),
+                );
+            }
+            photo_card_shell(
+                fade_key,
+                theme,
+                metrics,
+                tokens,
+                textures,
+                window_size,
+                card_w,
+                card_h,
+                &model,
+                orb_size,
+                top,
+                overlays,
+                Some(controls),
+            )
+        })
         .when_some(
             refresh_card_overlay(metrics, tokens, &snap.refresh_fx),
             |el, overlay| el.child(overlay),
-        )
+        );
+    with_device_drag_target(card, &status.id, view)
 }
 
 /// Shared inline rename field with Esc-cancel.
@@ -7082,7 +7050,7 @@ fn photo_add_tile(
             TextSpec::new(FONT_BODY, 13.0, FontWeight::BOLD).scaled(metrics),
             ink,
         ))
-        .press_feedback()
+        .press_feedback(metrics)
 }
 
 /// All configured devices are absent (`hiddenCount > 0` wide empty card).
@@ -7331,7 +7299,7 @@ fn settings_preview_button(
         .when(!active, |el| {
             el.hover(|el| el.border_color(tokens.color("ctrl-line-hover")))
         })
-        .press_feedback()
+        .press_feedback(metrics)
 }
 
 fn settings_display_options() -> [SegmentedOption; 2] {
@@ -7373,7 +7341,7 @@ fn about_version_pill(metrics: Metrics, accent: Hsla, light: bool) -> impl IntoE
     let line_hover = accent_rgba.opacity(if light { 0.52 } else { 0.58 });
     let ring_rest = accent_rgba.opacity(0.0);
     let ring_hover = accent_rgba.opacity(if light { 0.10 } else { 0.12 });
-    let version = env!("VXE_VERSION");
+    let version = "v3.7.4";
     hover_fade("settings-about-version", 180.0, move |progress| {
         let bg: Hsla = lerp_color(bg_rest, bg_hover, progress).into();
         let line: Hsla = lerp_color(line_rest, line_hover, progress).into();
@@ -7405,20 +7373,43 @@ fn about_version_pill(metrics: Metrics, accent: Hsla, light: bool) -> impl IntoE
                 ink,
             ))
     })
-    .with_press()
+    .with_press(metrics)
 }
 
-fn about_github_button(metrics: Metrics) -> impl IntoElement {
+fn about_hover_bg_svg(progress: f32) -> &'static str {
+    static SVGS: std::sync::OnceLock<[String; 25]> = std::sync::OnceLock::new();
+    let step = (vxe_ui::icons::quantize_progress(progress) * 24.0).round() as usize;
+    let svgs = SVGS.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let angle = 35.0 * index as f32 / 24.0;
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -8 72 70"><rect width="45" height="45" rx="10" fill="currentColor" transform="rotate({angle:.2} 22.5 45)"/></svg>"##
+            )
+        })
+    });
+    &svgs[step.min(24)]
+}
+
+fn github_icon_svg() -> &'static str {
+    static SVG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SVG.get_or_init(|| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><path fill="currentColor" d="{GITHUB_MARK_PATH}"/></svg>"#
+        )
+    })
+}
+
+fn about_social_button(
+    id: &'static str,
+    icon_svg: &'static str,
+    icon_size: f32,
+    url: &'static str,
+    metrics: Metrics,
+) -> impl IntoElement {
     let side = metrics.s(45.0);
-    let icon_svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><path fill="currentColor" d="{GITHUB_MARK_PATH}"/></svg>"#
-    );
-    hover_fade("settings-about-github", 300.0, move |progress| {
-        let angle = 35.0 * progress;
+    hover_fade(id, 300.0, move |progress| {
         // 画布向四周放开，容纳绕底边旋转 35° 后向右/上/下伸出的底色块。
-        let bg_svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -8 72 70"><rect width="45" height="45" rx="10" fill="currentColor" transform="rotate({angle:.2} 22.5 45)"/></svg>"##
-        );
+        let bg_svg = about_hover_bg_svg(progress);
         let overlay = Hsla::from(Rgba {
             r: 156.0 / 255.0,
             g: 156.0 / 255.0,
@@ -7432,13 +7423,13 @@ fn about_github_button(metrics: Metrics) -> impl IntoElement {
             a: 0.466,
         });
         div()
-            .id("settings-about-github")
+            .id(id)
             .relative()
             .flex_none()
             .size(px(side))
             .cursor_pointer()
-            .on_click(|_, _, _| {
-                let _ = vxe_win::winutil::open_url(VXE_GITHUB_URL);
+            .on_click(move |_, _, _| {
+                let _ = vxe_win::winutil::open_url(url);
             })
             .child(
                 div()
@@ -7467,73 +7458,31 @@ fn about_github_button(metrics: Metrics) -> impl IntoElement {
                     .child(
                         svg()
                             .data(icon_svg.as_bytes())
-                            .size(px(metrics.s(24.0)))
+                            .size(px(metrics.s(icon_size)))
                             .text_color(gpui::rgb(0xffffff)),
                     ),
             )
     })
 }
 
+fn about_github_button(metrics: Metrics) -> impl IntoElement {
+    about_social_button(
+        "settings-about-github",
+        github_icon_svg(),
+        24.0,
+        VXE_GITHUB_URL,
+        metrics,
+    )
+}
+
 fn about_qq_button(metrics: Metrics) -> impl IntoElement {
-    let side = metrics.s(45.0);
-    hover_fade("settings-about-qq", 300.0, move |progress| {
-        let angle = 35.0 * progress;
-        let bg_svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -8 72 70"><rect width="45" height="45" rx="10" fill="currentColor" transform="rotate({angle:.2} 22.5 45)"/></svg>"##
-        );
-        let overlay = Hsla::from(Rgba {
-            r: 156.0 / 255.0,
-            g: 156.0 / 255.0,
-            b: 156.0 / 255.0,
-            a: 0.466 * progress,
-        });
-        let border = Hsla::from(Rgba {
-            r: 156.0 / 255.0,
-            g: 156.0 / 255.0,
-            b: 156.0 / 255.0,
-            a: 0.466,
-        });
-        div()
-            .id("settings-about-qq")
-            .relative()
-            .flex_none()
-            .size(px(side))
-            .cursor_pointer()
-            .on_click(|_, _, _| {
-                let _ = vxe_win::winutil::open_url(VXE_QQ_GROUP_URL);
-            })
-            .child(
-                div()
-                    .absolute()
-                    .left(px(metrics.s(-2.0)))
-                    .top(px(metrics.s(-8.0)))
-                    .child(
-                        svg()
-                            .data(bg_svg.as_bytes())
-                            .w(px(metrics.s(72.0)))
-                            .h(px(metrics.s(70.0)))
-                            .text_color(gpui::rgb(0x181818)),
-                    ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(side))
-                    .rounded(px(metrics.s(10.0)))
-                    .border_1()
-                    .border_color(border)
-                    .bg(solid_background(overlay))
-                    .child(
-                        svg()
-                            .data(QQ_LOGO_SVG.as_bytes())
-                            .size(px(metrics.s(28.0)))
-                            .text_color(gpui::rgb(0xffffff)),
-                    ),
-            )
-    })
+    about_social_button(
+        "settings-about-qq",
+        QQ_LOGO_SVG,
+        28.0,
+        VXE_QQ_GROUP_URL,
+        metrics,
+    )
 }
 
 fn about_action_buttons(metrics: Metrics) -> impl IntoElement {
@@ -7752,6 +7701,135 @@ fn taskbar_arrow_svg(direction: i32) -> String {
     )
 }
 
+fn persist_taskbar_selected(state: &Entity<AppState>, next: Vec<String>, cx: &mut App) {
+    state.update(cx, |app, cx| {
+        if let Err(error) = app.store.set("taskbar_selected", serde_json::json!(next)) {
+            eprintln!("[settings] taskbar_selected: {error}");
+        }
+        ensure_taskbar_selected_mode(&mut app.store);
+        cx.notify();
+    });
+}
+
+fn toggle_taskbar_selected(state: &Entity<AppState>, id: &str, cx: &mut App) {
+    state.update(cx, |app, cx| {
+        let next = taskbar_selected_toggle(&app.store.taskbar_selected(), id);
+        if let Err(error) = app.store.set("taskbar_selected", serde_json::json!(next)) {
+            eprintln!("[settings] taskbar_selected: {error}");
+        }
+        ensure_taskbar_selected_mode(&mut app.store);
+        cx.notify();
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn taskbar_move_button(
+    id_prefix: &str,
+    id: &str,
+    direction: i32,
+    disabled: bool,
+    hover: Hsla,
+    ink: Hsla,
+    state: &Entity<AppState>,
+    metrics: Metrics,
+) -> AnyElement {
+    let move_state = state.clone();
+    let move_id = id.to_owned();
+    let icon = taskbar_arrow_svg(direction);
+    let mut button = div()
+        .id(format!("{id_prefix}-taskbar-move-{id}-{direction}"))
+        .flex_none()
+        .size(px(metrics.s(20.0)))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center();
+    if disabled {
+        button = button.opacity(0.3).cursor_default();
+    } else {
+        button = button
+            .cursor_pointer()
+            .hover(move |el| el.bg(hover))
+            .on_click(move |_, _, cx| {
+                let current = move_state.read(cx).store.taskbar_selected();
+                if let Some(next) = taskbar_selected_move(&current, &move_id, direction) {
+                    persist_taskbar_selected(&move_state, next, cx);
+                }
+            });
+    }
+    button
+        .child(
+            svg()
+                .data(icon.as_bytes())
+                .size(px(metrics.s(11.0)))
+                .text_color(ink),
+        )
+        .into_any_element()
+}
+
+fn with_taskbar_pill_drag(
+    pill: gpui::Stateful<gpui::Div>,
+    id: &str,
+    label: &str,
+    view: &Entity<MainView>,
+) -> gpui::Stateful<gpui::Div> {
+    let drag_start_view = view.clone();
+    let move_view = view.clone();
+    let move_target_id = id.to_owned();
+    let drop_view = view.clone();
+    pill.on_drag(
+        TaskbarPillDrag {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        },
+        move |payload, _, _, cx| {
+            drag_start_view.update(cx, |view, cx| {
+                view.taskbar_drag_source = Some(payload.id.clone());
+                view.taskbar_drag_target = None;
+                cx.notify();
+            });
+            let label: SharedString = payload.label.clone().into();
+            cx.new(move |_| DragGhost { label, photo: None })
+        },
+    )
+    .on_drag_move::<TaskbarPillDrag>(move |event, _, cx| {
+        let source = event.drag(cx).id.clone();
+        if source == move_target_id {
+            return;
+        }
+        let after = event.event.position.x > event.bounds.center().x;
+        let next = (move_target_id.clone(), after);
+        move_view.update(cx, |view, cx| {
+            if view.taskbar_drag_target.as_ref() != Some(&next) {
+                view.taskbar_drag_target = Some(next);
+                cx.notify();
+            }
+        });
+    })
+    .on_drop(move |payload: &TaskbarPillDrag, _, cx| {
+        let source = payload.id.clone();
+        drop_view.update(cx, |view, cx| {
+            let target = view.taskbar_drag_target.take();
+            view.taskbar_drag_source = None;
+            if let Some((to, after)) = target {
+                let current = view.state.read(cx).store.taskbar_selected();
+                if let Some(next) = taskbar_selected_reorder(&current, &source, &to, after) {
+                    view.state.update(cx, |app, cx| {
+                        if let Err(error) =
+                            app.store.set("taskbar_selected", serde_json::json!(next))
+                        {
+                            eprintln!("[settings] taskbar_selected: {error}");
+                        }
+                        ensure_taskbar_selected_mode(&mut app.store);
+                        cx.notify();
+                    });
+                }
+            }
+            cx.notify();
+        });
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn taskbar_device_pills(
     snap: &Snapshot,
@@ -7884,19 +7962,7 @@ fn taskbar_device_pills(
                     .cursor_pointer()
                     .hover(move |el| el.border_color(tokens.color("ctrl-line-hover")))
                     .on_click(move |_, _, cx| {
-                        let add_state = add_state.clone();
-                        let add_id = add_id.clone();
-                        add_state.update(cx, |app, cx| {
-                            let next =
-                                taskbar_selected_toggle(&app.store.taskbar_selected(), &add_id);
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
+                        toggle_taskbar_selected(&add_state, &add_id, cx);
                     })
                     .child(settings_text(
                         label.clone(),
@@ -7905,7 +7971,7 @@ fn taskbar_device_pills(
                         ink,
                         metrics,
                     ))
-                    .press_feedback(),
+                    .press_feedback(metrics),
             );
         }
         add_block = add_block.child(row);
@@ -7946,16 +8012,7 @@ fn taskbar_selected_pill(
         .pr(px(metrics.s(3.0)))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            let remove_state = remove_state.clone();
-            let remove_id = remove_id.clone();
-            remove_state.update(cx, |app, cx| {
-                let next = taskbar_selected_toggle(&app.store.taskbar_selected(), &remove_id);
-                if let Err(error) = app.store.set("taskbar_selected", serde_json::json!(next)) {
-                    eprintln!("[settings] taskbar_selected: {error}");
-                }
-                ensure_taskbar_selected_mode(&mut app.store);
-                cx.notify();
-            });
+            toggle_taskbar_selected(&remove_state, &remove_id, cx);
         })
         .child(settings_text(
             label.to_owned(),
@@ -7966,53 +8023,19 @@ fn taskbar_selected_pill(
         ));
 
     let arrow = |direction: i32, disabled: bool| -> AnyElement {
-        let move_state = state.clone();
-        let move_id = id.to_owned();
-        let icon = taskbar_arrow_svg(direction);
-        let mut button = div()
-            .id(format!("settings-taskbar-move-{id}-{direction}"))
-            .flex_none()
-            .size(px(metrics.s(20.0)))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center();
-        if disabled {
-            button = button.opacity(0.3).cursor_default();
-        } else {
-            button = button
-                .cursor_pointer()
-                .hover(move |el| el.bg(tokens.color("stepper-hover")))
-                .on_click(move |_, _, cx| {
-                    let current = move_state.read(cx).store.taskbar_selected();
-                    if let Some(next) = taskbar_selected_move(&current, &move_id, direction) {
-                        move_state.update(cx, |app, cx| {
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
-                    }
-                });
-        }
-        button
-            .child(
-                svg()
-                    .data(icon.as_bytes())
-                    .size(px(metrics.s(11.0)))
-                    .text_color(ink),
-            )
-            .into_any_element()
+        taskbar_move_button(
+            "settings",
+            id,
+            direction,
+            disabled,
+            tokens.color("stepper-hover").into(),
+            ink,
+            state,
+            metrics,
+        )
     };
 
-    let drag_start_view = view.clone();
-    let move_view = view.clone();
-    let move_target_id = id.to_owned();
-    let drop_view = view.clone();
-    let mut pill = div()
+    let pill = div()
         .id(format!("settings-taskbar-pill-{id}"))
         .relative()
         .flex_none()
@@ -8030,60 +8053,10 @@ fn taskbar_selected_pill(
         .cursor_pointer()
         .when(dragged, |el| el.opacity(0.4))
         .when(!online, |el| el.opacity(0.6))
-        .on_drag(
-            TaskbarPillDrag {
-                id: id.to_owned(),
-                label: label.to_owned(),
-            },
-            move |payload, _, _, cx| {
-                drag_start_view.update(cx, |view, cx| {
-                    view.taskbar_drag_source = Some(payload.id.clone());
-                    view.taskbar_drag_target = None;
-                    cx.notify();
-                });
-                let label: SharedString = payload.label.clone().into();
-                cx.new(move |_| DragGhost { label, photo: None })
-            },
-        )
-        .on_drag_move::<TaskbarPillDrag>(move |event, _, cx| {
-            let source = event.drag(cx).id.clone();
-            if source == move_target_id {
-                return;
-            }
-            let after = event.event.position.x > event.bounds.center().x;
-            let next = (move_target_id.clone(), after);
-            move_view.update(cx, |view, cx| {
-                if view.taskbar_drag_target.as_ref() != Some(&next) {
-                    view.taskbar_drag_target = Some(next);
-                    cx.notify();
-                }
-            });
-        })
-        .on_drop(move |payload: &TaskbarPillDrag, _, cx| {
-            let source = payload.id.clone();
-            drop_view.update(cx, |view, cx| {
-                let target = view.taskbar_drag_target.take();
-                view.taskbar_drag_source = None;
-                if let Some((to, after)) = target {
-                    let current = view.state.read(cx).store.taskbar_selected();
-                    if let Some(next) = taskbar_selected_reorder(&current, &source, &to, after) {
-                        view.state.update(cx, |app, cx| {
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        })
         .child(name)
         .child(arrow(-1, index == 0))
         .child(arrow(1, index + 1 >= count));
+    let mut pill = with_taskbar_pill_drag(pill, id, label, view);
     if before {
         pill = pill.child(
             div()
@@ -8398,7 +8371,7 @@ fn settings_page(
                     ink2,
                     metrics,
                 ))
-                .press_feedback(),
+                .press_feedback(metrics),
         );
     } else if scale_dirty {
         let save_view = view.clone();
@@ -8426,7 +8399,7 @@ fn settings_page(
                     accent_fg,
                     metrics,
                 ))
-                .press_feedback(),
+                .press_feedback(metrics),
         );
     }
     scale_controls = scale_controls.child(scale_step);
@@ -9320,7 +9293,7 @@ fn settings_page(
                         TextSpec::new(FONT_BODY, 13.0, FontWeight::BOLD).scaled(metrics),
                         ink,
                     ))
-                    .press_feedback();
+                    .press_feedback(metrics);
                 pills = pills.child(pill);
             }
         }
@@ -9870,7 +9843,7 @@ fn settings_page(
             metrics,
         ));
     let record_button = if hotkey_enabled {
-        record_button.press_feedback().into_any_element()
+        record_button.press_feedback(metrics).into_any_element()
     } else {
         record_button.into_any_element()
     };
@@ -10200,13 +10173,37 @@ fn persist_store(
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Minimal token gradient parsing (primitives keep their parser private)
+// Token gradient parsing (shared with vxe-ui primitives)
 // ---------------------------------------------------------------------------
 
 pub(crate) fn gradient_bg(tokens: &Tokens, name: &str, fallback: Rgba) -> Background {
-    tokens
-        .raw(name)
-        .and_then(parse_gradient)
+    let Some(raw) = tokens.raw(name) else {
+        return solid_background(fallback);
+    };
+    let parsed = {
+        static CACHE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<String, Option<(f32, Rgba, Rgba)>>>,
+        > = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let cached = cache
+            .lock()
+            .ok()
+            .and_then(|map| map.get(raw).cloned());
+        match cached {
+            Some(value) => value,
+            None => {
+                let value = vxe_ui::tokens::parse_linear_gradient(raw);
+                if let Ok(mut map) = cache.lock() {
+                    if map.len() >= 128 {
+                        map.clear();
+                    }
+                    map.insert(raw.to_owned(), value);
+                }
+                value
+            }
+        }
+    };
+    parsed
         .map(|(angle, from, to)| {
             linear_gradient(
                 angle,
@@ -10215,138 +10212,6 @@ pub(crate) fn gradient_bg(tokens: &Tokens, name: &str, fallback: Rgba) -> Backgr
             )
         })
         .unwrap_or_else(|| solid_background(fallback))
-}
-
-fn parse_gradient(text: &str) -> Option<(f32, Rgba, Rgba)> {
-    let inner = text
-        .trim()
-        .strip_prefix("linear-gradient(")?
-        .strip_suffix(')')?;
-    let parts = split_top_level(inner, ',');
-    if parts.len() < 2 {
-        return None;
-    }
-    let (angle, start) = match parts[0]
-        .trim()
-        .strip_suffix("deg")
-        .and_then(|value| value.trim().parse::<f32>().ok())
-    {
-        Some(angle) => (angle, 1),
-        None => (180.0, 0),
-    };
-    let stops = &parts[start..];
-    if stops.len() < 2 {
-        return None;
-    }
-    Some((
-        angle,
-        parse_color(stops[0])?,
-        parse_color(stops[stops.len() - 1])?,
-    ))
-}
-
-fn parse_color(text: &str) -> Option<Rgba> {
-    let text = text.trim();
-    if let Some(hex) = text.strip_prefix('#') {
-        return parse_hex(hex);
-    }
-    let lower = text.to_ascii_lowercase();
-    let inner = lower
-        .strip_prefix("rgba(")
-        .or_else(|| lower.strip_prefix("rgb("))?
-        .strip_suffix(')')?;
-    let (channels, alpha) = match inner.split_once('/') {
-        Some((channels, alpha)) => (channels, Some(alpha.trim())),
-        None => (inner, None),
-    };
-    let parts: Vec<&str> = if channels.contains(',') {
-        channels.split(',').map(str::trim).collect()
-    } else {
-        channels.split_whitespace().collect()
-    };
-    if parts.len() < 3 {
-        return None;
-    }
-    let channel = |part: &str| -> Option<f32> {
-        if let Some(percent) = part.strip_suffix('%') {
-            Some((percent.trim().parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0))
-        } else {
-            Some((part.parse::<f32>().ok()? / 255.0).clamp(0.0, 1.0))
-        }
-    };
-    let alpha = match alpha.or_else(|| parts.get(3).copied()) {
-        Some(text) => {
-            if let Some(percent) = text.trim().strip_suffix('%') {
-                (percent.trim().parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0)
-            } else {
-                text.trim().parse::<f32>().ok()?.clamp(0.0, 1.0)
-            }
-        }
-        None => 1.0,
-    };
-    Some(Rgba {
-        r: channel(parts[0])?,
-        g: channel(parts[1])?,
-        b: channel(parts[2])?,
-        a: alpha,
-    })
-}
-
-fn parse_hex(hex: &str) -> Option<Rgba> {
-    if !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return None;
-    }
-    let digits: Vec<u8> = hex
-        .chars()
-        .map(|ch| ch.to_digit(16).unwrap_or(0) as u8)
-        .collect();
-    let (r, g, b, a) = match digits.len() {
-        3 => (digits[0] * 17, digits[1] * 17, digits[2] * 17, 0xff),
-        4 => (
-            digits[0] * 17,
-            digits[1] * 17,
-            digits[2] * 17,
-            digits[3] * 17,
-        ),
-        6 => (
-            digits[0] * 16 + digits[1],
-            digits[2] * 16 + digits[3],
-            digits[4] * 16 + digits[5],
-            0xff,
-        ),
-        8 => (
-            digits[0] * 16 + digits[1],
-            digits[2] * 16 + digits[3],
-            digits[4] * 16 + digits[5],
-            digits[6] * 16 + digits[7],
-        ),
-        _ => return None,
-    };
-    Some(Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: f32::from(a) / 255.0,
-    })
-}
-
-fn split_top_level(text: &str, delimiter: char) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut start = 0usize;
-    for (index, ch) in text.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ if ch == delimiter && depth == 0 => {
-                parts.push(text[start..index].trim());
-                start = index + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(text[start..].trim());
-    parts
 }
 
 // ---------------------------------------------------------------------------

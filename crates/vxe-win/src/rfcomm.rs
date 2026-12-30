@@ -453,33 +453,44 @@ fn frame_len(spec: ModelSpec, raw: &[u8]) -> Option<usize> {
 /// RFCOMM 是字节流，一次 `recv` 可能拿到半帧、两帧或者帧中间的一段，
 /// 所以不能假设「一次 recv = 一帧」。
 fn take_frame(buffer: &mut Vec<u8>) -> Option<(ModelSpec, Frame)> {
-    while let Some(&first) = buffer.first() {
+    let mut start = 0;
+    while start < buffer.len() {
+        let first = buffer[start];
         let Some(spec) = ALL_MODELS.iter().copied().find(|spec| spec.som == first) else {
-            buffer.remove(0);
+            start += 1;
             continue;
         };
-        if buffer.len() < 3 {
+        if buffer.len() - start < 3 {
+            if start > 0 {
+                buffer.drain(..start);
+            }
             return None;
         }
-        let Some(len) = frame_len(spec, buffer) else {
-            // The byte only looks like SOM and the header size is bogus: drop
-            // it and resync instead of getting stuck on the same byte forever.
-            buffer.remove(0);
+        let Some(len) = frame_len(spec, &buffer[start..]) else {
+            // 这个字节只是碰巧等于 SOM 且头部长度非法：跳过它重新同步。
+            start += 1;
             continue;
         };
-        if buffer.len() < len {
+        if buffer.len() - start < len {
+            if start > 0 {
+                buffer.drain(..start);
+            }
             return None;
         }
-        match decode_frame_with(spec, &buffer[..len]) {
+        let decoded = decode_frame_with(spec, &buffer[start..start + len]);
+        match decoded {
             Some(frame) => {
-                buffer.drain(..len);
+                buffer.drain(..start + len);
                 return Some((spec, frame));
             }
             // 这个字节只是碰巧等于 SOM，丢掉它接着找。
             None => {
-                buffer.remove(0);
+                start += 1;
             }
         }
+    }
+    if start > 0 {
+        buffer.clear();
     }
     None
 }
@@ -703,6 +714,46 @@ fn read_sony<S: RfcommIo>(socket: &S, bt_addr: u64, label: &str, v2: bool) -> Op
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SppBrand {
+    Samsung,
+    Soundcore,
+    Unknown,
+}
+
+/// 按 SDP 服务名/设备名识别 SPP 品牌，避免把非三星设备先塞进三星握手流程。
+fn spp_brand(name: &str) -> SppBrand {
+    let lower = name.to_ascii_lowercase();
+    if ["soundcore", "anker", "liberty"]
+        .iter()
+        .any(|keyword| lower.contains(keyword))
+    {
+        SppBrand::Soundcore
+    } else if ["samsung", "galaxy", "buds"]
+        .iter()
+        .any(|keyword| lower.contains(keyword))
+    {
+        SppBrand::Samsung
+    } else {
+        SppBrand::Unknown
+    }
+}
+
+fn read_spp<S: RfcommIo>(
+    socket: &S,
+    bt_addr: u64,
+    label: &str,
+    service_name: &str,
+) -> Option<RfcommDevice> {
+    match spp_brand(service_name) {
+        SppBrand::Samsung => read_samsung(socket, bt_addr, label),
+        SppBrand::Soundcore => read_soundcore(socket, bt_addr, label),
+        // 未知品牌保留安全回退：三星解析必须帧校验通过才回包，不会对噪声发送 ACK。
+        SppBrand::Unknown => read_samsung(socket, bt_addr, label)
+            .or_else(|| read_soundcore(socket, bt_addr, label)),
+    }
+}
+
 /// Soundcore：先按序列号确定电量档，再查电量与充电位。
 fn read_soundcore<S: RfcommIo>(socket: &S, bt_addr: u64, label: &str) -> Option<RfcommDevice> {
     let mut chunk = [0u8; 512];
@@ -772,8 +823,9 @@ fn scan_once() -> Vec<RfcommDevice> {
             continue;
         };
         let reading = match channel.kind {
-            rfcomm_sdp::ServiceKind::Spp => read_samsung(&socket, channel.bt_addr, &label)
-                .or_else(|| read_soundcore(&socket, channel.bt_addr, &label)),
+            rfcomm_sdp::ServiceKind::Spp => {
+                read_spp(&socket, channel.bt_addr, &label, &channel.name)
+            }
             rfcomm_sdp::ServiceKind::Nothing => read_nothing(&socket, channel.bt_addr, &label),
             rfcomm_sdp::ServiceKind::SonyV1 => read_sony(&socket, channel.bt_addr, &label, false),
             rfcomm_sdp::ServiceKind::SonyV2 => read_sony(&socket, channel.bt_addr, &label, true),
@@ -815,6 +867,11 @@ pub fn start() {
 /// 停止后台轮询线程（配置不再需要 RFCOMM 时调用）；之后可被 [`start`] 重新拉起。
 pub fn stop() {
     POLLER.stop();
+}
+
+/// 延长轮询保留期：期间 `stop()` 不会立刻杀线程，到期后自动退出。
+pub fn retain(duration: std::time::Duration) {
+    POLLER.retain(duration);
 }
 
 fn scan_and_store() {
@@ -982,6 +1039,28 @@ mod tests {
         assert_eq!(device.level, 80);
         assert!(device.channels[0].charging);
         assert_eq!(socket.sent.borrow().len(), 3);
+    }
+
+    #[test]
+    fn spp_dispatch_classifies_brand_and_never_sends_samsung_frames_to_soundcore() {
+        assert_eq!(super::spp_brand("Galaxy Buds3 Pro"), super::SppBrand::Samsung);
+        assert_eq!(super::spp_brand("Anker Soundcore Liberty 4"), super::SppBrand::Soundcore);
+        assert_eq!(super::spp_brand("未知耳机"), super::SppBrand::Unknown);
+
+        let serial = soundcore_reply([0x01, 0x05], b"12.343954000000000000");
+        let level = soundcore_reply([0x01, 0x03], &[80]);
+        let charging = soundcore_reply([0x01, 0x04], &[1]);
+        let socket = FakeSocket::new(vec![serial, level, charging]);
+        let device = super::read_spp(&socket, 1, "Soundcore", "Anker Soundcore Liberty 4")
+            .expect("Soundcore dispatch");
+        assert_eq!(device.level, 80);
+        let sent = socket.sent.borrow();
+        assert_eq!(sent.len(), 3, "仅发送 Soundcore 查询，不走三星握手");
+        assert_eq!(
+            sent[0].as_slice(),
+            rfcomm_brands::soundcore_request([0x01, 0x05]).as_slice()
+        );
+        assert!(sent.iter().all(|frame| frame.first() == Some(&0x08)));
     }
 
     use super::{

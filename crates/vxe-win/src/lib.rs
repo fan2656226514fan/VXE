@@ -18,6 +18,7 @@ pub mod bt;
 pub mod diag;
 pub mod discover;
 pub mod gatt;
+pub mod ghub;
 pub mod hid;
 pub mod hidbatt;
 mod hidden_window;

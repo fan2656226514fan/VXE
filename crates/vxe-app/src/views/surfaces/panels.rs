@@ -112,6 +112,7 @@ pub struct PanelView {
     refresh_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     ripple_ring: Option<Arc<gpui::RenderImage>>,
     _state_observation: Subscription,
+    _visibility_observation: Subscription,
 }
 
 impl PanelView {
@@ -119,10 +120,19 @@ impl PanelView {
         state: Entity<AppState>,
         mode: PanelMode,
         _rows: usize,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let observation = cx.observe(&state, |_view, _state, cx| cx.notify());
+        let visibility = {
+            let view = cx.weak_entity();
+            window.observe_window_visibility(move |_, window, cx| {
+                if !window.is_visible() {
+                    let _ = view.update(cx, |view, _| view.anim_ticker = false);
+                }
+                let _ = view.update(cx, |_, cx| cx.notify());
+            })
+        };
         Self {
             state,
             mode,
@@ -138,6 +148,7 @@ impl PanelView {
             refresh_bounds: Rc::new(Cell::new(None)),
             ripple_ring: None,
             _state_observation: observation,
+            _visibility_observation: visibility,
         }
     }
 
@@ -189,7 +200,7 @@ impl PanelView {
             source
         } else {
             fallback = crate::views::fallback_wallpaper(theme);
-            &fallback
+            fallback.as_ref()
         };
         let texture = glass::bake_window(source, &theme, physical_w, physical_h, scale, params);
         self.background_revision = Some(app.background_revision);
@@ -222,7 +233,7 @@ impl PanelView {
             (
                 app.theme,
                 PanelSettings::from_state(app),
-                app.statuses.clone(),
+                app.statuses_rc(),
                 app.last_refresh.clone(),
                 app.refresh_started,
                 base_metrics,
@@ -231,7 +242,7 @@ impl PanelView {
             )
         };
         let motion = window_motion::frame(self.state.read(cx), surface);
-        let metrics = window_motion::metrics(base_metrics, &motion);
+        let metrics = window_motion::metrics(base_metrics);
         let pal = pal(theme_id);
         let spin_ms = refresh_started.map(|start| start.elapsed().as_secs_f32() * 1000.0);
         let reduce_motion = cx.reduce_motion();
@@ -356,8 +367,8 @@ fn minimal_preview_card(
     spin_active: bool,
     spin_deg: f32,
 ) -> Div {
-    let shown = connected_first(statuses.to_vec());
-    let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
+    let shown = connected_first_refs(statuses.iter().collect());
+    let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).copied().collect();
     let more = shown.len().saturating_sub(visible.len());
     let summary = summary_figures(statuses);
     let avg = summary.avg;
@@ -769,7 +780,7 @@ fn minimal_hover_card(
     metrics: Metrics,
 ) -> Div {
     let shown = hover_statuses(statuses);
-    let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
+    let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).copied().collect();
     let mut body = div()
         .size_full()
         .rounded(px(metrics.s(10.0)))
@@ -916,7 +927,7 @@ impl Render for PanelView {
             (
                 Theme::from_id(app.theme),
                 PanelSettings::from_state(app),
-                app.statuses.clone(),
+                app.statuses_rc(),
                 app.refresh_started,
                 match self.mode {
                     PanelMode::Preview => {
@@ -952,13 +963,14 @@ impl Render for PanelView {
                 .map(vxe_ui::motion::refresh_spin_rotation)
                 .unwrap_or(0.0)
         };
-        self.anim_orbs = self.mode == PanelMode::Preview;
+        let visible = window.is_visible();
+        self.anim_orbs = self.mode == PanelMode::Preview && visible;
         self.anim_spin = spin_active;
         self.anim_ripple = refresh_fx.active;
         if self.anim_ripple || self.anim_spin {
             window.request_animation_frame();
         }
-        if !self.anim_ticker {
+        if !self.anim_ticker && visible {
             self.anim_ticker = true;
             cx.spawn_in(window, async move |weak, cx| {
                 loop {
@@ -966,6 +978,15 @@ impl Render for PanelView {
                         break;
                     };
                     let visible = cx.update(|window, _| window.is_visible()).unwrap_or(false);
+                    if !visible {
+                        let _ = cx.update(|_, app| {
+                            entity.update(app, |view, cx| {
+                                view.anim_ticker = false;
+                                cx.notify();
+                            })
+                        });
+                        break;
+                    }
                     // The tooltip window never activates; poll the global refresh
                     // clock so its ripple starts without waiting for a state-triggered draw.
                     let wanted = cx
@@ -979,7 +1000,7 @@ impl Render for PanelView {
                             veil::refresh_fx(refreshing, age, finish, false).active
                         })
                         .unwrap_or(false);
-                    if visible && wanted {
+                    if wanted {
                         cx.update(|window, app| {
                             entity.update(app, |_, cx| cx.notify());
                             window.refresh();
@@ -1003,7 +1024,7 @@ impl Render for PanelView {
             PanelMode::Hover => SurfaceId::Tooltip,
         };
         let motion = window_motion::frame(self.state.read(cx), surface);
-        let metrics = window_motion::metrics(base_metrics, &motion);
+        let metrics = window_motion::metrics(base_metrics);
         let style = ControlStyle::new(theme, metrics);
         let texture = self.texture.clone();
         let ripple_image = (!reduce_motion && refresh_fx.active)
@@ -1243,8 +1264,8 @@ fn preview_card(
     refresh_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     bump_w: f32,
 ) -> impl IntoElement {
-    let shown = connected_first(statuses.to_vec());
-    let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).collect();
+    let shown = connected_first_refs(statuses.iter().collect());
+    let visible: Vec<&DeviceStatus> = shown.iter().take(POPUP_MAX_ROWS).copied().collect();
     let more = shown.len().saturating_sub(visible.len());
     let summary = summary_figures(statuses);
     let ink: Hsla = tokens.ink().into();
@@ -1576,7 +1597,7 @@ fn preview_card(
                         app.send_action(AppAction::Hide(SurfaceId::Popup));
                         app.send_action(AppAction::OpenAdd);
                     })
-                    .press_feedback(),
+                    .press_feedback(metrics),
                 )
                 .child(
                     action_button("panel-open", "打开面板", true, None, metrics, tokens)
@@ -1585,7 +1606,7 @@ fn preview_card(
                             app.send_action(AppAction::Hide(SurfaceId::Popup));
                             app.send_action(AppAction::OpenMain(Some(MainPage::Summary)));
                         })
-                        .press_feedback(),
+                        .press_feedback(metrics),
                 ),
         )
 }
@@ -1783,7 +1804,7 @@ fn hover_card(
     bump_w: f32,
 ) -> impl IntoElement {
     let shown = hover_statuses(statuses);
-    let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).collect();
+    let visible: Vec<&DeviceStatus> = shown.iter().take(TOOLTIP_MAX_ROWS).copied().collect();
     let ink3: Hsla = tokens.ink3().into();
     let sync_text = match settings.last_refresh.as_deref() {
         Some(stamp) => format!("刷新 {stamp}"),
@@ -2047,6 +2068,7 @@ fn to_logic(status: &DeviceStatus) -> logic::DeviceStatus {
 }
 
 /// 点击面板：已连接（Ok）排最前，其余排在后面，未连接（Absent）最后。
+#[cfg(test)]
 fn connected_first(mut statuses: Vec<DeviceStatus>) -> Vec<DeviceStatus> {
     statuses.sort_by_key(|status| match status.state {
         BatteryState::Ok => 0u8,
@@ -2057,13 +2079,22 @@ fn connected_first(mut statuses: Vec<DeviceStatus>) -> Vec<DeviceStatus> {
     statuses
 }
 
+fn connected_first_refs(mut statuses: Vec<&DeviceStatus>) -> Vec<&DeviceStatus> {
+    statuses.sort_by_key(|status| match status.state {
+        BatteryState::Ok => 0u8,
+        BatteryState::Sleep => 1u8,
+        BatteryState::Error => 2u8,
+        BatteryState::Absent => 3u8,
+    });
+    statuses
+}
+
 /// 悬停面板：隐去未连接条目，其余按 connected_first 排序。
-fn hover_statuses(statuses: &[DeviceStatus]) -> Vec<DeviceStatus> {
-    connected_first(
+fn hover_statuses(statuses: &[DeviceStatus]) -> Vec<&DeviceStatus> {
+    connected_first_refs(
         statuses
             .iter()
             .filter(|status| logic::is_device_present(Some(&to_logic(status))))
-            .cloned()
             .collect(),
     )
 }

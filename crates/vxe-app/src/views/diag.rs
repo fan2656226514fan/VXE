@@ -231,7 +231,7 @@ fn action_button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
         .on_click(on_click)
-        .press_feedback()
+        .press_feedback(metrics)
         .into_any_element()
 }
 
@@ -371,7 +371,7 @@ fn render_popover(
             ink2,
             metrics,
         ))
-        .press_feedback();
+        .press_feedback(metrics);
     let full_button = div()
         .id("diag-mode-full")
         .flex_1()
@@ -404,7 +404,7 @@ fn render_popover(
             ink2,
             metrics,
         ))
-        .press_feedback();
+        .press_feedback(metrics);
 
     let close_button = div()
         .id("diag-popover-close")
@@ -432,7 +432,7 @@ fn render_popover(
             metrics.s(14.0),
             ink2,
         ))
-        .press_feedback();
+        .press_feedback(metrics);
 
     let panel = div()
         .id("diag-mode-popover")
@@ -704,7 +704,7 @@ fn render_session(
             "在场 · 读不到",
             amber,
             amber.opacity(0.38),
-            Hsla::from(amber).opacity(0.12),
+            amber.opacity(0.12),
             metrics,
         )
     } else {
@@ -713,14 +713,14 @@ fn render_session(
                 "本次枚举在线",
                 green,
                 green.opacity(0.38),
-                Hsla::from(green).opacity(0.12),
+                green.opacity(0.12),
                 metrics,
             ),
             Some(false) => chip(
                 "本次未枚举到（仅配置记录）",
                 red,
                 red.opacity(0.38),
-                Hsla::from(red).opacity(0.12),
+                red.opacity(0.12),
                 metrics,
             ),
             None => chip("正在匹配当前枚举…", ink2, card_line, card_soft, metrics),
@@ -1264,7 +1264,7 @@ fn render_inline_result(
                             .flex_none()
                             .size(px(metrics.s(34.0)))
                             .rounded(px(metrics.s(10.0)))
-                            .bg(Hsla::from(red).opacity(0.18))
+                            .bg(red.opacity(0.18))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1311,7 +1311,7 @@ fn render_inline_result(
     } else {
         green.opacity(0.30)
     };
-    let card_bg = Hsla::from(accent_color).opacity(0.07);
+    let card_bg = accent_color.opacity(0.07);
     let log_name = result
         .log_path
         .as_ref()
@@ -1409,7 +1409,7 @@ fn render_inline_result(
                         .flex_none()
                         .size(px(metrics.s(34.0)))
                         .rounded(px(metrics.s(10.0)))
-                        .bg(Hsla::from(accent_color).opacity(0.16))
+                        .bg(accent_color.opacity(0.16))
                         .border_1()
                         .border_color(accent_color.opacity(0.34))
                         .flex()

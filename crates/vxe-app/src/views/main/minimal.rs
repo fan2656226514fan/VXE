@@ -17,6 +17,14 @@ const WHITE: Hsla = Hsla {
     a: 1.0,
 };
 
+type SegChangeCallback = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type StepCallback = Rc<dyn Fn(i32, &mut Window, &mut App)>;
+
+// 极简风格控件与 vxe-ui::primitives 刻意保持独立实现：固定实色调色板、即时悬停
+// （无渐变/阴影/过渡动画）以及更紧凑的尺寸（34px 主按钮、32px 步进胶囊等）。
+// 这里只复用无视觉差异的纯逻辑 helper（stepper_step / stepper_direction_for_wheel），
+// 避免为合并实现而改变现有像素表现。
+
 /// Horizontal page padding of the minimal summary / settings pages (design px).
 const MINIMAL_PAGE_PAD_X: f32 = 28.0;
 
@@ -133,8 +141,20 @@ fn ghost_button(
     metrics: Metrics,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    ghost_button_state(id, label, danger, false, pal, metrics, on_click)
+}
+
+fn ghost_button_state(
+    id: String,
+    label: impl Into<SharedString>,
+    danger: bool,
+    disabled: bool,
+    pal: Pal,
+    metrics: Metrics,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let color = if danger { pal.low } else { pal.ink2 };
-    div()
+    let button = div()
         .id(id)
         .flex_none()
         .h(px(metrics.s(30.0)))
@@ -147,10 +167,16 @@ fn ghost_button(
             pal.line
         })
         .flex()
-        .items_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
-        .on_click(on_click)
+        .items_center();
+    let button = if disabled {
+        button.cursor_default().opacity(0.45)
+    } else {
+        button
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.hover))
+            .on_click(on_click)
+    };
+    button
         .child(txt(label, 12.5, FontWeight::NORMAL, color, metrics))
         .into_any_element()
 }
@@ -199,7 +225,7 @@ fn seg_control_state(
     metrics: Metrics,
     on_change: impl Fn(&str, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let on_change: Rc<dyn Fn(&str, &mut Window, &mut App)> = Rc::new(on_change);
+    let on_change: SegChangeCallback = Rc::new(on_change);
     let disabled: Rc<Vec<&'static str>> = Rc::new(disabled.to_vec());
     let hint: SharedString = disabled_hint.into();
     let mut seg = div()
@@ -273,14 +299,14 @@ fn stepper_control_state(
     metrics: Metrics,
     on_step: impl Fn(i32, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let on_step: Rc<dyn Fn(i32, &mut Window, &mut App)> = Rc::new(on_step);
+    let on_step: StepCallback = Rc::new(on_step);
     let minus = on_step.clone();
     let wheel = on_step.clone();
     let plus = on_step;
     let step_btn = |suffix: &str,
                     icon: LineIconName,
                     dir: i32,
-                    cb: Rc<dyn Fn(i32, &mut Window, &mut App)>| {
+                    cb: StepCallback| {
         let btn = div()
             .id(format!("{id}-{suffix}"))
             .flex_none()
@@ -638,19 +664,7 @@ fn minimal_taskbar_pills(
                     .cursor_pointer()
                     .hover(move |el| el.bg(pal.hover))
                     .on_click(move |_, _, cx| {
-                        let add_state = add_state.clone();
-                        let add_id = add_id.clone();
-                        add_state.update(cx, |app, cx| {
-                            let next =
-                                taskbar_selected_toggle(&app.store.taskbar_selected(), &add_id);
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
+                        toggle_taskbar_selected(&add_state, &add_id, cx);
                     })
                     .child(txt(
                         label.clone(),
@@ -695,16 +709,7 @@ fn minimal_selected_pill(
         .pr(px(metrics.s(3.0)))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            let remove_state = remove_state.clone();
-            let remove_id = remove_id.clone();
-            remove_state.update(cx, |app, cx| {
-                let next = taskbar_selected_toggle(&app.store.taskbar_selected(), &remove_id);
-                if let Err(error) = app.store.set("taskbar_selected", serde_json::json!(next)) {
-                    eprintln!("[settings] taskbar_selected: {error}");
-                }
-                ensure_taskbar_selected_mode(&mut app.store);
-                cx.notify();
-            });
+            toggle_taskbar_selected(&remove_state, &remove_id, cx);
         })
         .child(txt(
             label,
@@ -715,53 +720,19 @@ fn minimal_selected_pill(
         ));
 
     let arrow = |direction: i32, disabled: bool| -> AnyElement {
-        let move_state = state.clone();
-        let move_id = id.to_owned();
-        let icon = taskbar_arrow_svg(direction);
-        let mut button = div()
-            .id(format!("min-taskbar-move-{id}-{direction}"))
-            .flex_none()
-            .size(px(metrics.s(20.0)))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center();
-        if disabled {
-            button = button.opacity(0.3).cursor_default();
-        } else {
-            button = button
-                .cursor_pointer()
-                .hover(move |el| el.bg(pal.hover))
-                .on_click(move |_, _, cx| {
-                    let current = move_state.read(cx).store.taskbar_selected();
-                    if let Some(next) = taskbar_selected_move(&current, &move_id, direction) {
-                        move_state.update(cx, |app, cx| {
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
-                    }
-                });
-        }
-        button
-            .child(
-                svg()
-                    .data(icon.as_bytes())
-                    .size(px(metrics.s(11.0)))
-                    .text_color(pal.ink),
-            )
-            .into_any_element()
+        taskbar_move_button(
+            "min",
+            id,
+            direction,
+            disabled,
+            pal.hover,
+            pal.ink,
+            state,
+            metrics,
+        )
     };
 
-    let drag_start_view = view.clone();
-    let move_view = view.clone();
-    let move_target_id = id.to_owned();
-    let drop_view = view.clone();
-    let mut pill = div()
+    let pill = div()
         .id(format!("min-taskbar-pill-{id}"))
         .relative()
         .flex_none()
@@ -778,60 +749,10 @@ fn minimal_selected_pill(
         .cursor_pointer()
         .when(dragged, |el| el.opacity(0.4))
         .when(!online, |el| el.opacity(0.6))
-        .on_drag(
-            TaskbarPillDrag {
-                id: id.to_owned(),
-                label: label.to_owned(),
-            },
-            move |payload, _, _, cx| {
-                drag_start_view.update(cx, |view, cx| {
-                    view.taskbar_drag_source = Some(payload.id.clone());
-                    view.taskbar_drag_target = None;
-                    cx.notify();
-                });
-                let label: SharedString = payload.label.clone().into();
-                cx.new(move |_| DragGhost { label, photo: None })
-            },
-        )
-        .on_drag_move::<TaskbarPillDrag>(move |event, _, cx| {
-            let source = event.drag(cx).id.clone();
-            if source == move_target_id {
-                return;
-            }
-            let after = event.event.position.x > event.bounds.center().x;
-            let next = (move_target_id.clone(), after);
-            move_view.update(cx, |view, cx| {
-                if view.taskbar_drag_target.as_ref() != Some(&next) {
-                    view.taskbar_drag_target = Some(next);
-                    cx.notify();
-                }
-            });
-        })
-        .on_drop(move |payload: &TaskbarPillDrag, _, cx| {
-            let source = payload.id.clone();
-            drop_view.update(cx, |view, cx| {
-                let target = view.taskbar_drag_target.take();
-                view.taskbar_drag_source = None;
-                if let Some((to, after)) = target {
-                    let current = view.state.read(cx).store.taskbar_selected();
-                    if let Some(next) = taskbar_selected_reorder(&current, &source, &to, after) {
-                        view.state.update(cx, |app, cx| {
-                            if let Err(error) =
-                                app.store.set("taskbar_selected", serde_json::json!(next))
-                            {
-                                eprintln!("[settings] taskbar_selected: {error}");
-                            }
-                            ensure_taskbar_selected_mode(&mut app.store);
-                            cx.notify();
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        })
         .child(name)
         .child(arrow(-1, index == 0))
         .child(arrow(1, index + 1 >= count));
+    let mut pill = with_taskbar_pill_drag(pill, id, label, view);
     if before {
         pill = pill.child(
             div()
@@ -1106,12 +1027,7 @@ fn persist_step_closure(
     integer: bool,
 ) -> impl Fn(i32, &mut Window, &mut App) + 'static {
     move |dir, _, cx| {
-        let mut next = (cur + dir as f32 * step).clamp(min, max);
-        next = if integer {
-            next.round()
-        } else {
-            (next * 100.0).round() / 100.0
-        };
+        let next = vxe_ui::primitives::stepper_step(cur, min, max, step, dir);
         if (next - cur).abs() > f32::EPSILON {
             let value = if integer {
                 serde_json::json!(next as i64)
@@ -2078,7 +1994,7 @@ impl MainView {
                         snap.hover_delay as f32,
                         0.1,
                         0.0,
-                        3.0,
+                        2.0,
                         false,
                     ),
                 ),
@@ -2194,7 +2110,7 @@ impl MainView {
                         st,
                         "notify_level",
                         snap.notify_level as f32,
-                        1.0,
+                        5.0,
                         5.0,
                         50.0,
                         true,
@@ -2225,7 +2141,7 @@ impl MainView {
                         st,
                         "notify_interval_minutes",
                         snap.notify_interval as f32,
-                        1.0,
+                        5.0,
                         0.0,
                         120.0,
                         true,
@@ -2740,9 +2656,9 @@ impl MainView {
                             st,
                             "tray_blink_seconds",
                             snap.tray_blink_seconds as f32,
-                            1.0,
-                            1.0,
-                            60.0,
+                            5.0,
+                            5.0,
+                            120.0,
                             true,
                         ),
                     ),
@@ -2846,6 +2762,11 @@ impl MainView {
                     if checked {
                         v.update(cx, |view, cx| view.apply_hotkey(window, cx));
                     } else {
+                        v.update(cx, |view, cx| {
+                            if view.hotkey_recording {
+                                view.toggle_hotkey_recording(cx);
+                            }
+                        });
                         crate::state::send_global_action(AppAction::DisableHotkey);
                     }
                 },
@@ -2857,26 +2778,36 @@ impl MainView {
             );
             let v_record = view.clone();
             let focus = self.settings_focus.clone();
-            ctrl = ctrl.child(ghost_button(
+            let record_enabled = hotkey_enabled;
+            ctrl = ctrl.child(ghost_button_state(
                 "min-hotkey-record".to_owned(),
                 if self.hotkey_recording { "停止" } else { "录制" },
                 false,
+                !record_enabled,
                 pal,
                 metrics,
                 move |_, window, cx| {
+                    if !record_enabled {
+                        return;
+                    }
                     let v = v_record.clone();
                     v.update(cx, |view, cx| view.toggle_hotkey_recording(cx));
                     focus.focus(window, cx);
                 },
             ));
             let v_apply = view.clone();
-            ctrl = ctrl.child(ghost_button(
+            let apply_enabled = hotkey_enabled;
+            ctrl = ctrl.child(ghost_button_state(
                 "min-hotkey-apply".to_owned(),
                 "应用",
                 false,
+                !apply_enabled,
                 pal,
                 metrics,
                 move |_, window, cx| {
+                    if !apply_enabled {
+                        return;
+                    }
                     let v = v_apply.clone();
                     v.update(cx, |view, cx| view.apply_hotkey(window, cx));
                 },

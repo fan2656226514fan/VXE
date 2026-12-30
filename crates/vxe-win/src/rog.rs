@@ -127,24 +127,31 @@ pub fn pair_targets(pids: &[u16]) -> PairTargets {
     out
 }
 
-/// 配对表回包：字节 5 起每 4 字节一槽，小端 PID，0 结束。
+/// 配对表回包：`01 A0 00 <count le16>`，随后每槽 4 字节（PID le16、RID、保留）。
+/// 校验前缀、数量 0..2、RID 2/3、PID 非 0/FFFF 且同页不重复；非法整帧返回空。
 pub fn decode_pairs(frame: &[u8]) -> Vec<u16> {
-    let start = if frame.len() >= 2 && frame[0] == 0x01 && frame[1] == 0xA0 {
-        5
-    } else if frame.first() == Some(&0xA0) {
-        4
-    } else {
+    if frame.len() < 5 || frame[..3] != [0x01, 0xA0, 0x00] {
         return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut at = start;
-    while at + 1 < frame.len() {
+    }
+    let count = usize::from(u16::from_le_bytes([frame[3], frame[4]]));
+    if count > 2 || frame.len() < 5 + count * 4 {
+        return Vec::new();
+    }
+    let mut seen = 0u8;
+    let mut out = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = 5 + index * 4;
         let pid = u16::from_le_bytes([frame[at], frame[at + 1]]);
-        if pid == 0 {
-            break;
+        let rid = frame[at + 2];
+        if !matches!(rid, 2 | 3) || pid == 0 || pid == 0xFFFF {
+            return Vec::new();
         }
+        let bit = 1u8 << (rid - 2);
+        if seen & bit != 0 {
+            return Vec::new();
+        }
+        seen |= bit;
         out.push(pid);
-        at += 4;
     }
     out
 }
@@ -162,9 +169,7 @@ fn is_nak(frame: &[u8]) -> bool {
 }
 
 fn is_pair_reply(frame: &[u8]) -> bool {
-    !is_nak(frame)
-        && ((frame.len() >= 2 && frame[0] == 0x01 && frame[1] == 0xA0)
-            || frame.first() == Some(&0xA0))
+    !is_nak(frame) && frame.len() >= 3 && frame[..3] == [0x01, 0xA0, 0x00]
 }
 
 fn normalize_omni_keyboard(frame: &[u8]) -> Option<Vec<u8>> {
@@ -333,7 +338,7 @@ pub struct RogRow {
 #[derive(Debug, Default)]
 pub struct RogDiscovery {
     pub rows: Vec<RogRow>,
-    /// 1ACE instances whose pair list answered; 普通扫描不得再为它们补行。
+    /// 1ACE / 1AD0 已由配对表响应处理的实例；普通扫描不得再为它们补行。
     pub handled: HashSet<String>,
 }
 
@@ -402,10 +407,8 @@ pub fn discover(devices: &[HidDevice]) -> RogDiscovery {
         let Some(pids) = query_pairs(&control.path) else {
             continue;
         };
-        if pid == OMNI_PID {
-            if let Some(first) = group.first() {
-                out.handled.insert(first.instance.to_ascii_lowercase());
-            }
+        if let Some(first) = group.first() {
+            out.handled.insert(first.instance.to_ascii_lowercase());
         }
         let has_keyboard = group.iter().any(|device| {
             device.collection_no == Some(2)
@@ -438,15 +441,16 @@ fn instance_matches(dev_instance: &str, iface_instance: &str) -> bool {
     dev_instance.trim().is_empty() || iface_instance.eq_ignore_ascii_case(dev_instance.trim())
 }
 
-fn receiver_interface(
+fn receiver_interface_in(
+    interfaces: &[HidInterfaceInfo],
     dev: &DeviceSpec,
     pid: &str,
     usage_page: u16,
     collection: u8,
 ) -> Option<HidInterfaceInfo> {
     let pid = pid.to_ascii_uppercase();
-    let mut best: Option<(u8, HidInterfaceInfo)> = None;
-    for iface in hid::list_all_interfaces(false) {
+    let mut best: Option<(u8, &HidInterfaceInfo)> = None;
+    for iface in interfaces {
         if !iface.dev.vid.eq_ignore_ascii_case(VID)
             || !iface.dev.pid.eq_ignore_ascii_case(&pid)
             || !instance_matches(&dev.instance, &iface.dev.instance)
@@ -465,7 +469,17 @@ fn receiver_interface(
             best = Some((rank, iface));
         }
     }
-    best.map(|(_, iface)| iface)
+    best.map(|(_, iface)| iface.clone())
+}
+
+fn receiver_interface(
+    dev: &DeviceSpec,
+    pid: &str,
+    usage_page: u16,
+    collection: u8,
+) -> Option<HidInterfaceInfo> {
+    let interfaces = hid::list_all_interfaces(false);
+    receiver_interface_in(&interfaces, dev, pid, usage_page, collection)
 }
 
 fn direct_interface(
@@ -518,19 +532,39 @@ fn exchange(
     )
 }
 
+fn slot_exchange(
+    iface: &HidInterfaceInfo,
+    request: &[u8],
+    timeout_ms: u32,
+    accept: impl Fn(&[u8]) -> bool,
+) -> RogExchange {
+    let mut last = RogExchange::None;
+    for (attempt, delay_ms) in [0u64, 80, 200].into_iter().enumerate() {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        last = exchange(iface, request, timeout_ms, &accept);
+        if matches!(last, RogExchange::Frame(_)) {
+            return last;
+        }
+    }
+    last
+}
+
 fn read_receiver_keyboard(dev: &DeviceSpec, receiver_pid: &str) -> Option<ReadResult> {
-    let iface = receiver_interface(dev, receiver_pid, 0xFF00, 2)?;
+    let interfaces = hid::list_all_interfaces(false);
+    let iface = receiver_interface_in(&interfaces, dev, receiver_pid, 0xFF00, 2)?;
     let level_at = model_for_model_id(&dev.model)
         .filter(|model| model.kind == Kind::Keyboard)
         .map(|model| model.level_at)
         .or_else(|| {
-            let control = receiver_interface(dev, receiver_pid, 0xFF02, 1)?;
+            let control = receiver_interface_in(&interfaces, dev, receiver_pid, 0xFF02, 1)?;
             let pids = query_pairs(&control.dev.path)?;
             pair_targets(&pids).keyboard.map(|model| model.level_at)
         })
         .unwrap_or(6);
     let request = [0x02u8, 0x12, 0x01];
-    match exchange(&iface, &request, 1000, is_omni_keyboard_reply) {
+    match slot_exchange(&iface, &request, 1000, is_omni_keyboard_reply) {
         RogExchange::Frame(frame) => reading_result(parse_omni_keyboard_frame(&frame, level_at)),
         RogExchange::Asleep => Some(ReadResult {
             state: BatteryState::Sleep,
@@ -580,12 +614,7 @@ pub fn read_keyboard(dev: &DeviceSpec) -> Option<ReadResult> {
 fn read_receiver_mouse(dev: &DeviceSpec) -> Option<ReadResult> {
     let iface = receiver_interface(dev, OMNI_PID, 0xFF01, 3)?;
     let request = [0x03u8, 0x12, 0x07];
-    let mut reply = exchange(&iface, &request, 1000, is_omni_mouse_reply);
-    if matches!(reply, RogExchange::Asleep) {
-        // 鼠标刚唤醒时第一次查询可能被 FF AA 拒绝，40 ms 后重发一次（HaloBattery 同款）。
-        std::thread::sleep(Duration::from_millis(40));
-        reply = exchange(&iface, &request, 1000, is_omni_mouse_reply);
-    }
+    let reply = slot_exchange(&iface, &request, 1000, is_omni_mouse_reply);
     match reply {
         RogExchange::Frame(frame) => reading_result(parse_omni_mouse_frame(&frame)),
         RogExchange::Asleep => Some(ReadResult {
@@ -627,34 +656,51 @@ mod tests {
         let mut frame = vec![0u8; 64];
         frame[0] = 0x01;
         frame[1] = 0xA0;
+        frame[2] = 0x00;
+        frame[3..5].copy_from_slice(&(pids.len() as u16).to_le_bytes());
         for (index, pid) in pids.iter().enumerate() {
             let at = 5 + index * 4;
             let bytes = pid.to_le_bytes();
             frame[at] = bytes[0];
             frame[at + 1] = bytes[1];
-            frame[at + 2] = 0x02;
+            frame[at + 2] = 2 + index as u8;
             frame[at + 3] = 0x04;
         }
         frame
     }
 
     #[test]
-    fn decode_pairs_reads_multiple_slots_until_zero() {
+    fn decode_pairs_validates_prefix_count_and_slots() {
         let frame = pair_frame(&[0x1A94, 0x1A85]);
         assert_eq!(decode_pairs(&frame), vec![0x1A94, 0x1A85]);
         assert_eq!(decode_pairs(&pair_frame(&[])), Vec::<u16>::new());
         assert!(decode_pairs(&[0x01, 0xA0, 0x00]).is_empty());
         assert!(decode_pairs(&[0x02, 0xA0, 0, 0, 0, 0x85, 0x1A]).is_empty());
-        // report id 被剥离时同样解析。
-        let stripped = &frame[1..];
-        assert_eq!(decode_pairs(stripped), vec![0x1A94, 0x1A85]);
-        // 未以 0 终止但槽位完整时仍读出 PID。
-        let mut open = vec![0u8; 9];
-        open[0] = 0x01;
-        open[1] = 0xA0;
-        open[5] = 0x85;
-        open[6] = 0x1A;
-        assert_eq!(decode_pairs(&open), vec![0x1A85]);
+        // 缺 report 零前缀/剥离格式不再接受。
+        assert!(decode_pairs(&frame[1..]).is_empty());
+        // count 超 2、截断、非法 rid、0/FFFF PID、重复页均拒绝。
+        let mut too_many = frame.clone();
+        too_many[3] = 3;
+        assert!(decode_pairs(&too_many).is_empty());
+        let mut truncated = frame.clone();
+        truncated[3] = 2;
+        assert!(decode_pairs(&truncated[..8]).is_empty());
+        let mut bad_rid = frame.clone();
+        bad_rid[5 + 4 + 2] = 4;
+        assert!(decode_pairs(&bad_rid).is_empty());
+        let mut bad_pid = frame.clone();
+        bad_pid[5] = 0;
+        bad_pid[6] = 0;
+        assert!(decode_pairs(&bad_pid).is_empty());
+        let mut dup_page = frame.clone();
+        dup_page[5 + 4 + 2] = 2;
+        assert!(decode_pairs(&dup_page).is_empty());
+        // BrimDeck 原始表帧：01 A0 00 02 00 B0 1A 02 04 65 1B 03 02 00 00。
+        let upstream = [
+            0x01, 0xA0, 0x00, 0x02, 0x00, 0xB0, 0x1A, 0x02, 0x04, 0x65, 0x1B, 0x03, 0x02, 0x00,
+            0x00,
+        ];
+        assert_eq!(decode_pairs(&upstream), vec![0x1AB0, 0x1B65]);
     }
 
     #[test]
@@ -679,7 +725,7 @@ mod tests {
         );
         assert_eq!(pair_targets(&[]), PairTargets::default());
         assert_eq!(
-            pair_targets(&[0xBEef, 0xD00D]),
+            pair_targets(&[0xBEEF, 0xD00D]),
             PairTargets::default()
         );
     }

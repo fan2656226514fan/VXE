@@ -123,7 +123,11 @@ pub fn resolve_card_icon(icon: Option<DeviceIcon>, profile: &str, link: &str) ->
         return icon;
     }
     let profile = profile.to_lowercase();
-    if profile.starts_with("bt-audio") || link.contains("音频") || link.contains("耳机") {
+    if profile.starts_with("bt-audio")
+        || (profile.trim().is_empty() && link.trim() == crate::battery::AUDIO_LINK)
+        || link.contains("音频")
+        || link.contains("耳机")
+    {
         return DeviceIcon::Headset;
     }
     DeviceIcon::Mouse
@@ -410,6 +414,7 @@ mod tests {
             (None, "BT-AUDIO-HFP", "", DeviceIcon::Headset),
             (None, "hid", "蓝牙音频", DeviceIcon::Headset),
             (None, "hid", "2.4G 耳机", DeviceIcon::Headset),
+            (None, "", "蓝牙", DeviceIcon::Headset),
             (None, "hid", "2.4G", DeviceIcon::Mouse),
             (None, "", "", DeviceIcon::Mouse),
         ];

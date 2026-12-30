@@ -319,9 +319,9 @@ pub enum StartPath {
     InstantToggle,
 }
 
-/// Pure fallback decision: any missing prerequisite means an instant switch.
-pub fn select_path(main_visible: bool, captured: bool, overlay_ready: bool) -> StartPath {
-    if main_visible && captured && overlay_ready {
+/// Pure fallback decision: an invisible main window means an instant switch.
+pub fn select_path(main_visible: bool) -> StartPath {
+    if main_visible {
         StartPath::Reveal
     } else {
         StartPath::InstantToggle
@@ -683,7 +683,13 @@ fn capture_main_window_gdi(hwnd_value: isize) -> Option<FrameData> {
             bmiColors: [Default::default()],
         };
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let bitmap = CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let bitmap = match CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bitmap) => bitmap,
+            Err(_) => {
+                let _ = DeleteDC(hdc);
+                return None;
+            }
+        };
         if bits.is_null() {
             let _ = DeleteObject(HGDIOBJ(bitmap.0));
             let _ = DeleteDC(hdc);
@@ -921,24 +927,32 @@ pub struct PreparedReveal {
     pub go_tx: Sender<bool>,
 }
 
-/// Capture the old frame and spawn the overlay worker without blocking. Returns
-/// `None` when the reveal cannot start, so the caller can toggle instantly.
+/// [`prepare`] 的结果：区分“已有 reveal 在跑”和“无法使用 reveal”。
+pub enum PrepareOutcome {
+    Prepared(PreparedReveal),
+    /// 另一个 reveal 正在显示：忽略重复点击，不做即时切换。
+    Busy,
+    /// 主窗不可见或创建失败：调用方按原有逻辑即时切换。
+    Unavailable,
+}
+
+/// Capture the old frame and spawn the overlay worker without blocking.
 pub fn prepare(
     main_hwnd: isize,
     origin: (f32, f32),
     direction: Direction,
-) -> Option<PreparedReveal> {
-    let guard = ActiveGuard::acquire().or_else(|| {
+) -> PrepareOutcome {
+    let Some(guard) = ActiveGuard::acquire() else {
         println!("[theme] reveal already running");
-        None
-    })?;
+        return PrepareOutcome::Busy;
+    };
     let surface = Surface::from_raw(main_hwnd);
     let main_visible = surface.is_valid()
         && surface.is_visible()
         && !unsafe { IsIconic(HWND(main_hwnd as *mut c_void)) }.as_bool();
-    if select_path(main_visible, true, true) == StartPath::InstantToggle {
+    if select_path(main_visible) == StartPath::InstantToggle {
         println!("[theme] main window not visible; instant toggle");
-        return None;
+        return PrepareOutcome::Unavailable;
     }
     // Capture + geometry + window creation all happen on the worker thread so
     // the foreground message pump never stalls (a synchronous screen capture
@@ -955,9 +969,9 @@ pub fn prepare(
         .spawn(move || overlay_thread(spec, guard, ready_tx, go_rx));
     if spawned.is_err() {
         println!("[theme] overlay thread spawn failed; instant toggle");
-        return None;
+        return PrepareOutcome::Unavailable;
     }
-    Some(PreparedReveal { ready_rx, go_tx })
+    PrepareOutcome::Prepared(PreparedReveal { ready_rx, go_tx })
 }
 
 /// The overlay is live and the new theme is baked: run `switch` under the frozen
@@ -972,6 +986,17 @@ pub fn complete(go_tx: Sender<bool>, switch: impl FnOnce()) {
 /// Dismiss the overlay without switching (readiness or pre-bake failed).
 pub fn abort(go_tx: Sender<bool>) {
     let _ = go_tx.send(false);
+}
+
+/// Dismiss the active overlay after `complete` if the target theme was superseded.
+pub fn cancel_active() {
+    let sender = GO_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(sender) = sender {
+        let _ = sender.send(false);
+    }
 }
 
 fn overlay_thread(spec: OverlaySpec, guard: ActiveGuard, ready: Sender<bool>, go: Receiver<bool>) {
@@ -1534,12 +1559,18 @@ mod tests {
     }
 
     #[test]
-    fn fallback_path_needs_a_visible_main_and_a_live_overlay() {
-        assert_eq!(select_path(true, true, true), StartPath::Reveal);
-        assert_eq!(select_path(false, true, true), StartPath::InstantToggle);
-        assert_eq!(select_path(true, false, true), StartPath::InstantToggle);
-        assert_eq!(select_path(true, true, false), StartPath::InstantToggle);
-        assert_eq!(select_path(false, false, false), StartPath::InstantToggle);
+    fn concurrent_prepare_reports_busy_instead_of_unavailable() {
+        let guard = ActiveGuard::acquire().expect("first reveal acquires guard");
+        let outcome = prepare(0, (0.0, 0.0), Direction::Forward);
+        assert!(matches!(outcome, PrepareOutcome::Busy));
+        drop(guard);
+        assert!(ActiveGuard::acquire().is_some(), "drop releases active flag");
+    }
+
+    #[test]
+    fn fallback_path_needs_a_visible_main() {
+        assert_eq!(select_path(true), StartPath::Reveal);
+        assert_eq!(select_path(false), StartPath::InstantToggle);
     }
 
     #[test]

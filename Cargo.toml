@@ -88,13 +88,12 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
 ] }
 rayon = "1"
-base64 = "0.22"
 
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+panic = "unwind"
 strip = true
 
 # 实机验证用快速构建（非交付）：关 LTO、放开并行代码生成，改完代码验证不必等完整 release。

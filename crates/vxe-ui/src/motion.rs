@@ -8,8 +8,7 @@
 //! # Units
 //!
 //! - [`Cubic::sample`] takes progress in `0.0..=1.0`.
-//! - [`window_enter`] / [`window_leave`] / [`page_enter`] / [`page_exit`] /
-//!   [`theme_circle_radius`] / [`refresh_sweep_radius`] take normalized progress
+//! - [`window_enter`] / [`window_leave`] take normalized progress
 //!   (`0.0..=1.0`). [`MotionSpec::progress`] converts elapsed milliseconds into
 //!   that normalized form, so callers pass `spec.progress(elapsed_ms)`.
 //! - [`alert_channels`] and [`orb`] take elapsed milliseconds because their
@@ -21,16 +20,10 @@
 //!
 //! # Durations
 //!
-//! [`DUR_FAST_MS`], [`DUR_BASE_MS`], [`DUR_ENTER_MS`], [`DUR_EXIT_MS`],
+//! [`DUR_FAST_MS`], [`DUR_ENTER_MS`], [`DUR_EXIT_MS`],
 //! [`DUR_PAGE_ENTER_MS`] and [`DUR_PAGE_EXIT_MS`] mirror the CSS custom properties
-//! `--dur-fast`, `--dur-base`, `--dur-enter`, `--dur-exit`, `--dur-page-enter` and
+//! `--dur-fast`, `--dur-enter`, `--dur-exit`, `--dur-page-enter` and
 //! `--dur-page-exit`; the `tokens_tie_to_css` test keeps them in sync.
-//!
-//! # Reduced motion
-//!
-//! [`effective_reduced_motion`] reports the frozen mapping: window/page/theme/
-//! refresh (sweep, spin, skeleton sheen) and orb motion stop; the alert timeline
-//! and the interaction transitions keep running, matching the old CSS.
 
 /// A CSS `cubic-bezier(x1, y1, x2, y2)` easing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,8 +118,8 @@ fn bezier(t: f32, p1: f32, p2: f32) -> f32 {
 pub const LINEAR: Cubic = Cubic::new(0.0, 0.0, 1.0, 1.0);
 /// `--ease` / `--ease-out` — `cubic-bezier(0.22, 1, 0.36, 1)`.
 pub const EASE: Cubic = Cubic::new(0.22, 1.0, 0.36, 1.0);
-/// `--ease-out`; the tokens define it identically to `--ease`.
-pub const EASE_OUT: Cubic = Cubic::new(0.22, 1.0, 0.36, 1.0);
+/// `--ease-out`；与 [`EASE`] 同值，保留别名以兼容现有调用。
+pub const EASE_OUT: Cubic = EASE;
 /// `--ease-in-out` — `cubic-bezier(0.65, 0, 0.35, 1)`.
 pub const EASE_IN_OUT: Cubic = Cubic::new(0.65, 0.0, 0.35, 1.0);
 /// CSS `ease-in` (used by alert `text-out`).
@@ -156,8 +149,6 @@ pub const EASE_SPIN_START: Cubic = Cubic::new(0.0, 0.0, 0.58, 1.0);
 
 /// `--dur-fast` / `--speed` (ms).
 pub const DUR_FAST_MS: f32 = 180.0;
-/// `--dur-base` (ms).
-pub const DUR_BASE_MS: f32 = 200.0;
 /// `--dur-enter` (ms).
 pub const DUR_ENTER_MS: f32 = 200.0;
 /// `--dur-exit` (ms).
@@ -171,10 +162,6 @@ pub const DUR_PAGE_EXIT_MS: f32 = 140.0;
 pub const WINDOW_ENTER_OFFSET_Y: f32 = 5.0;
 /// Window leave travel: opacity 1→0, scale 1→0.995, y 0→+3.
 pub const WINDOW_LEAVE_OFFSET_Y: f32 = 3.0;
-/// Page enter offset (`translateY(6px)`).
-pub const PAGE_ENTER_OFFSET_Y: f32 = 6.0;
-/// Page exit offset (`translateY(-4px)`).
-pub const PAGE_EXIT_OFFSET_Y: f32 = -4.0;
 
 // -------------------------------------------------------------------------
 // Motion kinds
@@ -350,39 +337,6 @@ pub fn window_enter(t: f32) -> (f32, f32, f32) {
 pub fn window_leave(t: f32) -> (f32, f32, f32) {
     let p = EASE_IN_OUT.sample(clamp01(t));
     (1.0 - p, 1.0 - 0.005 * p, WINDOW_LEAVE_OFFSET_Y * p)
-}
-
-/// Page enter frame: `(opacity, offset_y_px)` at normalized `t`.
-///
-/// Matches `.page-enter`: 200 ms ease-out, opacity 0→1, translateY +6→0.
-pub fn page_enter(t: f32) -> (f32, f32) {
-    let p = EASE_OUT.sample(clamp01(t));
-    (p, PAGE_ENTER_OFFSET_Y * (1.0 - p))
-}
-
-/// Page exit frame: `(opacity, offset_y_px)` at normalized `t`.
-///
-/// Matches `.page-leave`: 140 ms ease-in-out, opacity 1→0, translateY 0→−4.
-pub fn page_exit(t: f32) -> (f32, f32) {
-    let p = EASE_IN_OUT.sample(clamp01(t));
-    (1.0 - p, PAGE_EXIT_OFFSET_Y * p)
-}
-
-/// Theme reveal/collapse circle radius at normalized `t`.
-///
-/// 750 ms ease-in-out, 0 → `max_radius`. Callers pass the corner radius + 2 px
-/// (or `150vmax` equivalent) as `max_radius`.
-pub fn theme_circle_radius(t: f32, max_radius: f32) -> f32 {
-    let max = finite_non_negative(max_radius);
-    EASE_IN_OUT.sample(clamp01(t)) * max
-}
-
-/// Refresh veil sweep circle radius at normalized `t`.
-///
-/// 600 ms ease-out, 0 → `max_radius`.
-pub fn refresh_sweep_radius(t: f32, max_radius: f32) -> f32 {
-    let max = finite_non_negative(max_radius);
-    EASE_OUT.sample(clamp01(t)) * max
 }
 
 // -------------------------------------------------------------------------
@@ -825,30 +779,6 @@ pub fn refresh_spin_rotation(elapsed_ms: f32) -> f32 {
 }
 
 // -------------------------------------------------------------------------
-// Reduced motion
-// -------------------------------------------------------------------------
-
-/// Whether the kind must freeze when the OS asks for reduced motion.
-///
-/// Window, page, theme, refresh (sweep/spin/skeleton sheen) and orb animations
-/// stop; the alert timeline and the interaction transitions keep running, matching
-/// the original CSS reduced-motion rules.
-pub const fn effective_reduced_motion(kind: MotionKind) -> bool {
-    matches!(
-        kind,
-        MotionKind::WindowEnter
-            | MotionKind::WindowLeave
-            | MotionKind::PageEnter
-            | MotionKind::PageExit
-            | MotionKind::ThemeReveal
-            | MotionKind::RefreshSweep
-            | MotionKind::RefreshSpin
-            | MotionKind::SkeletonSheen
-            | MotionKind::OrbRipple
-    )
-}
-
-// -------------------------------------------------------------------------
 // Shared numeric helpers
 // -------------------------------------------------------------------------
 
@@ -925,7 +855,6 @@ mod tests {
     fn tokens_tie_to_css() {
         let tokens = Tokens::dark();
         assert_eq!(tokens.dur_fast(), DUR_FAST_MS);
-        assert_eq!(tokens.dur_base(), DUR_BASE_MS);
         assert_eq!(tokens.dur_enter(), DUR_ENTER_MS);
         assert_eq!(tokens.dur_exit(), DUR_EXIT_MS);
         assert_eq!(tokens.dur_page_enter(), DUR_PAGE_ENTER_MS);
@@ -1029,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn window_and_page_keyframes_match_css() {
+    fn window_keyframes_match_css() {
         assert_eq!(window_enter(0.0), (0.0, 0.99, 5.0));
         assert_eq!(window_enter(1.0), (1.0, 1.0, 0.0));
         let enter = MotionKind::WindowEnter.spec();
@@ -1041,42 +970,6 @@ mod tests {
         assert!(approx(window_leave(1.0).0, 0.0));
         assert!(approx(window_leave(1.0).1, 0.995));
         assert!(approx(window_leave(1.0).2, 3.0));
-
-        assert_eq!(page_enter(0.0), (0.0, 6.0));
-        assert_eq!(page_enter(1.0), (1.0, 0.0));
-        assert_eq!(page_exit(0.0), (1.0, 0.0));
-        assert!(approx(page_exit(1.0).0, 0.0));
-        assert!(approx(page_exit(1.0).1, -4.0));
-        assert_eq!(
-            page_enter(MotionKind::PageEnter.spec().progress(200.0)),
-            (1.0, 0.0)
-        );
-        assert!(approx(
-            page_exit(MotionKind::PageExit.spec().progress(140.0)).0,
-            0.0
-        ));
-    }
-
-    #[test]
-    fn theme_and_refresh_sweeps_reach_max_at_the_end() {
-        let max = 512.0;
-        assert_eq!(theme_circle_radius(0.0, max), 0.0);
-        assert_eq!(theme_circle_radius(1.0, max), max);
-        assert_eq!(
-            theme_circle_radius(MotionKind::ThemeReveal.spec().progress(750.0), max),
-            max
-        );
-        assert_eq!(theme_circle_radius(0.5, max).round(), 256.0);
-        assert_eq!(theme_circle_radius(f32::NAN, max), 0.0);
-        assert_eq!(theme_circle_radius(1.0, f32::NAN), 0.0);
-
-        assert_eq!(refresh_sweep_radius(0.0, max), 0.0);
-        assert_eq!(refresh_sweep_radius(1.0, max), max);
-        assert_eq!(
-            refresh_sweep_radius(MotionKind::RefreshSweep.spec().progress(600.0), max),
-            max
-        );
-        assert!(refresh_sweep_radius(0.5, max) > theme_circle_radius(0.5, max));
     }
 
     #[test]
@@ -1286,32 +1179,6 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_mapping_matches_the_baseline() {
-        let stopped = [
-            MotionKind::WindowEnter,
-            MotionKind::WindowLeave,
-            MotionKind::PageEnter,
-            MotionKind::PageExit,
-            MotionKind::ThemeReveal,
-            MotionKind::RefreshSweep,
-            MotionKind::RefreshSpin,
-            MotionKind::SkeletonSheen,
-            MotionKind::OrbRipple,
-        ];
-        for kind in MotionKind::ALL {
-            assert_eq!(
-                effective_reduced_motion(kind),
-                stopped.contains(&kind),
-                "{kind:?}"
-            );
-        }
-        assert!(!effective_reduced_motion(MotionKind::Alert));
-        assert!(!effective_reduced_motion(MotionKind::Hover));
-        assert!(!effective_reduced_motion(MotionKind::DeleteConfirmPhoto));
-        assert!(!effective_reduced_motion(MotionKind::TrayBlink));
-    }
-
-    #[test]
     fn no_timeline_ever_returns_nan() {
         let sizes = [
             -1000.0, -1.0, 0.0, 0.001, 1.0, 140.0, 200.0, 750.0, 5850.0, 1.0e9,
@@ -1321,12 +1188,6 @@ mod tests {
             assert!(finite(&[o, s, y]));
             let (o, s, y) = window_leave(t);
             assert!(finite(&[o, s, y]));
-            let (o, y) = page_enter(t);
-            assert!(finite(&[o, y]));
-            let (o, y) = page_exit(t);
-            assert!(finite(&[o, y]));
-            assert!(theme_circle_radius(t, 100.0).is_finite());
-            assert!(refresh_sweep_radius(t, 100.0).is_finite());
             assert!(refresh_spin_rotation(t).is_finite());
             let frame = alert_channels(t);
             assert!(finite(&[
@@ -1339,9 +1200,6 @@ mod tests {
         }
         for t in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(window_enter(t).0.is_finite());
-            assert!(page_exit(t).0.is_finite());
-            assert!(theme_circle_radius(t, 10.0).is_finite());
-            assert!(refresh_sweep_radius(t, 10.0).is_finite());
             assert!(refresh_spin_rotation(t).is_finite());
             assert!(alert_channels(t).pill_scale.is_finite());
             assert!(orb(t).blink_opacity.is_finite());

@@ -192,14 +192,81 @@ fn merge_channel_rows(out: &mut Vec<DiscoveredDevice>, rows: Vec<DiscoveredDevic
     }
 }
 
-fn picked_label(pick: &ProfilePick<'_>, device: &hid::HidDevice) -> String {
+/// 跨品牌共用接收器的中性族名：不冒用某个品牌，也不回落到 VID:PID 占位。
+const NEUTRAL_FAMILY_LABELS: &[(&str, &str, &str)] = &[
+    ("05AC", "024F", "多品牌 2.4G 键盘（狼蛛 / 高斯 / 腹灵 等）"),
+    ("093A", "522C", "多品牌 2.4G 鼠标（因科特 / 凌豹）"),
+    ("093A", "622C", "多品牌 2.4G 鼠标（因科特 / 凌豹）"),
+    ("0C45", "FEFE", "多品牌 2.4G 键盘（前行者 / 狼蛛等）"),
+    ("248A", "5B49", "多品牌 2.4G 鼠标（凌豹 / Cosmic Byte）"),
+    ("248A", "5B4A", "多品牌 2.4G 鼠标（凌豹 / Cosmic Byte）"),
+    ("3151", "4011", "多品牌 2.4G 键盘（黑爵 / 腹灵 / 容源）"),
+    ("320F", "5055", "多品牌 2.4G 键盘（WOB / ATK / 黑爵）"),
+    ("320F", "5088", "多品牌 2.4G 键盘（WOB / VGN / 黑爵）"),
+    ("3554", "F517", "多品牌 2.4G 鼠标（赛洛斯 / 前行者）"),
+    ("3554", "F5D5", "多品牌 2.4G 鼠标（Kysona / 狼蛛等）"),
+    ("3554", "FA09", "多品牌 2.4G 键盘（迈从 / 狼蛛 / RK）"),
+    ("362D", "D028", "多品牌 2.4G 键鼠（贱驴 / SKN）"),
+    ("362D", "D107", "京东京造 2.4G 鼠标（M5 / Link-KM）"),
+    ("379A", "0CEF", "多品牌 2.4G 鼠标（HATOR / 凌豹）"),
+    ("379A", "0CF0", "多品牌 2.4G 鼠标（HATOR / 凌豹）"),
+    ("A8A5", "2255", "迈从 MCHOSE G3 / G7 系列鼠标"),
+];
+
+fn candidate_category(candidates: &[&models::Model]) -> &'static str {
+    let mut icon = "";
+    for candidate in candidates {
+        let current = candidate.icon.trim();
+        if current.is_empty() {
+            continue;
+        }
+        if icon.is_empty() {
+            icon = current;
+        } else if !icon.eq_ignore_ascii_case(current) {
+            return "设备";
+        }
+    }
+    match icon.to_ascii_lowercase().as_str() {
+        "mouse" => "鼠标",
+        "keyboard" => "键盘",
+        "headset" | "earbuds" => "耳机",
+        "gamepad" => "手柄",
+        _ => "设备",
+    }
+}
+
+fn neutral_family_label(
+    vid: &str,
+    pid: &str,
+    link: &str,
+    candidates: &[&models::Model],
+) -> String {
+    let vid = vid.trim();
+    let pid = pid.trim();
+    if let Some((_, _, label)) = NEUTRAL_FAMILY_LABELS.iter().find(|(v, p, _)| {
+        v.eq_ignore_ascii_case(vid) && p.eq_ignore_ascii_case(pid)
+    }) {
+        return (*label).to_owned();
+    }
+    if link.is_empty() || link == "2.4G" {
+        format!("多品牌 2.4G {}", candidate_category(candidates))
+    } else {
+        format!("多品牌 {} {}", link, candidate_category(candidates))
+    }
+}
+
+fn picked_label(
+    pick: &ProfilePick<'_>,
+    model_pick: &models::ModelPick<'_>,
+    device: &hid::HidDevice,
+) -> String {
     if pick.ambiguous {
         let link = if device.is_bluetooth {
             "蓝牙"
         } else {
             "2.4G"
         };
-        return format!("{}:{} {} 键盘", device.vid, device.pid, link);
+        return neutral_family_label(&device.vid, &device.pid, link, &model_pick.candidates);
     }
     let model = model_label(&pick.profile.label);
     if !model.is_empty() {
@@ -224,7 +291,7 @@ fn neutral_label(label: &str, vid: &str, pid: &str) -> bool {
     let rest = trimmed[prefix.len()..].trim();
     rest.is_empty()
         || [
-            "2.4g", "蓝牙", "有线", "usb", "hid", "键盘", "鼠标", "耳机", "手柄",
+            "2.4g", "蓝牙", "有线", "usb", "hid", "键盘", "鼠标", "耳机", "手柄", "设备",
         ]
         .iter()
         .any(|word| rest.starts_with(word))
@@ -236,14 +303,10 @@ fn known_label_wins(
     detected: &str,
     vid: &str,
     pid: &str,
-    ambiguous: bool,
 ) -> bool {
     let Some(spec) = known else {
         return false;
     };
-    if ambiguous {
-        return true;
-    }
     !(neutral_label(&spec.label, vid, pid) && !neutral_label(detected, vid, pid))
 }
 
@@ -386,45 +449,82 @@ pub fn read_model_identity_for(vid: &str, pid: &str, instance: &str) -> Option<u
     ) {
         // VXE R1 / V3 NK 的接收器：CompX 0x10 ReadCIDMID。
         ("373B", "10C9") => hid::read_compx_identity_for(vid, pid, instance),
+        // CompX Split 25A7:FA7B/FA7C：0x01 身份回包 [10..12] 区分 AJ199 / Pantera Pro。
+        ("25A7", "FA7B" | "FA7C") => hid::read_compx_split_identity_for(vid, pid, instance)
+            .map(compx_split_identity_code),
         // 迈从 G98 V3 / K87 V3 键盘：0x4D/0x0900 回包内的配对本体 PID。
         ("3837", "1015") => hid::read_mchose_paired_pid_for(vid, pid, instance),
         _ => hid::read_model_code_for(vid, pid, instance),
     }
 }
 
-/// 候选型号靠协议身份码/型号码区分但尚未解析出唯一型号：不能套用默认第一个候选。
+fn compx_split_identity_code(identity: (u8, u8)) -> u16 {
+    u16::from_be_bytes([identity.0, identity.1])
+}
+
+/// 候选型号无法唯一确定：不能套用默认第一个候选，必须由用户手选。
+fn unresolved_model_pick(pick: &models::ModelPick<'_>) -> bool {
+    pick.selected.is_none() && pick.candidates.len() > 1
+}
+
+/// 候选型号靠协议身份码/型号码/产品串区分但尚未解析出唯一型号：尝试读型号码。
 fn unresolved_identity_pick(pick: &models::ModelPick<'_>) -> bool {
-    pick.selected.is_none()
-        && pick.candidates.len() > 1
-        && pick
-            .candidates
-            .iter()
-            .any(|model| model.model_code.is_some() || !model.identity_codes.is_empty())
+    unresolved_model_pick(pick)
+        && pick.candidates.iter().any(|model| {
+            model.model_code.is_some()
+                || !model.identity_codes.is_empty()
+                || model.products.iter().any(|pattern| !pattern.trim().is_empty())
+        })
 }
 
 /// 扫描阶段日志：写在 exe 同级 `scan.log`，与便携目录保持一致。
 /// 超过上限先清空，只保留最近一段扫描记录。
 fn scan_log(line: &str) {
     use std::io::Write as _;
+    use std::sync::Mutex;
     const SCAN_LOG_MAX_BYTES: u64 = 256 * 1024;
+    static LOG: Mutex<Option<(std::path::PathBuf, std::fs::File, u64)>> = Mutex::new(None);
     let dir = config::program_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
     let path = dir.join("scan.log");
-    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > SCAN_LOG_MAX_BYTES) {
-        let _ = std::fs::write(&path, b"");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let line = format!("{stamp} {line}\n");
+    let mut guard = LOG.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let needs_open = match guard.as_ref() {
+        Some((cached_path, _, size)) => {
+            *cached_path != path || *size + line.len() as u64 > SCAN_LOG_MAX_BYTES
+        }
+        None => true,
+    };
+    if needs_open {
+        *guard = None;
+        let truncate = std::fs::metadata(&path)
+            .is_ok_and(|meta| meta.len() + line.len() as u64 > SCAN_LOG_MAX_BYTES);
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).write(true);
+        if truncate {
+            options.truncate(true);
+        } else {
+            options.append(true);
+        }
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            Err(_) => return,
+        };
+        let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        *guard = Some((path, file, size));
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
+    if let Some((_, file, size)) = guard.as_mut()
+        && file.write_all(line.as_bytes()).is_ok()
     {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis())
-            .unwrap_or(0);
-        let _ = writeln!(file, "{stamp} {line}");
+        *size += line.len() as u64;
+    } else {
+        *guard = None;
     }
 }
 
@@ -449,14 +549,40 @@ fn timed<T: Default + Send + 'static>(
     timeout: Duration,
     task: impl FnOnce() -> T + Send + 'static,
 ) -> T {
+    static INFLIGHT: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+    const MAX_INFLIGHT: usize = 8;
+    struct Permit;
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            INFLIGHT.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let reserved = INFLIGHT
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            (count < MAX_INFLIGHT).then_some(count + 1)
+        })
+        .is_ok();
+    if !reserved {
+        scan_log(&format!("{label}: busy (skipped)"));
+        return T::default();
+    }
     let start = Instant::now();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        SCAN_CANCEL.with(|slot| *slot.borrow_mut() = Some(worker_cancel));
-        let _ = tx.send(task());
-    });
+    let spawned = std::thread::Builder::new()
+        .name(format!("vxe-scan-{label}"))
+        .spawn(move || {
+            let _permit = Permit;
+            SCAN_CANCEL.with(|slot| *slot.borrow_mut() = Some(worker_cancel));
+            let _ = tx.send(task());
+        });
+    if spawned.is_err() {
+        INFLIGHT.fetch_sub(1, Ordering::Relaxed);
+        scan_log(&format!("{label}: spawn failed"));
+        return T::default();
+    }
     match rx.recv_timeout(timeout) {
         Ok(value) => {
             scan_log(&format!("{label}: {} ms", start.elapsed().as_millis()));
@@ -562,17 +688,60 @@ fn connection_fields(
     }
 }
 
+/// ROG Harpe USB（1A92）与 Omni（1A94/1ACE）同时在位时只保留一张卡，优先 USB 实时读数。
+fn dedup_harpe_single_card(rows: &mut Vec<DiscoveredDevice>) {
+    let has_model = |rows: &[DiscoveredDevice], pid: &str| {
+        rows.iter().any(|row| {
+            row.model.eq_ignore_ascii_case("rog-harpe-ace-aim-lab")
+                && row.pid.eq_ignore_ascii_case(pid)
+        })
+    };
+    if has_model(rows, "1A92") && has_model(rows, "1ACE") {
+        rows.retain(|row| {
+            !(row.model.eq_ignore_ascii_case("rog-harpe-ace-aim-lab")
+                && row.pid.eq_ignore_ascii_case("1ACE"))
+        });
+    }
+}
+
+fn dedup_areson_split_rows(rows: &mut Vec<DiscoveredDevice>) {
+    let cable: Vec<(String, String)> = rows
+        .iter()
+        .filter(|row| row.vid.eq_ignore_ascii_case("25A7") && row.pid.eq_ignore_ascii_case("FA7B"))
+        .map(|row| (row.model.clone(), row.label.clone()))
+        .collect();
+    if cable.is_empty() {
+        return;
+    }
+    let named = |model: &str| {
+        model.eq_ignore_ascii_case("ajazz-aj199") || model.eq_ignore_ascii_case("fallen-pantera-pro")
+    };
+    rows.retain(|row| {
+        if !(row.vid.eq_ignore_ascii_case("25A7") && row.pid.eq_ignore_ascii_case("FA7C")) {
+            return true;
+        }
+        !cable.iter().any(|(model, label)| {
+            (named(model) && model.eq_ignore_ascii_case(&row.model))
+                || (!named(model) && !named(&row.model) && (label == &row.label || model == &row.model))
+        })
+    });
+}
+
 fn scan_with_tables(
     table: &HashMap<String, profiles::Profile>,
     model_table: &HashMap<String, models::Model>,
     known: &[DeviceSpec],
     scan_start: Instant,
 ) -> Vec<DiscoveredDevice> {
-    // 添加页要能发现 GATT / BLE 广播 / RFCOMM 设备：先拉起三路后台轮询让缓存开始填充。
-    // 未配置对应设备时，下一次设备刷新会在 ChannelLevels::scan 里 stop 掉它们。
+    // 添加页要能发现 GATT / BLE 广播 / RFCOMM 设备：先拉起三路后台轮询并保留一段时间，
+    // 期间设备刷新里的 stop 不会中断扫描缓存；保留期过后自动停止。
+    let retain = Duration::from_secs(120);
     crate::gatt::start();
+    crate::gatt::retain(retain);
     crate::bleadv::start();
+    crate::bleadv::retain(retain);
     crate::rfcomm::start();
+    crate::rfcomm::retain(retain);
     let mut out = Vec::new();
     let mut used = HashSet::new();
     // 扫描只列设备：HID/蓝牙/手柄并行枚举，各自套硬超时；驱动卡住时宁可少列几台，
@@ -627,7 +796,7 @@ fn scan_with_tables(
             .into_iter()
             .filter_map(|id| model_table.get(id))
             .map(|candidate| {
-                let mut choice = models::choice(candidate);
+                let mut choice = models::choice_for(candidate, "0B05", &row.receiver_pid);
                 choice.profile = row.profile.to_string();
                 choice
             })
@@ -689,8 +858,11 @@ fn scan_with_tables(
     // Discovery: vendor pages plus the standard pages Bluetooth HID devices
     // expose (mouse/keyboard/battery); read-only fallback so BT collections appear.
     for (index, device) in hid_devices.into_iter().enumerate() {
-        if device.vid.eq_ignore_ascii_case("0B05")
-            && device.pid.eq_ignore_ascii_case(crate::rog::OMNI_PID)
+        if device.vid.eq_ignore_ascii_case(crate::rog::VID)
+            && (device.pid.eq_ignore_ascii_case(crate::rog::OMNI_PID)
+                || device
+                    .pid
+                    .eq_ignore_ascii_case(crate::rog::SPEEDNOVA_PID))
             && rog_handled.contains(&device.instance.to_ascii_lowercase())
         {
             continue;
@@ -764,7 +936,7 @@ fn scan_with_tables(
         }
         let auto_model = model_pick.selected;
         let shared_conflict = protocol_conflict(&model_pick.candidates, table)
-            || unresolved_identity_pick(&model_pick);
+            || unresolved_model_pick(&model_pick);
         let auto_model_id = auto_model.map(|model| model.id.clone()).unwrap_or_default();
         // 已配置设备：按实例优先复用；实例路径变化时回退 VID:PID + 型号/协议。
         let known_spec = if device.is_bluetooth {
@@ -791,10 +963,20 @@ fn scan_with_tables(
         let conn = connection_fields(chosen_model, profile, &device.vid, &device.pid);
         let detected_label = if let Some(model) = chosen_model {
             model.label.clone()
-        } else if model_pick.ambiguous() {
-            format!("{}:{} {} 设备", device.vid, device.pid, link)
+        } else if model_pick.ambiguous() && !pick.ambiguous {
+            let profile_name = model_label(&pick.profile.label);
+            if !profile_name.is_empty() {
+                profile_name
+            } else {
+                neutral_family_label(
+                    &device.vid,
+                    &device.pid,
+                    link,
+                    &model_pick.candidates,
+                )
+            }
         } else {
-            picked_label(&pick, &device)
+            picked_label(&pick, &model_pick, &device)
         };
         let detected_label = clean_device_label(
             &detected_label,
@@ -805,7 +987,6 @@ fn scan_with_tables(
             &detected_label,
             &device.vid,
             &device.pid,
-            pick.ambiguous,
         );
         let label = if prefer_known {
             known_spec
@@ -904,7 +1085,7 @@ fn scan_with_tables(
             model_candidates: model_pick
                 .candidates
                 .iter()
-                .map(|model| models::choice(model))
+                .map(|model| models::choice_for(model, &device.vid, &device.pid))
                 .collect(),
             shared_conflict,
             instance: device.instance.clone(),
@@ -1031,6 +1212,8 @@ fn scan_with_tables(
         merge_channel_rows(&mut out, hidpp_rows);
     }
 
+    dedup_harpe_single_card(&mut out);
+    dedup_areson_split_rows(&mut out);
     out.sort_by(|a, b| {
         b.hit
             .cmp(&a.hit)
@@ -1344,6 +1527,18 @@ pub fn detect(spec: &DeviceSpec, profile_id: &str, dirs: &[PathBuf]) -> DetectRe
                 .eq_ignore_ascii_case(crate::hidpp::PROFILE_ID))
     {
         let probe = crate::hidpp::diagnose_probe(&spec.instance);
+        if matches!(probe.outcome, HidppDiagOutcome::Blocked(_))
+            && let Some(reading) = crate::ghub::reading_for(spec, None)
+        {
+            return DetectResult {
+                ok: true,
+                text: format!(
+                    "读取成功 · 电量 {}{}（G HUB 桥接）",
+                    reading.level,
+                    if reading.charging { "%（充电中）" } else { "%" }
+                ),
+            };
+        }
         return match probe.outcome {
             HidppDiagOutcome::Reading { level, charging } => DetectResult {
                 ok: true,
@@ -1490,9 +1685,23 @@ fn hidpp_rows(model_table: &HashMap<String, models::Model>) -> Vec<DiscoveredDev
         .lock()
         .map(|mut guard| std::mem::take(&mut *guard))
         .unwrap_or_default();
+    let ghub_devices = crate::ghub::snapshot_wait(Duration::from_millis(300));
     crate::hidpp::dedupe_units(devices)
         .into_iter()
         .map(|found| {
+            let ghub_reading = if found.blocked.is_some() {
+                let spec = DeviceSpec {
+                    label: found.label.clone(),
+                    vid: found.vid.clone(),
+                    pid: found.pid.clone(),
+                    instance: found.addr.clone(),
+                    profile: crate::hidpp::PROFILE_ID.to_string(),
+                    ..Default::default()
+                };
+                crate::ghub::reading_for_devices(&spec, Some(&found), &ghub_devices)
+            } else {
+                None
+            };
             let mut device = empty_channel_row(
                 found.addr.clone(),
                 found.label.clone(),
@@ -1509,6 +1718,14 @@ fn hidpp_rows(model_table: &HashMap<String, models::Model>) -> Vec<DiscoveredDev
             device.level = found.level;
             device.charging = found.charging;
             device.blocked = found.blocked;
+            if let Some(reading) = ghub_reading {
+                device.level = Some(reading.level);
+                device.charging = reading.charging;
+                device.blocked = None;
+                if !reading.name.is_empty() {
+                    device.label = reading.name;
+                }
+            }
             if found.blocked.is_some() {
                 device.vid = found.vid.clone();
                 device.pid = found.pid.clone();
@@ -1528,8 +1745,11 @@ fn hidpp_rows(model_table: &HashMap<String, models::Model>) -> Vec<DiscoveredDev
                     .selected
                     .map(|model| model.label.clone())
                     .unwrap_or_default();
-                device.model_candidates =
-                    pick.candidates.into_iter().map(models::choice).collect();
+                device.model_candidates = pick
+                    .candidates
+                    .into_iter()
+                    .map(|model| models::choice_for(model, &found.vid, &found.pid))
+                    .collect();
             }
             device
         })
@@ -1571,7 +1791,10 @@ fn wgi_channel_rows(
                 }
                 device.model = model.id.clone();
                 device.model_label = model.label.clone();
-                device.model_candidates = vec![models::choice(model)];
+                let pad_vid = format!("{:04X}", pad.vendor_id);
+                let pad_pid = format!("{:04X}", pad.product_id);
+                device.model_candidates =
+                    vec![models::choice_for(model, &pad_vid, &pad_pid)];
             }
             device.level = Some(pad.level);
             device.charging = pad.charging;
@@ -1972,10 +2195,10 @@ fn target_snapshot_from(
     snapshot.candidates = model_pick
         .candidates
         .iter()
-        .map(|model| models::choice(model))
+        .map(|model| models::choice_for(model, &vid, &pid))
         .collect();
     snapshot.shared_conflict = protocol_conflict(&model_pick.candidates, table)
-        || unresolved_identity_pick(&model_pick);
+        || unresolved_model_pick(&model_pick);
     let configured_model = if snapshot.configured_model.is_empty() {
         None
     } else {
@@ -2771,7 +2994,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         let model_table = models::load(&table);
         let pick = models::pick("0C45", "FEFE", "", None, "", &model_table);
-        assert_eq!(pick.candidates.len(), 5);
+        assert_eq!(pick.candidates.len(), 6);
         // Langtu T87-2.4G 的 AA 10 18 协议与 eweadn-x87/sonix 的 00 20 01 不同，必须手选型号。
         assert!(protocol_conflict(&pick.candidates, &table));
         assert_eq!(
@@ -2793,8 +3016,77 @@ mod tests {
         table.insert(variant.id.clone(), variant);
         let model_table = models::load(&table);
         let pick = models::pick("0C45", "FEFE", "", None, "", &model_table);
-        assert_eq!(pick.candidates.len(), 6);
+        assert_eq!(pick.candidates.len(), 7);
         assert!(protocol_conflict(&pick.candidates, &table));
+    }
+
+    #[test]
+    fn atk_373b_11d9_requires_manual_model_until_product_matches() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let model_table = models::load(&table);
+        let generic = models::pick(
+            "373B",
+            "11D9",
+            "",
+            None,
+            "Wireless mouse 8k dongle-L",
+            &model_table,
+        );
+        assert_eq!(generic.selected.map(|model| model.id.as_str()), None);
+        assert!(unresolved_identity_pick(&generic));
+        assert!(!protocol_conflict(&generic.candidates, &table));
+        let x1 = models::pick("373B", "11D9", "", None, "ATK X1 V2", &model_table);
+        assert_eq!(
+            x1.selected.map(|model| model.id.as_str()),
+            Some("atk-x1-v2")
+        );
+        assert!(!unresolved_identity_pick(&x1));
+    }
+
+    #[test]
+    fn multi_candidate_picks_require_manual_and_cross_vendor_gets_neutral_label() {
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let model_table = models::load(&table);
+
+        let vgn = models::pick("3554", "F503", "", None, "", &model_table);
+        assert_eq!(vgn.candidates.len(), 3);
+        assert!(unresolved_model_pick(&vgn));
+        assert!(!unresolved_identity_pick(&vgn));
+        assert!(!protocol_conflict(&vgn.candidates, &table));
+        assert_eq!(table["vgn-f1-moba-f503"].label, "VGN 蜻蜓 F1 系列鼠标");
+
+        let v9 = models::pick("291D", "385D", "", None, "", &model_table);
+        assert_eq!(v9.candidates.len(), 5);
+        assert!(unresolved_model_pick(&v9));
+        assert_eq!(table["mchose-v9-headset"].label, "迈从 MCHOSE G9/S9/V9 耳机");
+
+        let kb = models::pick("3554", "FA09", "", None, "", &model_table);
+        assert_eq!(kb.candidates.len(), 12);
+        assert!(unresolved_model_pick(&kb));
+        assert_eq!(
+            neutral_family_label("3554", "FA09", "2.4G", &kb.candidates),
+            "多品牌 2.4G 键盘（迈从 / 狼蛛 / RK）"
+        );
+        let dev = basic_device("3554", "FA09", 0xFF02, 0x0002);
+        let profile_pick = ProfilePick {
+            profile: profiles::for_ids("3554", "FA09", "", &table).expect("3554:FA09 profile"),
+            ambiguous: true,
+            model_code: None,
+        };
+        assert_eq!(
+            picked_label(&profile_pick, &kb, &dev),
+            "多品牌 2.4G 键盘（迈从 / 狼蛛 / RK）"
+        );
+
+        for (_, _, label) in NEUTRAL_FAMILY_LABELS {
+            assert!(!label.contains(':'), "中性族名不应回落到 VID:PID：{label}");
+        }
+        assert_eq!(
+            neutral_family_label("FFFF", "0001", "2.4G", &[]),
+            "多品牌 2.4G 设备"
+        );
     }
 
     #[test]
@@ -3353,4 +3645,76 @@ mod tests {
         assert!(empty.wired_vid.is_empty() && empty.wireless_vid.is_empty());
         assert!(empty.bt_match.is_empty());
     }
+    #[test]
+    fn harpe_usb_and_omni_single_card_dedup_keeps_other_models() {
+        let row = |pid: &str, model: &str, label: &str| {
+            let mut row = empty_channel_row(
+                format!("{pid}:{model}:{label}"),
+                label.to_string(),
+                "asus-rog-omni-mouse",
+                "2.4G",
+            );
+            row.vid = "0B05".to_string();
+            row.pid = pid.to_string();
+            row.model = model.to_string();
+            row
+        };
+        let mut rows = vec![
+            row("1A92", "rog-harpe-ace-aim-lab", "Harpe USB"),
+            row("1ACE", "rog-harpe-ace-aim-lab", "Harpe Omni"),
+            row("1ACE", "rog-keris-ii-ace", "Keris II Ace"),
+        ];
+        dedup_harpe_single_card(&mut rows);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row.pid == "1A92" && row.model == "rog-harpe-ace-aim-lab"));
+        assert!(rows.iter().any(|row| row.pid == "1ACE" && row.model == "rog-keris-ii-ace"));
+        // 只有 Omni 行时保留；其它型号的 Omni 行不受影响。
+        let mut omni_only = vec![row("1ACE", "rog-harpe-ace-aim-lab", "Harpe Omni")];
+        dedup_harpe_single_card(&mut omni_only);
+        assert_eq!(omni_only.len(), 1);
+    }
+
+    #[test]
+    fn areson_split_cable_hides_receiver_duplicate_and_identity_codes_match() {
+        let row = |pid: &str, model: &str, label: &str| {
+            let mut row = empty_channel_row(
+                format!("{pid}:{model}:{label}"),
+                label.to_string(),
+                "compx-feature-17b",
+                "2.4G",
+            );
+            row.vid = "25A7".to_string();
+            row.pid = pid.to_string();
+            row.model = model.to_string();
+            row
+        };
+        let mut rows = vec![
+            row("FA7B", "ajazz-aj199", "AJAZZ AJ199"),
+            row("FA7C", "ajazz-aj199", "AJAZZ AJ199"),
+            row("FA7C", "vgn-f1", "VGN F1"),
+            row("FA7C", "fallen-pantera-pro", "Fallen Pantera Pro"),
+        ];
+        dedup_areson_split_rows(&mut rows);
+        assert_eq!(rows.len(), 3);
+        assert!(!rows.iter().any(|row| row.pid == "FA7C" && row.model == "ajazz-aj199"));
+        assert!(rows.iter().any(|row| row.pid == "FA7C" && row.model == "vgn-f1"));
+        assert!(rows.iter().any(|row| row.model == "fallen-pantera-pro"));
+
+        assert_eq!(compx_split_identity_code((0x40, 0x01)), 0x4001);
+        assert_eq!(compx_split_identity_code((0x2A, 0x02)), 0x2A02);
+        let (table, errors) = profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let model_table = models::load(&table);
+        assert!(model_table["ajazz-aj199"].matches_identity(0x4001));
+        assert!(!model_table["ajazz-aj199"].matches_identity(0x2A02));
+        assert!(model_table["fallen-pantera-pro"].matches_identity(0x2A02));
+        let picked = models::pick("25A7", "FA7C", "", Some(0x4001), "", &model_table);
+        assert_eq!(picked.selected.map(|model| model.id.as_str()), Some("ajazz-aj199"));
+        let picked = models::pick("25A7", "FA7C", "", Some(0x2A02), "", &model_table);
+        assert_eq!(picked.selected.map(|model| model.id.as_str()), Some("fallen-pantera-pro"));
+        assert!(model_table.contains_key("ninjutso-ten-air-pro"));
+        assert_eq!(model_table["ninjutso-ten-air"].known_ids.len(), 1);
+        assert!(model_table["ninjutso-ten"].known_ids.iter().all(|id| id.pid != "EA01"));
+    }
+
 }

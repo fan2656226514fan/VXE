@@ -255,7 +255,7 @@ pub fn neutral_label(label: &str, device: &DiscoveredDevice) -> bool {
     let rest = trimmed[prefix.len()..].trim();
     rest.is_empty()
         || [
-            "2.4g", "蓝牙", "有线", "usb", "hid", "键盘", "鼠标", "耳机", "手柄",
+            "2.4g", "蓝牙", "有线", "usb", "hid", "键盘", "鼠标", "耳机", "手柄", "设备",
         ]
         .iter()
         .any(|word| rest.starts_with(word))
@@ -333,24 +333,13 @@ pub fn fresh_checked<'a>(
         .collect()
 }
 
-/// 共用 VID:PID 且候选协议不同、跨品牌或身份码未解析时需用户手选型号；
-/// 扫描已按身份码自动解析出型号时不再要求手选。
+/// 共用 VID:PID 的候选无法唯一确定时需用户手选型号，不能默认套第一项；
+/// 扫描已通过身份码/产品串自动解析出型号时不再要求手选。
 fn needs_manual_model(device: &DiscoveredDevice) -> bool {
     if !device.model.trim().is_empty() {
         return false;
     }
-    if device.shared_conflict {
-        return true;
-    }
-    if device.model_candidates.len() <= 1 {
-        return false;
-    }
-    let mut vendors = device
-        .model_candidates
-        .iter()
-        .map(|choice| choice.vendor.trim());
-    let first = vendors.next().unwrap_or_default();
-    vendors.any(|vendor| vendor != first)
+    device.shared_conflict || device.model_candidates.len() > 1
 }
 
 /// 跨品牌共用接收器时下拉默认项提示需要自选设备，其余保持「请选择型号」。
@@ -1294,14 +1283,12 @@ impl AddView {
     }
 
     /// Rows shown in the list: scan results once available, else configured.
-    fn list_rows(&self, cx: &Context<Self>) -> (Vec<AddRow>, Vec<Value>) {
+    fn list_rows(&self, cx: &Context<Self>) -> Vec<AddRow> {
         let app = self.state.read(cx);
-        let config = app.devices.clone();
-        let statuses = app.statuses.clone();
         if self.scan_ready {
-            (scan_rows(&self.scan, &statuses, &config), config)
+            scan_rows(&self.scan, &app.statuses, &app.devices)
         } else {
-            (configured_rows(&config, &statuses), config)
+            configured_rows(&app.devices, &app.statuses)
         }
     }
 
@@ -2080,7 +2067,7 @@ impl Render for AddView {
             )
         };
         let tokens = theme.tokens;
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let style = ControlStyle::new(theme, metrics);
         let settled = self.resize_gate.settled(motion.panel_size(window), cx);
         let (backdrop, label) = if minimal {
@@ -2159,7 +2146,7 @@ impl Render for AddView {
             println!("[add] default: nothing selected or checked");
         }
 
-        let (rows, _config) = self.list_rows(cx);
+        let rows = self.list_rows(cx);
         let total = rows.len();
         if total <= rows_per_page {
             self.offset = 0;
@@ -2588,7 +2575,7 @@ impl Render for AddView {
                     ),
             )
             .child(menu_icon(metrics.s(15.3), ink3, menu_progress))
-            .press_feedback();
+            .press_feedback(metrics);
 
         let detect_entity = entity.clone();
         let test_read = pill_button(
@@ -2915,7 +2902,7 @@ impl Render for AddView {
                             TextSpec::new(FONT_BODY, 12.75, FontWeight::BOLD),
                             accent,
                         ))
-                        .press_feedback()
+                        .press_feedback(metrics)
                         .into_any_element(),
                 );
             }
@@ -2988,7 +2975,7 @@ impl Render for AddView {
                                             )),
                                     ),
                             )
-                            .press_feedback()
+                            .press_feedback(metrics)
                             .into_any_element(),
                     );
                 }
@@ -3446,7 +3433,7 @@ fn device_row_element(
                     state_color,
                 )),
         )
-        .press_feedback()
+        .press_feedback(metrics)
 }
 
 /// Device-list rows visible for a panel height: four design rows plus any
@@ -3536,7 +3523,7 @@ fn icon_grid(
                 });
             })
             .child(device_icon(name, metrics.s(20.0), color))
-            .press_feedback()
+            .press_feedback(metrics)
     });
     div()
         .flex()
@@ -3923,13 +3910,16 @@ mod tests {
             "该协议多设备共用，请自选设备"
         );
 
-        // 同品牌共用（前行者 X87 / X87 Pro）自动取首个，不显示共用提示。
+        // 同品牌共用但存在多个候选（前行者 X87 / X87 Pro）也必须手选，不默认套首个。
         let mut same_brand = device("same", "0C45", "FEFE");
         same_brand.model_candidates = vec![
             choice("x87", "EWEADN X87", "前行者 EWEADN"),
             choice("x87-pro", "EWEADN X87 Pro", "前行者 EWEADN"),
         ];
-        assert_eq!(model_placeholder(Some(&same_brand)), "请选择型号");
+        assert_eq!(
+            model_placeholder(Some(&same_brand)),
+            "该协议多设备共用，请自选设备"
+        );
         assert_eq!(model_placeholder(None), "请选择型号");
 
         // 协议冲突的共用接收器同样显示共用提示。
@@ -4084,8 +4074,7 @@ mod tests {
         let scan2 = vec![ambiguous, device("plain", "5555", "0005")];
         let checked2 = vec!["amb".to_owned(), "plain".to_owned()];
         let no_picks = HashMap::new();
-        // Only the highlighted row can block; ambiguous non-selected rows fall
-        // back to their remembered pick / first candidate at save time.
+        // 候选未解析的勾选行都必须有型号记录；高亮行按当前表单状态判断。
         assert_eq!(
             unresolved_checked(
                 &scan2,
@@ -4108,9 +4097,9 @@ mod tests {
                 &no_picks
             )
             .len(),
-            1
+            2
         );
-        // A selected row that already has a model no longer blocks.
+        // 非高亮的勾选歧义行仍未选型号时继续拦截。
         assert_eq!(
             unresolved_checked(
                 &scan2,
@@ -4121,7 +4110,7 @@ mod tests {
                 &no_picks
             )
             .len(),
-            0
+            1
         );
 
         // 候选协议不同（shared_conflict）：未高亮的勾选行也必须已有型号记录。
@@ -4156,10 +4145,14 @@ mod tests {
             .len(),
             0
         );
-        // 协议等价的共用 ID 不设门槛，仍自动取第一个候选。
+        // 协议等价但同 ID 有多个候选时也必须手选，不再自动取第一个候选。
         let mut equivalent = device("equiv", "8888", "0008");
         equivalent.model_candidates = scan2[0].model_candidates.clone();
-        assert_eq!(auto_model_choice(&equivalent).map(|c| c.id.as_str()), Some("x"));
+        assert_eq!(auto_model_choice(&equivalent), None);
+        assert_eq!(
+            model_placeholder(Some(&equivalent)),
+            "该协议多设备共用，请自选设备"
+        );
 
         // 跨品牌候选（如 373B:10C9 的 ATK 烈空 U2 与 VXE R1/V3）：不自动选第一个，
         // 未高亮的批量勾选行没有型号记录也必须拦截。

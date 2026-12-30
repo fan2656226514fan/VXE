@@ -810,7 +810,7 @@ impl InspectorView {
             )
         };
         let pal = crate::views::minimal_style::pal(theme_id);
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let ink: Hsla = pal.ink;
         let ink2: Hsla = pal.ink2;
         let ink3: Hsla = pal.ink3;
@@ -928,7 +928,7 @@ impl Render for InspectorView {
             )
         };
         let tokens = theme.tokens;
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let style = ControlStyle::new(theme, metrics);
         let settled = self.resize_gate.settled(motion.panel_size(window), cx);
         let (backdrop, label) = self.backdrop.panel_texture(
@@ -1093,7 +1093,7 @@ impl Render for InspectorView {
                     TextSpec::new(FONT_BODY, 13.0, FontWeight::NORMAL),
                     ink3,
                 ))
-                .press_feedback();
+                .press_feedback(metrics);
             let pick_entity = entity.clone();
             let image_body = div()
                 .flex()
@@ -1780,7 +1780,7 @@ fn band_color_row(
                     .rounded_full()
                     .bg(dot),
             )
-            .press_feedback()
+            .press_feedback(metrics)
     });
     // Label stays left-aligned; the swatch row is centred in the window.
     div()

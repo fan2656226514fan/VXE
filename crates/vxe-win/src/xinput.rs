@@ -3,10 +3,15 @@
 //! XInput 的 `XInputGetBatteryInformation` 只给 4 档（空/低/中/满），
 //! 按 GearPower 惯例映射为 5/20/50/100。手柄无名字，按槽位命名。
 
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::XboxController::{
     BATTERY_DEVTYPE, XINPUT_BATTERY_INFORMATION, XINPUT_STATE, XInputGetBatteryInformation,
     XInputGetState,
 };
+use windows::core::{PCSTR, w};
 
 pub const PROFILE_ID: &str = "xinput";
 pub const LINK: &str = "手柄";
@@ -30,10 +35,60 @@ fn level_of(raw: u32) -> Option<u8> {
     }
 }
 
+/// 飞智接收器与 LEADJOY 光剑 Saber Plus 由专用 HID 读取，跳过 XInput 重复卡。
+pub fn should_skip_xinput_identity(vendor_id: u16, product_id: u16) -> bool {
+    vendor_id == 0x37D7 || (vendor_id == 0x4131 && product_id == 0x3519)
+}
+
+/// XInputGetCapabilitiesEx（XInput1_4.dll 序号 108）返回的 32 字节结构中，
+/// 偏移 20/22 为小端 VID/PID；失败安全返回 None。
+pub(crate) fn ids_from_caps(caps: &[u8]) -> Option<(u16, u16)> {
+    (caps.len() >= 24).then(|| {
+        (
+            u16::from_le_bytes([caps[20], caps[21]]),
+            u16::from_le_bytes([caps[22], caps[23]]),
+        )
+    })
+}
+
+fn xinput_module() -> Option<HMODULE> {
+    static MODULE: OnceLock<Option<usize>> = OnceLock::new();
+    MODULE
+        .get_or_init(|| unsafe {
+            let name = w!("XInput1_4.dll");
+            let handle = GetModuleHandleW(name).or_else(|_| LoadLibraryW(name)).ok()?;
+            Some(handle.0 as usize)
+        })
+        .map(|raw| HMODULE(raw as *mut core::ffi::c_void))
+}
+
+type CapabilitiesEx = unsafe extern "system" fn(u32, u32, u32, *mut u8) -> u32;
+
+fn capabilities_ex() -> Option<CapabilitiesEx> {
+    static PROC: OnceLock<Option<CapabilitiesEx>> = OnceLock::new();
+    *PROC.get_or_init(|| {
+        let module = xinput_module()?;
+        let proc = unsafe { GetProcAddress(module, PCSTR(108 as *const u8)) }?;
+        Some(unsafe { std::mem::transmute(proc) })
+    })
+}
+
+fn slot_identity(index: u32) -> Option<(u16, u16)> {
+    let func = capabilities_ex()?;
+    let mut caps = [0u8; 32];
+    let code = unsafe { func(1, index, 0, caps.as_mut_ptr()) };
+    (code == 0).then(|| ids_from_caps(&caps)).flatten()
+}
+
 /// 四个 XInput 槽位里在线且读到电量的手柄。
 pub fn read_all() -> Vec<PadDevice> {
     let mut out = Vec::new();
     for index in 0..4u32 {
+        if slot_identity(index)
+            .is_some_and(|(vid, pid)| should_skip_xinput_identity(vid, pid))
+        {
+            continue;
+        }
         let Some(level) = read_level(index) else {
             continue;
         };
@@ -155,7 +210,9 @@ pub fn diagnose_target(index: u32) -> crate::diag::TargetProbe {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROFILE_ID, level_of};
+    use super::{
+        PROFILE_ID, ids_from_caps, level_of, should_skip_xinput_identity,
+    };
 
     #[test]
     fn battery_levels_map_to_gear_power_steps() {
@@ -166,6 +223,19 @@ mod tests {
         // BATTERY_LEVEL_UNKNOWN / 越界值都不报电量。
         assert_eq!(level_of(4), None);
         assert_eq!(level_of(255), None);
+    }
+
+    #[test]
+    fn flydigi_and_leadjoy_xinput_slots_are_deduplicated() {
+        assert!(should_skip_xinput_identity(0x37D7, 0x2401));
+        assert!(should_skip_xinput_identity(0x37D7, 0x2501));
+        assert!(should_skip_xinput_identity(0x4131, 0x3519));
+        assert!(!should_skip_xinput_identity(0x4131, 0x3518));
+        assert!(!should_skip_xinput_identity(0x045E, 0x0B13));
+        let mut caps = [0u8; 32];
+        caps[20..24].copy_from_slice(&[0xD7, 0x37, 0x01, 0x24]);
+        assert_eq!(ids_from_caps(&caps), Some((0x37D7, 0x2401)));
+        assert_eq!(ids_from_caps(&caps[..23]), None);
     }
 
     #[test]

@@ -615,7 +615,6 @@ fn query_inzone(path: &str) -> Option<(u8, bool)> {
         let _ = unsafe { PurgeComm(handle, 0x0008 | 0x0004) };
         std::thread::sleep(Duration::from_millis(250));
         let link = inzone_link(handle);
-        let responded = link.is_some();
         let mut reading = None;
         if link == Some(true) {
             inzone_status(handle);
@@ -623,7 +622,7 @@ fn query_inzone(path: &str) -> Option<(u8, bool)> {
         }
         // SAFETY: `handle` 有效且只在这里关闭一次。
         unsafe { CloseHandle(handle) };
-        if reading.is_some() || responded {
+        if reading.is_some() {
             return reading;
         }
     }

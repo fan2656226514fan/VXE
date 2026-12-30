@@ -139,11 +139,6 @@ impl TextSpec {
         Self::new(FONT_BODY, FS_TITLE, FontWeight::BOLD)
     }
 
-    /// Section heading (20, 700).
-    pub fn h2() -> Self {
-        Self::new(FONT_BODY, FS_H2, FontWeight::BOLD)
-    }
-
     /// Row/card label (18, 400).
     pub fn label() -> Self {
         Self::new(FONT_BODY, FS_LABEL, FontWeight::NORMAL)
@@ -157,11 +152,6 @@ impl TextSpec {
     /// Secondary hint (13, 400).
     pub fn hint() -> Self {
         Self::new(FONT_BODY, FS_HINT, FontWeight::NORMAL)
-    }
-
-    /// Caption/micro text (12, 400).
-    pub fn micro() -> Self {
-        Self::new(FONT_BODY, FS_MICRO, FontWeight::NORMAL)
     }
 
     /// Numeric run (15, 400, Segoe UI tabular numerals).
@@ -375,7 +365,6 @@ mod tests {
         assert_eq!(css_weight(900.0), FontWeight::EXTRA_BOLD);
         assert_eq!(css_weight(640.0), FontWeight::SEMIBOLD, "rounds to 600");
         assert_eq!(TextSpec::title().weight, FontWeight::BOLD);
-        assert_eq!(TextSpec::h2().weight, FontWeight::BOLD);
         assert_eq!(TextSpec::body().weight, FontWeight::NORMAL);
     }
 

@@ -78,36 +78,6 @@ impl IconStyle {
     }
 }
 
-/// 电量档位，与设置页「电量充足 / 正常使用 / 电量不足」一一对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Tier {
-    Low,
-    Mid,
-    Good,
-}
-
-impl Tier {
-    #[must_use]
-    pub fn of(level: u8, good: u8, warn: u8) -> Self {
-        if level >= good {
-            Self::Good
-        } else if level >= warn {
-            Self::Mid
-        } else {
-            Self::Low
-        }
-    }
-
-    #[must_use]
-    pub fn color(self) -> [u8; 3] {
-        match self {
-            Self::Low => RED,
-            Self::Mid => BLUE,
-            Self::Good => GREEN,
-        }
-    }
-}
-
 /// 图标按 5% 一档：同一个 5% 区间渲染结果完全一致。
 #[must_use]
 pub fn quantize(level: u8) -> u8 {

@@ -23,7 +23,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, DefWindowProcW, DestroyWindow, FindWindowW, MSGFLT_ALLOW,
-    PostQuitMessage, SendMessageW, WM_CLOSE, WM_COPYDATA, WM_DESTROY,
+    PostQuitMessage, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_CLOSE, WM_COPYDATA,
+    WM_DESTROY,
 };
 use windows::core::PCWSTR;
 
@@ -159,11 +160,12 @@ pub fn acquire(name: &str) -> Result<Acquire, InstanceError> {
     }
 
     let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, InstanceError>>();
+    let (gate_tx, gate_rx) = mpsc::channel::<bool>();
     let (args_tx, args_rx) = mpsc::channel::<Vec<String>>();
     let title = window_title(&sanitized);
     let spawned = thread::Builder::new()
         .name("vxe-single-instance".to_owned())
-        .spawn(move || guard_thread(title, args_tx, ready_tx));
+        .spawn(move || guard_thread(title, args_tx, ready_tx, gate_rx));
 
     let join = match spawned {
         Ok(join) => join,
@@ -177,13 +179,17 @@ pub fn acquire(name: &str) -> Result<Acquire, InstanceError> {
     };
 
     match ready_rx.recv_timeout(START_TIMEOUT) {
-        Ok(Ok(hwnd)) => Ok(Acquire::First(SingleInstance {
-            args_rx,
-            hwnd,
-            join: Some(join),
-            mutex: Some(mutex),
-        })),
+        Ok(Ok(hwnd)) => {
+            let _ = gate_tx.send(true);
+            Ok(Acquire::First(SingleInstance {
+                args_rx,
+                hwnd,
+                join: Some(join),
+                mutex: Some(mutex),
+            }))
+        }
         Ok(Err(error)) => {
+            let _ = gate_tx.send(false);
             let _ = join.join();
             // SAFETY: the guard thread exited without owning the mutex; the
             // handle is still ours.
@@ -193,8 +199,15 @@ pub fn acquire(name: &str) -> Result<Acquire, InstanceError> {
             Err(error)
         }
         Err(_) => {
-            // Handshake lost; release the name so a later launch can retry. The
-            // detached thread exits with the process.
+            let _ = gate_tx.send(false);
+            // 让已创建的守护窗口收到取消并自行销毁；有限等待后释放名字。
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !join.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if join.is_finished() {
+                let _ = join.join();
+            }
             // SAFETY: `mutex` is owned here and not used by the thread.
             unsafe {
                 let _ = windows::Win32::Foundation::CloseHandle(mutex);
@@ -217,6 +230,7 @@ fn guard_thread(
     title: String,
     args: Sender<Vec<String>>,
     ready: Sender<Result<isize, InstanceError>>,
+    gate: Receiver<bool>,
 ) {
     let window = match HiddenWindow::create(WINDOW_CLASS, &title, Some(window_proc)) {
         Ok(window) => window,
@@ -232,7 +246,16 @@ fn guard_thread(
     SINGLE_INSTANCE.with(|slot| {
         *slot.borrow_mut() = Some(GuardState { window, args });
     });
-    let _ = ready.send(Ok(hwnd.0 as isize));
+    if ready.send(Ok(hwnd.0 as isize)).is_err() {
+        let taken = SINGLE_INSTANCE.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
+    if !gate.recv_timeout(START_TIMEOUT).unwrap_or(false) {
+        let taken = SINGLE_INSTANCE.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        return;
+    }
 
     message_loop();
 
@@ -338,18 +361,21 @@ fn forward_second_instance(name: &str, args: &[String]) -> bool {
         cb_data: payload.len() as u32,
         lp_data: payload.as_ptr() as *mut c_void,
     };
-    // SAFETY: WM_COPYDATA must be sent, not posted. SendMessageW delivers it
-    // synchronously; the OS marshals `payload` while `data` and `payload` are
-    // still alive here. A returned LRESULT(1) means the receiver accepted it.
-    unsafe {
-        SendMessageW(
+    // SAFETY: WM_COPYDATA 必须同步发送；用带超时的 SendMessageTimeoutW 防止首个
+    // 实例卡死时第二个实例无限阻塞。超时/挂起时放弃转发。
+    let mut result = 0usize;
+    let ok = unsafe {
+        SendMessageTimeoutW(
             target,
             WM_COPYDATA,
-            Some(WPARAM(0)),
-            Some(LPARAM(&data as *const CopyDataStruct as isize)),
+            WPARAM(0),
+            LPARAM(&data as *const CopyDataStruct as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            2000,
+            Some(&mut result),
         )
-        .0 == 1
-    }
+    };
+    ok.0 != 0 && result == 1
 }
 
 fn process_args() -> Vec<String> {

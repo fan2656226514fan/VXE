@@ -24,7 +24,8 @@ pub mod metrics;
 pub mod order;
 pub mod photo_layout;
 pub mod stats;
-pub mod subsets;
+#[cfg(test)]
+mod subsets;
 pub mod wallpaper_layout;
 
 pub use bands::{
@@ -36,10 +37,10 @@ pub use card::{
     card_link, card_low, card_power, card_view, display_label, friendly_name, is_device_present,
     logitech_names, name_of, resolve_card_icon,
 };
-pub use colors::{COLOR_KEYS, ColorKey, color_hex};
+pub use colors::{COLOR_KEYS, ColorKey};
 pub use format::{date_line, date_line_ymd, js_round, percent, weekday_from_ymd};
 pub use geometry::{clamp, finite_or, js_max, js_min};
-pub use identity::{HardwareRefs, device_ident, is_same_device};
+pub use identity::{card_ident_text, device_ident};
 pub use metrics::{
     ALERT_HEIGHT, ALERT_WIDTH, POPUP_WIDTH, Size, SurfaceScaleKind, TOOLTIP_WIDTH, alert_size,
     minimal_tooltip_design_height, minimal_tooltip_height, popup_design_height,
@@ -55,5 +56,4 @@ pub use stats::{
     BatteryState, DeviceStats, DeviceStatus, DisplayLevel, level_of, level_text, round_half_even,
     state_text, stats,
 };
-pub use subsets::{DeviceDisplay, filter_devices_by_display};
 pub use wallpaper_layout::{WallpaperGeometry, wallpaper_geometry};

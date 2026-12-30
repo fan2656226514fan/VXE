@@ -65,9 +65,7 @@ pub fn parse_nothing(frame: &[u8]) -> Option<TwsReading> {
             _ => {}
         }
     }
-    ((reading.left.is_some() || reading.right.is_some() || reading.case.is_some())
-        && len >= payload.len())
-    .then_some(reading)
+    (reading.left.is_some() || reading.right.is_some() || reading.case.is_some()).then_some(reading)
 }
 
 /// Sony 帧边界字节与转义。

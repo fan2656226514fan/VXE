@@ -106,13 +106,15 @@ pub fn run_ratio(text: &str) -> f32 {
         .map(|(width, _)| width as f32 / 100.0)
         .unwrap_or_else(|| text.chars().count() as f32 * 0.62);
     if let Ok(mut map) = cache.lock() {
+        if map.len() >= 256 {
+            map.clear();
+        }
         map.insert(text.to_owned(), ratio);
     }
     ratio
 }
 
-type TextureKey = (String, u32, u32);
-type TextureCache = HashMap<TextureKey, (Arc<RenderImage>, u32, u32)>;
+type TextureCache = HashMap<String, HashMap<(u32, u32), (Arc<RenderImage>, u32, u32)>>;
 
 static TEXTURES: OnceLock<Mutex<TextureCache>> = OnceLock::new();
 
@@ -144,10 +146,10 @@ pub fn texture(
     color: gpui::Hsla,
 ) -> Option<(Arc<RenderImage>, u32, u32)> {
     let font_px = font_px.clamp(6, 400);
-    let key = (text.to_owned(), font_px, color_key(color));
+    let key = (font_px, color_key(color));
     let cache = TEXTURES.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(map) = cache.lock()
-        && let Some((image, width, height)) = map.get(&key)
+        && let Some((image, width, height)) = map.get(text).and_then(|group| group.get(&key))
     {
         return Some((image.clone(), *width, *height));
     }
@@ -225,10 +227,12 @@ pub fn texture(
     let bgra = RgbaImage::from_raw(out_w, out_h, bytes)?;
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]));
     if let Ok(mut map) = cache.lock() {
-        if map.len() >= 256 {
+        if map.len() >= 256 && !map.contains_key(text) {
             map.clear();
         }
-        map.insert(key, (image.clone(), out_w, out_h));
+        map.entry(text.to_owned())
+            .or_default()
+            .insert(key, (image.clone(), out_w, out_h));
     }
     Some((image, out_w, out_h))
 }
