@@ -88,13 +88,10 @@ impl Render for MenuView {
         let window_size = (f32::from(viewport.width), f32::from(viewport.height));
         let tokens = theme.tokens;
         let motion = window_motion::frame(self.state.read(cx), SurfaceId::Menu);
-        let metrics = window_motion::metrics(
-            Metrics {
-                zoom: 1.0,
-                reduced_motion: false,
-            },
-            &motion,
-        );
+        let metrics = window_motion::metrics(Metrics {
+            zoom: 1.0,
+            reduced_motion: false,
+        });
         let ink: Hsla = tokens.ink().into();
         let hover_bg: Hsla = tokens.color("surface-hover").into();
         let low: Hsla = tokens.color("low").into();
@@ -146,7 +143,7 @@ impl Render for MenuView {
                         .font_weight(FontWeight::MEDIUM)
                         .child(label),
                 )
-                .press_feedback()
+                .press_feedback(metrics)
         };
 
         let body = div()

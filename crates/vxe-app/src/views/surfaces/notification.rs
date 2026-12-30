@@ -33,6 +33,9 @@
 //! the `alert_title` / `alert_subtitle` templates from the config and otherwise
 //! use the shipped defaults.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -40,6 +43,31 @@ use gpui::{
     BoxShadow, Context, Div, Entity, FontWeight, Hsla, IntoElement, Rgba, Subscription, Task, Window,
     div, linear_color_stop, linear_gradient, px, svg,
 };
+
+fn badge_battery_svg(level: u8) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<u8, Rc<str>>> = RefCell::new(HashMap::new());
+    }
+    CACHE.with_borrow_mut(|cache| {
+        if let Some(svg) = cache.get(&level) {
+            return svg.clone();
+        }
+        let fill = 11.2 * f32::from(level.min(100)) / 100.0;
+        let data: Rc<str> = Rc::from(format!(
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" "#,
+                r#"stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<rect x="2.4" y="6.8" width="14.4" height="10.4" rx="2.9"/>"#,
+                r#"<rect x="18" y="10" width="2.4" height="4" rx="1.2" fill="currentColor" stroke="none"/>"#,
+                r#"<rect x="4" y="8.4" width="{fill:.2}" height="7.2" rx="1.4" fill="currentColor" stroke="none"/>"#,
+                r#"</svg>"#
+            ),
+            fill = fill,
+        ));
+        cache.insert(level.min(100), data.clone());
+        data
+    })
+}
 use serde_json::Value;
 use vxe_core::battery::{BatteryState, DeviceStatus};
 use vxe_core::refresh_policy::AlertPayload;
@@ -551,7 +579,7 @@ impl NotificationView {
     fn render_minimal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (theme_id, content, title_template, subtitle_template, alert_scale, position_mode) = {
             let app = self.state.read(cx);
-            let statuses = app.statuses.clone();
+            let statuses = app.statuses_rc();
             let preview =
                 app.scale_preview == Some(SurfaceId::Alert) && !app.alert_position_mode;
             let payload = if preview {
@@ -791,7 +819,7 @@ impl Render for NotificationView {
                 .and_then(Value::as_str)
                 .unwrap_or(DEFAULT_ACCENT)
                 .to_owned();
-            let statuses = app.statuses.clone();
+            let statuses = app.statuses_rc();
             let preview = app.scale_preview == Some(SurfaceId::Alert) && !app.alert_position_mode;
             let payload = if preview {
                 Some(crate::services::alerts::preview_alert(
@@ -827,8 +855,7 @@ impl Render for NotificationView {
                 preview,
             )
         };
-        let metrics =
-            window_motion::metrics(Metrics::surface(SurfaceId::Alert, alert_scale), &motion);
+        let metrics = window_motion::metrics(Metrics::surface(SurfaceId::Alert, alert_scale));
 
         // Timeline frame. Once the task stops the settled end frame is held; the
         // shell owns hiding the window at 5850 ms.
@@ -924,32 +951,44 @@ impl Render for NotificationView {
 
         let shine = (shine_alpha > 0.0).then(|| {
             // 端头是整圆：按胶囊弦高逐列裁切扫光带（2 单位一列，透明度步进不可见），
-            // 否则整高竖带会在两端圆角外露出矩形直角。
-            let band = div().absolute().top_0().left_0();
+            // 否则整高竖带会在两端圆角外露出矩形直角。直接用 canvas 着色避免每帧
+            // 构造数百个 div/AnyElement。
             let band_w = SHINE_W * scale;
-            let column = 2.0_f32;
-            let mut columns = Vec::new();
-            let mut x = 0.0_f32;
-            while x < visual_w {
-                let seg_w = column.min(visual_w - x);
-                let center = x + seg_w * 0.5;
-                let alpha = shine_alpha * shine_weight(center - shine_band, band_w);
-                let chord = pill_chord_height(center, visual_w, visual_h, radius);
-                if alpha > 0.001 && chord > 0.25 {
-                    columns.push(
-                        div()
-                            .absolute()
-                            .left(px(metrics.s(x)))
-                            .top(px(metrics.s((visual_h - chord) * 0.5)))
-                            .w(px(metrics.s(seg_w)))
-                            .h(px(metrics.s(chord)))
-                            .bg(Hsla::from(gpui::white()).opacity(alpha))
-                            .into_any_element(),
-                    );
-                }
-                x += column;
-            }
-            band.children(columns)
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let scale_x = f32::from(bounds.size.width) / visual_w.max(1.0);
+                    let scale_y = f32::from(bounds.size.height) / visual_h.max(1.0);
+                    let column = 2.0_f32;
+                    let mut x = 0.0_f32;
+                    while x < visual_w {
+                        let seg_w = column.min(visual_w - x);
+                        let center = x + seg_w * 0.5;
+                        let alpha = shine_alpha * shine_weight(center - shine_band, band_w);
+                        let chord = pill_chord_height(center, visual_w, visual_h, radius);
+                        if alpha > 0.001 && chord > 0.25 {
+                            let origin = bounds.origin
+                                + gpui::point(
+                                    px(x * scale_x),
+                                    px((visual_h - chord) * 0.5 * scale_y),
+                                );
+                            window.paint_quad(gpui::fill(
+                                gpui::Bounds::new(
+                                    origin,
+                                    gpui::size(
+                                        px(seg_w * scale_x),
+                                        px(chord * scale_y),
+                                    ),
+                                ),
+                                Hsla::from(gpui::white()).opacity(alpha),
+                            ));
+                        }
+                        x += column;
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
         });
 
         if position_mode && !self.position_mode_last {
@@ -1020,18 +1059,7 @@ impl Render for NotificationView {
                                 .items_center()
                                 .justify_center()
                                 .child({
-                                    let fill = 11.2 * f32::from(content.level.min(100)) / 100.0;
-                                    let data = format!(
-                                        concat!(
-                                            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" "#,
-                                            r#"stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">"#,
-                                            r#"<rect x="2.4" y="6.8" width="14.4" height="10.4" rx="2.9"/>"#,
-                                            r#"<rect x="18" y="10" width="2.4" height="4" rx="1.2" fill="currentColor" stroke="none"/>"#,
-                                            r#"<rect x="4" y="8.4" width="{fill:.2}" height="7.2" rx="1.4" fill="currentColor" stroke="none"/>"#,
-                                            r#"</svg>"#
-                                        ),
-                                        fill = fill,
-                                    );
+                                    let data = badge_battery_svg(content.level.min(100));
                                     svg()
                                         .data(data.as_bytes())
                                         .size(px(metrics.s(BADGE_BOLT_SIZE * badge_scale)))

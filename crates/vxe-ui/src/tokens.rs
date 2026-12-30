@@ -108,6 +108,7 @@ impl TokenValue {
         }
     }
 
+    #[cfg(test)]
     pub fn is_raw(&self) -> bool {
         matches!(self, TokenValue::Raw(_))
     }
@@ -305,6 +306,7 @@ impl Tokens {
     }
 
     /// Card surface gradient (Raw CSS, applied by glass primitives in 4b).
+    #[cfg(test)]
     pub fn card_bg(&self) -> &str {
         self.raw("card-bg").unwrap_or("")
     }
@@ -361,10 +363,12 @@ impl Tokens {
         self.length("r-ctrl")
     }
 
+    #[cfg(test)]
     pub fn font_body(&self) -> &str {
         self.font("font-body")
     }
 
+    #[cfg(test)]
     pub fn font_num(&self) -> &str {
         self.font("font-num")
     }
@@ -877,7 +881,7 @@ fn is_font_list(text: &str) -> bool {
 // Colors
 // -------------------------------------------------------------------------
 
-pub(crate) fn parse_color(text: &str) -> Option<Rgba> {
+pub fn parse_color(text: &str) -> Option<Rgba> {
     let text = text.trim();
     let lower = text.to_ascii_lowercase();
     match lower.as_str() {
@@ -1094,6 +1098,44 @@ pub(crate) fn split_top_level(text: &str, delimiter: char) -> Vec<&str> {
     }
     parts.push(text[start..].trim());
     parts
+}
+
+/// 去掉可选结尾百分比位置后的颜色停靠点，例如 `rgb(1 2 3) 40%`。
+pub fn parse_color_stop(text: &str) -> Option<Rgba> {
+    let text = text.trim();
+    if let Some(space) = text.rfind(' ')
+        && text[space + 1..].ends_with('%')
+    {
+        return parse_color(text[..space].trim());
+    }
+    parse_color(text)
+}
+
+/// 解析两停靠点的 CSS `linear-gradient(...)`：返回 `(angle_deg, from, to)`。
+pub fn parse_linear_gradient(text: &str) -> Option<(f32, Rgba, Rgba)> {
+    let inner = text
+        .trim()
+        .strip_prefix("linear-gradient(")?
+        .strip_suffix(')')?;
+    let parts = split_top_level(inner, ',');
+    if parts.len() < 2 {
+        return None;
+    }
+    let (angle, stop_start) = match parts[0]
+        .trim()
+        .strip_suffix("deg")
+        .and_then(|value| value.trim().parse::<f32>().ok())
+    {
+        Some(angle) => (angle, 1),
+        None => (180.0, 0),
+    };
+    let stops = &parts[stop_start..];
+    if stops.len() < 2 {
+        return None;
+    }
+    let from = parse_color_stop(stops[0])?;
+    let to = parse_color_stop(stops[stops.len() - 1])?;
+    Some((angle, from, to))
 }
 
 #[cfg(test)]

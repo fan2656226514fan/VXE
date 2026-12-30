@@ -95,7 +95,7 @@
 | 品牌 | 设备型号 | 通信方式 |
 |---|---|---|
 | 0x83 通用 | 0x83 特征报告通用帧（中颖 / 万灵 / 兰族 / 游狼 / 迈从贴牌） | HID Feature 写读 |
-| 艾酷 Akko | 艾酷 Akko V9 Dash Pro 键盘<br>艾酷 Akko Dash V9 Ultra 键盘<br>艾酷 Akko Pulse01 8K 无线鼠标<br>艾酷 Akko R87 键盘<br>艾酷 Akko R100 键盘<br>御斧 ROYALAXE Y98 键盘<br>艾酷 Akko 无线键盘（320F:5152）<br>艾酷 Akko Gem 01 键盘<br>Akko 无线鼠标 8K（38EE:0024）<br>艾酷 Akko Verge S9 Ultra 耳机<br>艾酷 Akko / MonsGeek 2.4G 无线键盘（3151:5038 接收器） | HID 写读；HID Feature 写读 |
+| 艾酷 Akko | 艾酷 Akko V9 Dash Pro 键盘<br>艾酷 Akko Dash V9 Ultra 键盘<br>艾酷 Akko Pulse01 8K 无线鼠标<br>艾酷 Akko R87 键盘<br>艾酷 Akko R100 键盘<br>御斧 ROYALAXE Y98 键盘<br>艾酷 Akko 无线键盘（320F:5152）<br>艾酷 Akko Gem 01 键盘<br>Akko 无线鼠标 8K（38EE:0024）<br>艾酷 Akko Verge S9 Ultra 耳机<br>艾酷 Akko / 魔极客 MonsGeek 2.4G 无线键盘（3151:5038 接收器） | HID 写读；HID Feature 写读 |
 | 艾泰克 ATK | 艾泰克 ATK F1 Pro Max 鼠标<br>艾泰克 ATK F1 V3 鼠标<br>艾泰克 ATK F1 Ultimate 鼠标<br>艾泰克 ATK A9 Ultimate 鼠标<br>艾泰克 ATK Zero 鼠标<br>艾泰克 ATK 烈空 U2 SE 鼠标<br>艾泰克 ATK 烈空 U2 鼠标<br>艾泰克 ATK 烈空 U2 Plus 鼠标<br>艾泰克 ATK A9 NK 鼠标<br>艾泰克 ATK 烈空 U2 Ultra 鼠标<br>艾泰克 ATK A9 PRO MAX 8K 鼠标<br>艾泰克 ATK N9V2 ULTIMATE 耳机<br>艾泰克 ATK N9 V2 ULTRA 耳机<br>艾泰克 ATK V100 键盘<br>艾泰克 ATK Z87 系列键盘<br>艾泰克 ATK 烈空幻影 PHANTOM 8K / 8K M1 接收器<br>艾泰克 ATK A9 Air+ 鼠标<br>艾泰克 ATK X1 Ultimate 鼠标<br>艾泰克 ATK 蜻蜓 A9 NB Ultra 鼠标<br>艾泰克 ATK X1 NearLink 鼠标<br>艾泰克 ATK F1 NearLink 鼠标<br>艾泰克 ATK X1 NearLink 鼠标（有线）<br>艾泰克 ATK F1 NearLink 鼠标（有线）<br>艾泰克 ATK A9 Ultimate NearLink 鼠标（有线）<br>艾泰克 ATK A98 Pro 键盘<br>艾泰克 ATK YOGO 75 PRO 键盘<br>艾泰克 ATK / 威界 VXE NK 鼠标（373B:11DC）<br>艾泰克 ATK / 威界 VXE 无线鼠标（373B:12CD）<br>艾泰克 ATK A9 PRO MAX 2.0 NK 鼠标<br>艾泰克 ATK A9 PLUS 2.0 NK 鼠标<br>艾泰克 ATK A9 2.0 NK 鼠标<br>艾泰克 ATK A9 3.0 NK 鼠标<br>艾泰克 ATK PHANTOM ULTIMATE 鼠标<br>艾泰克 ATK ZERO+ 鼠标<br>艾泰克 ATK N9 V2 PRO 耳机<br>艾泰克 ATK A9 Ultra Max 2.0 鼠标<br>艾泰克 ATK X1 Pro Max 鼠标（有线）<br>艾泰克 ATK MAD R+ 鼠标（有线）<br>艾泰克 ATK A9 Plus NK 鼠标<br>艾泰克 ATK F1 V3 LEVIATAN+ 鼠标<br>艾泰克 ATK 8K 接收器-H 鼠标<br>艾泰克 ATK A87 Pro 键盘<br>艾泰克 ATK A9 Air 大师+ 鼠标<br>艾泰克 ATK V75X 有线键盘<br>艾泰克 ATK X1 鼠标<br>艾泰克 ATK A9 PRO 鼠标<br>艾泰克 ATK 1K 无线鼠标接收器（Holtek）<br>艾泰克 ATK 8K 无线鼠标接收器（Holtek）<br>艾泰克 ATK 8K Nano 无线接收器<br>艾泰克 ATK Mercury I / M1 耳机 | HID 写读；HID Feature 写读 |
 | 奥帝兹 Audeze | 奥帝兹 Audeze Maxwell Xbox 耳机<br>奥帝兹 Audeze Maxwell 耳机<br>奥帝兹 Audeze Maxwell 2 耳机 | HID 写读 |
 | 奥丁 Glorious | Glorious Model I 2 Wireless 鼠标<br>Glorious Model O 2 Wireless 鼠标（093A:822D）<br>Glorious Model D 2 Wireless 鼠标<br>Glorious Model O 2 Mini Wireless 鼠标<br>Glorious Model O Wireless 鼠标<br>Glorious Model D Wireless 鼠标<br>Glorious Model O- Wireless 鼠标<br>Glorious Model D- Wireless 鼠标<br>Glorious Model O PRO Wireless 鼠标<br>Glorious Series One PRO Wireless 鼠标<br>Glorious Model O 2 Wireless 鼠标（258A:2033）<br>Glorious Model D 2 PRO 鼠标<br>Glorious Model O 2 PRO 4K/8K 鼠标 | 被动监听；HID Feature 写读 |
@@ -289,7 +289,7 @@
 | Kensington | Kensington SlimBlade Pro 鼠标（未实机验证） | HID 写读 |
 | Lomz | Lomz Clear W 耳机 | HID 写读 |
 | Meletrix | Meletrix Zoom75 键盘（6D66:8888）<br>Meletrix Zoom64 键盘<br>Meletrix Zoom75 键盘（1EA7:CED3） | HID 写读 |
-| MonsGeek | MonsGeek M1 V5 VIA 键盘（342D:E4C2）<br>MonsGeek M1 V5 VIA 键盘（342D:E4C5）<br>MonsGeek M1 V5 VIA 键盘（342D:E4D2）<br>MonsGeek M2 V5 VIA 键盘 | HID 写读 |
+| 魔极客 MonsGeek | 魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C2）<br>魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C5）<br>魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4D2）<br>魔极客 MonsGeek M2 V5 VIA 键盘 | HID 写读 |
 | Qwertykeys | Qwertykeys QK80 MK2 键盘 | HID 写读 |
 | REKT | REKT Hiro 60 键盘 | HID 写读 |
 | WALLHACK | WALLHACK M-001 鼠标 | HID 写读 |

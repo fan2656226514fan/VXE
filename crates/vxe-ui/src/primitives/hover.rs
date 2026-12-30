@@ -20,6 +20,7 @@ use gpui::{
     LayoutId, Stateful, Window,
 };
 
+use crate::metrics::Metrics;
 use crate::motion::EASE;
 
 /// Build a hover-faded div: `build(progress)` re-styles it every frame while
@@ -37,7 +38,7 @@ pub fn hover_fade(
             0.0
         },
         build: Box::new(build),
-        press: false,
+        press_metrics: None,
         on_hover: None,
     }
 }
@@ -50,13 +51,13 @@ pub struct HoverFade {
     id: ElementId,
     duration_ms: f32,
     build: Box<dyn Fn(f32) -> Stateful<Div>>,
-    press: bool,
+    press_metrics: Option<Metrics>,
     on_hover: Option<HoverListener>,
 }
 
 impl HoverFade {
-    pub fn with_press(mut self) -> Self {
-        self.press = true;
+    pub fn with_press(mut self, metrics: Metrics) -> Self {
+        self.press_metrics = Some(metrics);
         self
     }
 
@@ -168,8 +169,8 @@ impl Element for HoverFade {
                     extra(hovered, _window, cx);
                 }
             });
-            let mut element = if self.press {
-                super::press_feedback(button).into_any_element()
+            let mut element = if let Some(metrics) = self.press_metrics {
+                super::press_feedback(button, metrics).into_any_element()
             } else {
                 button.into_any_element()
             };

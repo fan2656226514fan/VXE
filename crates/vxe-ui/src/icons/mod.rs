@@ -26,6 +26,11 @@
 //! takes an explicit design-pixel stroke and a padded viewBox. Device and tray
 //! marks scale their geometry with the element, exactly like the components.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
 use gpui::prelude::*;
 use gpui::{
     Bounds, Hsla, IntoElement, PathBuilder, Pixels, Transformation, canvas, div, point, px,
@@ -33,6 +38,24 @@ use gpui::{
 };
 
 use crate::motion::EASE_OUT;
+
+fn cached_doc<T: Copy + Eq + std::hash::Hash>(
+    cache: &'static std::thread::LocalKey<RefCell<HashMap<T, Rc<str>>>>,
+    key: T,
+    build: impl FnOnce() -> String,
+) -> Rc<str> {
+    cache.with_borrow_mut(|map| {
+        if let Some(value) = map.get(&key) {
+            return value.clone();
+        }
+        let value: Rc<str> = Rc::from(build());
+        if map.len() >= 256 {
+            map.clear();
+        }
+        map.insert(key, value.clone());
+        value
+    })
+}
 
 /// Design stroke for the line icon set.
 pub const LINE_STROKE_PX: f32 = 1.6;
@@ -250,14 +273,36 @@ pub const fn line_body(name: LineIconName) -> &'static str {
 /// `stroke-width` is expressed in viewBox units so the rendered stroke stays
 /// [`LINE_STROKE_PX`] at any size (a size of 0 is clamped to 1 for the math).
 pub fn line_svg(name: LineIconName, size_px: f32) -> String {
-    line_svg_with_stroke(name, size_px, LINE_STROKE_PX)
+    line_svg_cached(name, size_px, LINE_STROKE_PX, 0.0).to_string()
 }
 
+#[cfg(test)]
 fn line_svg_with_stroke(name: LineIconName, size_px: f32, stroke_px: f32) -> String {
-    line_svg_in_viewbox(name, size_px, stroke_px, 0.0)
+    line_svg_cached(name, size_px, stroke_px, 0.0).to_string()
 }
 
-fn line_svg_in_viewbox(name: LineIconName, size_px: f32, stroke_px: f32, pad: f32) -> String {
+fn line_svg_cached(
+    name: LineIconName,
+    size_px: f32,
+    stroke_px: f32,
+    pad: f32,
+) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(LineIconName, u32, u32, u32), Rc<str>>> =
+            RefCell::new(HashMap::new());
+    }
+    let key = (name, size_px.to_bits(), stroke_px.to_bits(), pad.to_bits());
+    cached_doc(&CACHE, key, || {
+        line_svg_in_viewbox_uncached(name, size_px, stroke_px, pad)
+    })
+}
+
+fn line_svg_in_viewbox_uncached(
+    name: LineIconName,
+    size_px: f32,
+    stroke_px: f32,
+    pad: f32,
+) -> String {
     let stroke = stroke_px * 24.0 / clamp_size(size_px).max(1.0);
     let start = -pad + 0.0;
     let extent = 24.0 + 2.0 * pad;
@@ -280,7 +325,7 @@ pub fn line_icon(name: LineIconName, size_px: f32, color: impl Into<Hsla>) -> im
     // Small glyphs need a lighter stroke so neighbouring strokes stay distinct;
     // large ones keep the 1.6 px design weight instead of getting heavier.
     let stroke = (side * 0.078).clamp(1.15, 1.65);
-    let data = line_svg_with_stroke(name, side, stroke);
+    let data = line_svg_cached(name, side, stroke, 0.0);
     svg()
         .data(data.as_bytes())
         .size(px(side))
@@ -295,7 +340,7 @@ pub fn line_icon_with_stroke(
     color: impl Into<Hsla>,
 ) -> impl IntoElement {
     let side = clamp_size(size_px).max(1.0);
-    let data = line_svg_in_viewbox(name, side, stroke_px, 12.0 * stroke_px / side);
+    let data = line_svg_cached(name, side, stroke_px, 12.0 * stroke_px / side);
     div().relative().flex_none().size(px(side)).child(
         svg()
             .data(data.as_bytes())
@@ -326,10 +371,20 @@ pub fn photo_battery_icon(
     frame: Hsla,
     fill: Hsla,
 ) -> impl IntoElement {
-    let width = photo_battery_fill_width(level);
-    let fill_svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 16"><rect x="3" y="3.6" width="{width:.2}" height="8.8" rx="2" fill="white"/></svg>"#,
-    );
+    fn fill_svg(level: Option<f32>) -> Rc<str> {
+        thread_local! {
+            static CACHE: RefCell<HashMap<u32, Rc<str>>> = RefCell::new(HashMap::new());
+        }
+        let width = photo_battery_fill_width(level);
+        let key = (width * 100.0).round() as u32;
+        cached_doc(&CACHE, key, || {
+            let width = key as f32 / 100.0;
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 16"><rect x="3" y="3.6" width="{width:.2}" height="8.8" rx="2" fill="white"/></svg>"#,
+            )
+        })
+    }
+    let fill_svg = fill_svg(level);
     div()
         .relative()
         .flex_none()
@@ -402,29 +457,38 @@ fn photo_grid_tile(index: usize, scale: f32, viewport: Bounds<Pixels>) -> (Bound
     (tile, unit * (1.5 * scale))
 }
 
-fn theme_toggle_svg(sun_amount: f32) -> String {
-    // GPUI keys the alpha atlas by SVG data and raster size. Limit the morph
-    // to 49 reusable masks per size; rounding moves a ray tip by about 1/8 unit.
+fn theme_toggle_svg_cached(sun_amount: f32) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<u32, Rc<str>>> = RefCell::new(HashMap::new());
+    }
     const MORPH_STEPS: f32 = 48.0;
-    let sun = (clamp01(sun_amount) * MORPH_STEPS).round() / MORPH_STEPS;
-    // The cutout scales about its top-right corner, not its center.
-    let cutout = 1.0 - sun;
-    format!(
-        concat!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 24 24" fill="currentColor">"##,
-            r##"<defs><mask id="vxe-theme-cutout" maskUnits="userSpaceOnUse" x="-12" y="-12" width="24" height="24" mask-type="luminance">"##,
-            r##"<rect x="-12" y="-12" width="24" height="24" fill="white"/>"##,
-            r##"<circle cx="-5.5" cy="5.5" r="5.5" transform="translate(8.5 -6.5) scale({cutout:.6})" fill="black"/>"##,
-            r##"</mask></defs><g mask="url(#vxe-theme-cutout)">"##,
-            r##"<g transform="scale({sun:.6})">"##,
-            r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z"/>"##,
-            r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z" transform="rotate(120)"/>"##,
-            r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z" transform="rotate(240)"/>"##,
-            r##"</g><circle r="7.5"/></g></svg>"##,
-        ),
-        sun = sun,
-        cutout = cutout,
-    )
+    let step = (clamp01(sun_amount) * MORPH_STEPS).round() as u32;
+    cached_doc(&CACHE, step, || {
+        let sun = step as f32 / MORPH_STEPS;
+        // The cutout scales about its top-right corner, not its center.
+        let cutout = 1.0 - sun;
+        format!(
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 24 24" fill="currentColor">"##,
+                r##"<defs><mask id="vxe-theme-cutout" maskUnits="userSpaceOnUse" x="-12" y="-12" width="24" height="24" mask-type="luminance">"##,
+                r##"<rect x="-12" y="-12" width="24" height="24" fill="white"/>"##,
+                r##"<circle cx="-5.5" cy="5.5" r="5.5" transform="translate(8.5 -6.5) scale({cutout:.6})" fill="black"/>"##,
+                r##"</mask></defs><g mask="url(#vxe-theme-cutout)">"##,
+                r##"<g transform="scale({sun:.6})">"##,
+                r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z"/>"##,
+                r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z" transform="rotate(120)"/>"##,
+                r##"<path d="M-1.5 -12h3v4h-3z M-1.5 8h3v4h-3z" transform="rotate(240)"/>"##,
+                r##"</g><circle r="7.5"/></g></svg>"##,
+            ),
+            sun = sun,
+            cutout = cutout,
+        )
+    })
+}
+
+#[cfg(test)]
+fn theme_toggle_svg(sun_amount: f32) -> String {
+    theme_toggle_svg_cached(sun_amount).to_string()
 }
 
 /// The theme toggle's centered 24-unit glyph: a 15 px disc with either an 11 px
@@ -436,8 +500,9 @@ pub fn theme_toggle_icon(
     foreground: Hsla,
     _background: Hsla,
 ) -> impl IntoElement {
+    let data = theme_toggle_svg_cached(sun_amount);
     svg()
-        .data(theme_toggle_svg(sun_amount).as_bytes())
+        .data(data.as_bytes())
         .flex_none()
         .size(px(clamp_size(20.0 * zoom)))
         .text_color(foreground)
@@ -533,24 +598,30 @@ const DEVICE_USB_LOCK: &str = concat!(
     r#"<rect x="6" y="10" width="4" height="2.25" rx="0.6"/></g>"#,
 );
 
+fn locked_usb_svg_cached() -> &'static str {
+    static SVG: OnceLock<String> = OnceLock::new();
+    SVG.get_or_init(|| {
+        format!(
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" "#,
+                r#"stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round" "#,
+                r#"stroke-linejoin="round">{body}</svg>"#
+            ),
+            stroke = DEVICE_STROKE_WIDTH,
+            body = DEVICE_USB_LOCK,
+        )
+    })
+}
+
 /// Locked USB 的完整 SVG 文档（与设备图标同一 16 单位/1.2 描边体系）。
 pub fn locked_usb_svg() -> String {
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" "#,
-            r#"stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round" "#,
-            r#"stroke-linejoin="round">{body}</svg>"#
-        ),
-        stroke = DEVICE_STROKE_WIDTH,
-        body = DEVICE_USB_LOCK,
-    )
+    locked_usb_svg_cached().to_owned()
 }
 
 /// 渲染 Locked USB 图标（阻塞/读不到设备专用）。
 pub fn locked_usb_icon(size_px: f32, color: impl Into<Hsla>) -> impl IntoElement {
-    let data = locked_usb_svg();
     svg()
-        .data(data.as_bytes())
+        .data(locked_usb_svg_cached().as_bytes())
         .size(px(clamp_size(size_px)))
         .text_color(color)
 }
@@ -566,22 +637,40 @@ pub const fn device_body(name: DeviceIconName) -> &'static str {
     }
 }
 
+fn device_svg_cached(name: DeviceIconName) -> &'static str {
+    static SVGS: OnceLock<[String; 5]> = OnceLock::new();
+    let docs = SVGS.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let name = DeviceIconName::ALL[index];
+            format!(
+                concat!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" "#,
+                    r#"stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round" "#,
+                    r#"stroke-linejoin="round">{body}</svg>"#
+                ),
+                stroke = DEVICE_STROKE_WIDTH,
+                body = device_body(name),
+            )
+        })
+    });
+    let index = match name {
+        DeviceIconName::Mouse => 0,
+        DeviceIconName::Keyboard => 1,
+        DeviceIconName::Headset => 2,
+        DeviceIconName::Earbuds => 3,
+        DeviceIconName::Gamepad => 4,
+    };
+    docs[index].as_str()
+}
+
 /// Build the complete SVG document for a device icon.
 pub fn device_svg(name: DeviceIconName) -> String {
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" "#,
-            r#"stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round" "#,
-            r#"stroke-linejoin="round">{body}</svg>"#
-        ),
-        stroke = DEVICE_STROKE_WIDTH,
-        body = device_body(name),
-    )
+    device_svg_cached(name).to_owned()
 }
 
 /// Render a device icon as a GPUI element.
 pub fn device_icon(name: DeviceIconName, size_px: f32, color: impl Into<Hsla>) -> impl IntoElement {
-    let data = device_svg(name);
+    let data = device_svg_cached(name);
     svg()
         .data(data.as_bytes())
         .size(px(clamp_size(size_px)))
@@ -628,67 +717,78 @@ impl TrayStyleIcon {
 
 const TRAY_BOLT_PATH: &str = "M36 6.667 L16 36 H29.333 L26.667 57.333 L48 28 H33.333 Z";
 
-/// Build the 64-unit SVG document for a tray style preview at `level` (0..100).
-pub fn tray_style_svg(kind: TrayStyleIcon, level: f32) -> String {
+fn tray_style_svg_cached(kind: TrayStyleIcon, level: f32) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(TrayStyleIcon, u32), Rc<str>>> =
+            RefCell::new(HashMap::new());
+    }
     let level = if level.is_nan() {
         0.0
     } else {
         level.clamp(0.0, 100.0)
     };
-    let body = match kind {
-        TrayStyleIcon::Bolt => {
-            let clip_y = 57.333 - 50.666 * level / 100.0;
-            let fill = if level > 0.0 {
+    let key = (kind, level.to_bits());
+    cached_doc(&CACHE, key, || {
+        let body = match kind {
+            TrayStyleIcon::Bolt => {
+                let clip_y = 57.333 - 50.666 * level / 100.0;
+                let fill = if level > 0.0 {
+                    format!(
+                        r#"<path d="{TRAY_BOLT_PATH}" fill="currentColor" clip-path="url(#vxe-tray-bolt-clip)"/>"#
+                    )
+                } else {
+                    String::new()
+                };
                 format!(
-                    r#"<path d="{TRAY_BOLT_PATH}" fill="currentColor" clip-path="url(#vxe-tray-bolt-clip)"/>"#
+                    concat!(
+                        r#"<defs><clipPath id="vxe-tray-bolt-clip"><rect x="0" y="{clip_y:.3}" width="64" height="64"/></clipPath></defs>"#,
+                        r#"{fill}<path d="{path}" stroke="currentColor" stroke-width="4" stroke-linejoin="round" opacity="0.63"/>"#
+                    ),
+                    clip_y = clip_y,
+                    fill = fill,
+                    path = TRAY_BOLT_PATH,
                 )
-            } else {
-                String::new()
-            };
-            format!(
-                concat!(
-                    r#"<defs><clipPath id="vxe-tray-bolt-clip"><rect x="0" y="{clip_y:.3}" width="64" height="64"/></clipPath></defs>"#,
-                    r#"{fill}<path d="{path}" stroke="currentColor" stroke-width="4" stroke-linejoin="round" opacity="0.63"/>"#
-                ),
-                clip_y = clip_y,
-                fill = fill,
-                path = TRAY_BOLT_PATH,
-            )
-        }
-        TrayStyleIcon::Ring => {
-            let dash = 2.0 * std::f32::consts::PI * 24.0 * level / 100.0;
-            let progress = if level > 0.0 {
+            }
+            TrayStyleIcon::Ring => {
+                let dash = 2.0 * std::f32::consts::PI * 24.0 * level / 100.0;
+                let progress = if level > 0.0 {
+                    format!(
+                        r#"<circle cx="32" cy="32" r="24" stroke="currentColor" stroke-width="8" stroke-dasharray="{dash:.2} 150.80" transform="rotate(-90 32 32)"/>"#
+                    )
+                } else {
+                    String::new()
+                };
+                let mut body = String::from(
+                    r#"<circle cx="32" cy="32" r="24" stroke="currentColor" stroke-width="8" opacity="0.32"/>"#,
+                );
+                body.push_str(&progress);
+                body
+            }
+            TrayStyleIcon::Battery => {
+                let fill_width = 38.0 * (level / 100.0).max(0.06);
                 format!(
-                    r#"<circle cx="32" cy="32" r="24" stroke="currentColor" stroke-width="8" stroke-dasharray="{dash:.2} 150.80" transform="rotate(-90 32 32)"/>"#
+                    concat!(
+                        r#"<rect x="6" y="18" width="46" height="28" rx="6" stroke="currentColor" stroke-width="4"/>"#,
+                        r#"<rect x="54" y="26" width="4" height="12" rx="2" fill="currentColor"/>"#,
+                        r#"<rect x="10" y="22" width="{fill_width:.2}" height="20" rx="3" fill="currentColor"/>"#
+                    ),
+                    fill_width = fill_width,
                 )
-            } else {
-                String::new()
-            };
-            let mut body = String::from(
-                r#"<circle cx="32" cy="32" r="24" stroke="currentColor" stroke-width="8" opacity="0.32"/>"#,
-            );
-            body.push_str(&progress);
-            body
-        }
-        TrayStyleIcon::Battery => {
-            let fill_width = 38.0 * (level / 100.0).max(0.06);
-            format!(
-                concat!(
-                    r#"<rect x="6" y="18" width="46" height="28" rx="6" stroke="currentColor" stroke-width="4"/>"#,
-                    r#"<rect x="54" y="26" width="4" height="12" rx="2" fill="currentColor"/>"#,
-                    r#"<rect x="10" y="22" width="{fill_width:.2}" height="20" rx="3" fill="currentColor"/>"#
-                ),
-                fill_width = fill_width,
-            )
-        }
-    };
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">"#,
-            r#"{body}</svg>"#
-        ),
-        body = body,
-    )
+            }
+        };
+        format!(
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">"#,
+                r#"{body}</svg>"#
+            ),
+            body = body,
+        )
+    })
+}
+
+/// Build the 64-unit SVG document for a tray style preview at `level` (0..100).
+pub fn tray_style_svg(kind: TrayStyleIcon, level: f32) -> String {
+    tray_style_svg_cached(kind, level).to_string()
 }
 
 /// Render a tray style preview as a GPUI element.
@@ -698,7 +798,7 @@ pub fn tray_style_icon(
     size_px: f32,
     color: impl Into<Hsla>,
 ) -> impl IntoElement {
-    let data = tray_style_svg(kind, level);
+    let data = tray_style_svg_cached(kind, level);
     svg()
         .data(data.as_bytes())
         .size(px(clamp_size(size_px)))
@@ -734,7 +834,7 @@ pub fn refresh_icon_with_stroke(
         0.0
     };
     // 刷新圆弧到中心最远约 14.2 单位，两侧各留 3 单位避免旋转时裁切。
-    let data = refresh_svg_in_viewbox_scaled(side, stroke_px, "-3 -3 30 30", 30.0);
+    let data = refresh_svg_cached(side, stroke_px, "-3 -3 30 30", 30.0, 0);
     svg()
         .data(data.as_bytes())
         .size(px(side))
@@ -742,7 +842,39 @@ pub fn refresh_icon_with_stroke(
         .with_transformation(Transformation::rotate(radians(rotation.to_radians())))
 }
 
+fn refresh_svg_cached(
+    size_px: f32,
+    stroke_px: f32,
+    viewbox: &str,
+    viewbox_units: f32,
+    tag: u8,
+) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(u32, u32, u8), Rc<str>>> = RefCell::new(HashMap::new());
+    }
+    let side = clamp_size(size_px).max(1.0);
+    let stroke_px = if stroke_px.is_finite() {
+        stroke_px.max(0.0)
+    } else {
+        REFRESH_STROKE_PX
+    };
+    let key = (side.to_bits(), stroke_px.to_bits(), tag);
+    cached_doc(&CACHE, key, || {
+        refresh_svg_in_viewbox_scaled_uncached(side, stroke_px, viewbox, viewbox_units)
+    })
+}
+
+#[cfg(test)]
 fn refresh_svg_in_viewbox_scaled(
+    size_px: f32,
+    stroke_px: f32,
+    viewbox: &str,
+    viewbox_units: f32,
+) -> String {
+    refresh_svg_in_viewbox_scaled_uncached(size_px, stroke_px, viewbox, viewbox_units)
+}
+
+fn refresh_svg_in_viewbox_scaled_uncached(
     size_px: f32,
     stroke_px: f32,
     viewbox: &str,
@@ -768,8 +900,9 @@ fn refresh_svg_in_viewbox_scaled(
     )
 }
 
+#[cfg(test)]
 fn caption_refresh_svg(size_px: f32, stroke_px: f32) -> String {
-    refresh_svg_in_viewbox_scaled(size_px, stroke_px, "-4 -4 32 32", 24.0)
+    refresh_svg_cached(size_px, stroke_px, "-4 -4 32 32", 24.0, 1).to_string()
 }
 
 /// The header refresh glyph; its 2 px design stroke scales with the header.
@@ -782,7 +915,7 @@ pub fn caption_refresh_icon(
     let side = clamp_size(size_px).max(1.0);
     // The SVG lets the ends extend past the viewBox. Pad the sprite before
     // rotating so the full silhouette survives in GPUI's alpha atlas.
-    let data = caption_refresh_svg(side, stroke_px);
+    let data = refresh_svg_cached(side, stroke_px, "-4 -4 32 32", 24.0, 1);
     div().relative().flex_none().size(px(side)).child(
         svg()
             .data(data.as_bytes())
@@ -804,34 +937,44 @@ pub fn caption_refresh_icon(
 /// Frames 0–5: the lid group rotates 0→20° around `(23.003, 10)` and rises
 /// 3 units; the body drops 1 unit. Progress is eased with the original
 /// translate curve's ease-out.
+fn trash_svg_cached(progress: f32) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<u32, Rc<str>>> = RefCell::new(HashMap::new());
+    }
+    let step = (quantize_progress(progress) * 24.0).round() as u32;
+    cached_doc(&CACHE, step, || {
+        let p = step as f32 / 24.0;
+        let eased = EASE_OUT.sample(p);
+        let lid_dy = clean_zero(-3.0 * eased);
+        let lid_rotation = clean_zero(20.0 * eased);
+        let body_dy = clean_zero(eased);
+        format!(
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">"#,
+                r#"<g stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<g transform="translate(0 {lid_dy:.3}) rotate({lid_rotation:.3} 23.003 10)">"#,
+                r#"<path d="M12 10 L12 8 Q12 6 14 6 L18 6 Q20 6 20 8 L20 10"/>"#,
+                r#"<path d="M7 10 H25"/>"#,
+                r#"</g>"#,
+                r#"<g transform="translate(0 {body_dy:.3})">"#,
+                r#"<path d="M23 10 L23 24 Q23 26 21 26 L11 26 Q9 26 9 24 L9 10"/>"#,
+                r#"<path d="M18 15 V21"/><path d="M14 15 V21"/>"#,
+                r#"</g></g></svg>"#
+            ),
+            lid_dy = lid_dy,
+            lid_rotation = lid_rotation,
+            body_dy = body_dy,
+        )
+    })
+}
+
 pub fn trash_svg(progress: f32) -> String {
-    let p = quantize_progress(progress);
-    let eased = EASE_OUT.sample(p);
-    let lid_dy = clean_zero(-3.0 * eased);
-    let lid_rotation = clean_zero(20.0 * eased);
-    let body_dy = clean_zero(eased);
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">"#,
-            r#"<g stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#,
-            r#"<g transform="translate(0 {lid_dy:.3}) rotate({lid_rotation:.3} 23.003 10)">"#,
-            r#"<path d="M12 10 L12 8 Q12 6 14 6 L18 6 Q20 6 20 8 L20 10"/>"#,
-            r#"<path d="M7 10 H25"/>"#,
-            r#"</g>"#,
-            r#"<g transform="translate(0 {body_dy:.3})">"#,
-            r#"<path d="M23 10 L23 24 Q23 26 21 26 L11 26 Q9 26 9 24 L9 10"/>"#,
-            r#"<path d="M18 15 V21"/><path d="M14 15 V21"/>"#,
-            r#"</g></g></svg>"#
-        ),
-        lid_dy = lid_dy,
-        lid_rotation = lid_rotation,
-        body_dy = body_dy,
-    )
+    trash_svg_cached(progress).to_string()
 }
 
 /// Render the trash icon at Lottie `progress` (`0.0..=1.0`).
 pub fn trash_icon(size_px: f32, color: impl Into<Hsla>, progress: f32) -> impl IntoElement {
-    let data = trash_svg(progress);
+    let data = trash_svg_cached(progress);
     svg()
         .data(data.as_bytes())
         .size(px(clamp_size(size_px)))
@@ -846,12 +989,25 @@ pub fn trash_icon(size_px: f32, color: impl Into<Hsla>, progress: f32) -> impl I
 /// its end by 23%, moves 1.125 units right and rotates +45° around
 /// `(16.5, 17.828)`.
 pub fn menu_svg(progress: f32) -> String {
-    menu_svg_in_viewbox(progress, "0 0 32 32")
+    menu_svg_cached(progress).to_string()
+}
+
+fn menu_svg_cached(progress: f32) -> Rc<str> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<u32, Rc<str>>> = RefCell::new(HashMap::new());
+    }
+    let step = (quantize_progress(progress) * 24.0).round() as u32;
+    cached_doc(&CACHE, step, || {
+        menu_svg_uncached(step as f32 / 24.0, "0 0 32 32")
+    })
 }
 
 pub(crate) fn menu_svg_in_viewbox(progress: f32, viewbox: &str) -> String {
     let p = quantize_progress(progress);
+    menu_svg_uncached(p, viewbox)
+}
 
+fn menu_svg_uncached(p: f32, viewbox: &str) -> String {
     // Frames 0–10: horizontal position; frames 10–20: rotation.
     let move_p = EASE_OUT.sample(clamp01(p * 2.0));
     let rotate_p = EASE_OUT.sample(clamp01((p - 0.5) * 2.0));
@@ -895,7 +1051,7 @@ pub(crate) fn menu_svg_in_viewbox(progress: f32, viewbox: &str) -> String {
 
 /// Render the menu toggle at Lottie `progress` (`0.0..=1.0`).
 pub fn menu_icon(size_px: f32, color: impl Into<Hsla>, progress: f32) -> impl IntoElement {
-    let data = menu_svg(progress);
+    let data = menu_svg_cached(progress);
     svg()
         .data(data.as_bytes())
         .size(px(clamp_size(size_px)))

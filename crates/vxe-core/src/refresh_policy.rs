@@ -93,8 +93,8 @@ pub enum LowNotifyAction {
 /// 优先级：
 /// 1. `level >= threshold + 3` → `Rearm`（回差，避免在阈值附近抖动）；
 /// 2. 充电中或 `level > threshold` → `Quiet`；
-/// 3. 未武装 → `Notify`；
-/// 4. 已武装过时，`interval > 0` 且距上次提醒 ≥ `interval` → `Repeat`，否则 `Quiet`。
+/// 3. 已武装（尚未提醒过）→ `Notify`；
+/// 4. 未武装（已提醒过）且 `interval > 0` 且距上次提醒 ≥ `interval` → `Repeat`，否则 `Quiet`。
 pub fn low_notify_action(
     level: i32,
     charging: bool,

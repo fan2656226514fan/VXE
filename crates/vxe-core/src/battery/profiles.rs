@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE: &str = "vxe-v3-nk";
@@ -225,7 +225,7 @@ const BUILTIN_JSON: &str = r#"
     "label": "WOB Rainy 75 键盘",
     "vendor": "WOB",
     "keywords": "Rainy 75 WOB 键盘",
-    "notes": "来源 ferloom evision.rs（#1056/#1061 车主 frames、#1034 0% 误报、#1272 请求帧被当键击）：320F:5088 接收器 / 320F:5055 有线，FF1C:0092 64B 报告 04；慢协议请求固定 04 20 00 1A 06（seq/校验 0x0020、arg=6），20 秒窗口每 1.5 秒重发，每次发送前要求系统空闲 ≥500ms；回包长度≥10、[0]=04、[1..2]=20 00、[3]=1A、[5]=[6]=0；回显（[8]=0 且 [9]=0）丢弃；慢路径电量 [8] 必须 1..=100（0 不算有效），[9] 状态 ≤2（0 电池、1/2 充电）；慢读在后台线程缓存，成功非充电 10 分钟再问、充电或无应答 2 分钟重试、保留约 1 小时，连续失败 2 次本次运行停止再试。与 VGN V98 Pro 共用 VID/PID，添加时需由用户按型号选择。上游仅有车主帧、未实机验证；VXE 侧未实机验证。",
+    "notes": "来源 ferloom evision.rs（#1056/#1061 车主 frames、#1034 0% 误报、#1272 请求帧被当键击）与 LargeAkon：320F:5088 接收器 / 320F:5055 有线，FF1C:0092 64B 报告 04；慢协议请求固定 04 20 00 1A 06（seq/校验 0x0020、arg=6），20 秒窗口每 1.5 秒重发，每次发送前要求系统空闲 ≥500ms；回包长度≥10、[0]=04、[1..2]=20 00、[3]=1A、[5]=[6]=0、[7]=0（非 0 休眠或错误直接丢弃）；回显（[8]=0 且 [9]=0）丢弃；慢路径电量 [8] 必须 1..=100（0 不算有效），[9] 状态 ≤2（0 电池、1/2 充电）；慢读在后台线程缓存，成功非充电 10 分钟再问、充电或无应答 2 分钟重试、连续失败 2 次后拉长到 10 分钟退避（不永久停试）、保留约 1 小时。与 VGN V98 Pro 共用 VID/PID，添加时需由用户按型号选择。上游仅有车主帧、未实机验证；VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "320F",
@@ -331,11 +331,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 7,
       "status": {
         "offset": 2,
@@ -846,11 +857,28 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -868,7 +896,8 @@ const BUILTIN_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     },
     "sampling": {
@@ -901,11 +930,28 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -923,7 +969,8 @@ const BUILTIN_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     },
     "sampling": {
@@ -961,11 +1008,28 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -983,7 +1047,8 @@ const BUILTIN_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     },
     "sampling": {
@@ -1015,11 +1080,28 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -1037,7 +1119,8 @@ const BUILTIN_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     },
     "sampling": {
@@ -1050,7 +1133,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "vgn-beiying-kb": {
     "schema_version": 1,
-    "label": "VGN 北影 2.4G 键盘",
+    "label": "莱奥伯格 LEOBOG Hi87 / X98 Pro 键盘",
     "vendor": "VGN",
     "keywords": "VGN 北影 beiying 键盘 2.4G",
     "notes": "同族接收器共用帧：回包 13 4A 01 00 02…，电量 offset 5、offset 6=16 充电；会话 ACK 型号码分流（K98=0x0212、F99=0x0158），读协议相同。",
@@ -1094,11 +1177,28 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -1116,7 +1216,8 @@ const BUILTIN_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     },
     "sampling": {
@@ -1348,11 +1449,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 2,
@@ -1402,11 +1514,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 2,
@@ -1719,7 +1842,7 @@ const BUILTIN_JSON: &str = r#"
     "label": "达尔优 DAREU A950 AIR V2 鼠标",
     "keywords": "DAREU 达尔优 A950 AIR V2",
     "vendor": "达尔优 DAREU",
-    "notes": "来源 Voltide（DAREU Driver 1.5.7 逆向 + 实机）：17 字节 08 04 + 14x00 + 49（校验和 sum<55?85-sum，0x49 即此查询的值，CompX 同族帧）；回包 08 04 00 00 00 02 PP CS…，status offset5=2，电量 offset 6，offset 7 = 1 充电 / 2 满。",
+    "notes": "来源 Voltide（DAREU Driver 1.5.7 逆向 + 实机）：17 字节 08 04 + 14x00 + 49（校验和 sum<55?85-sum，0x49 即此查询的值，CompX 同族帧）；回包 08 04 00 00 00 02 PP CS…，status offset5=2，电量 offset 6，offset 7 = 1 充电 / 2 满。 vigil-watt 补 260D:1117 A950 PRO Mg（Xueluoa1 标注专用电量未接入，需真机核对）。",
     "known_ids": [
       {
         "vid": "260D",
@@ -1735,6 +1858,11 @@ const BUILTIN_JSON: &str = r#"
         "vid": "260D",
         "pid": "1114",
         "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1117",
+        "wired_pid": ""
       }
     ],
     "match": {
@@ -1745,11 +1873,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 5,
@@ -1844,56 +1983,90 @@ const BUILTIN_JSON: &str = r#"
   },
   "xiberia-t7": {
     "schema_version": 1,
-    "label": "西伯利亚 T7 / T7 GT 耳机",
-    "keywords": "XIBERIA T7 耳机 西伯利亚 GT",
+    "label": "西伯利亚 XIBERIA T7 / K03S / K06S / T10 / S21GS 耳机",
+    "keywords": "XIBERIA 西伯利亚 T7 K03S K06S T10 S21GS 耳机",
     "vendor": "西伯利亚 XIBERIA",
-    "notes": "来源 Voltide（XIBERIA HUB ActHID.dll 逆向）：64 字节 55 65 00 00（报告 ID 0x55，命令 0x65 查电量）；回包 55 65 00 LL…，电量 offset 3；充电未提供。德盛方案，VID 36F9 全系按 FF00 命令口匹配（与 X7 的 FF0A 口不冲突）。",
+    "notes": "来源 myfinder xiberia 家族（BrimDeck Xiberia.cs / Voltide XiberiaT7Provider.cs，#2259/#3396/#56/#259/#3266/#846/#852/#225/#271）：36F9:F008(T7)/F016(K03S)/F002(K06S)/F001(T10)，FF90:0001/FF82:0001，64B；主查询从索引 0（恒 100）改为 55 65 01；回包 55 65 LL SS：02 放电、03/00 充电、04 满电 100 充电、1A 休眠；产品串 F016 需 XIBERIA K03S、F002 需 XIBERIA K06S Wireless、F001 需 XIBERIA T10 Wireless。VXE 侧未实机验证。 myfinder 2.3.0 补 Actions 2.4G：36F9:F039 S21GS、C009 K03S、F009 CROCIRIS T7 GT、F027 K03S V2 PRO、10D6:4801 K03S（均按精确产品串门控，其他产品串不发送）。Actions 型号（36F9:F039/C009/F009/F027、10D6:4801）改用 XIBERIA ActHID GetDevStatus 的只读状态查询 55 10 01（report 0x55/64B；回包 55 10 01…：byte[4] 1=2.4G 已连接/2=有线/0=未连接，byte[7]&0x7F 电量；冷接收器 byte[4]=0 时先发 55 AA 55 AA 55 前导等待 2.5s 重试），并保留旧 55 65 01 回退；来源开源 K03 ActHID 客户端 LoadLib.cpp 与 myfinder xiberia_actions_4801。",
     "known_ids": [
-      {
-        "vid": "36F9",
-        "pid": "",
-        "wired_pid": ""
-      },
       {
         "vid": "36F9",
         "pid": "F008",
         "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F016",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F002",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F001",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F039",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "C009",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F009",
+        "wired_pid": ""
+      },
+      {
+        "vid": "36F9",
+        "pid": "F027",
+        "wired_pid": ""
+      },
+      {
+        "vid": "10D6",
+        "pid": "4801",
+        "wired_pid": ""
       }
     ],
     "match": {
-      "usage_page": "0xFF00",
-      "usage": null,
+      "usage_page": "0xFF90",
+      "usage": "0x0001",
       "require_pid_hit": false
     },
     "request": {
       "transport": "write_read",
-      "payload_hex": "55 65 00 00",
-      "out_len": null,
-      "in_len": null,
-      "report_id": null
+      "payload_hex": "55 65 01",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
     },
     "response": {
-      "min_length": 4,
-      "status": {
-        "offset": 0,
-        "ok_values": [
-          85
-        ]
-      },
+      "min_length": 64,
+      "markers": [[0, 85], [1, 101]],
       "level": {
-        "offset": 3,
+        "offset": 2,
         "encoding": "u8",
-        "min": 0,
+        "min": 1,
         "max": 100,
         "scale": 1,
         "add": 0
+      },
+      "charging": {
+        "offset": 3,
+        "when_charging_any": [0, 3, 4]
       }
     },
     "sampling": {
       "attempts": 3,
       "stable_count": 2,
-      "request_timeout_ms": 1200,
-      "total_timeout_s": 4.5,
+      "request_timeout_ms": 1000,
+      "total_timeout_s": 8,
       "pick": "mode_nonzero"
     }
   },
@@ -1988,7 +2161,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "mchose-v9-headset": {
     "schema_version": 1,
-    "label": "迈从 V9 Turbo+ 耳机",
+    "label": "迈从 MCHOSE G9/S9/V9 耳机",
     "keywords": "V9 PRO X9 迈从 MCHOSE Turbo",
     "vendor": "迈从 MCHOSE",
     "notes": "来源 Voltide（myfinder-device-battery#61 实机抓包）与 wushuai0802 mchose_headset：FF90:0001 口双向 64 字节 55 65 01；回包 55 65 PP SS…，电量 offset 2，状态 offset 3=02 放电 / 00/03 外接电冻结 / 04 满电（仅 V9 PRO 且 100）/ 1A 关机；291D:385D 上 S9 PRO/G9/V9 等 BLK P1 型号不支持，按产品名门控。伴生 3837:6008 灯效口不用管。",
@@ -2379,7 +2552,7 @@ const BUILTIN_JSON: &str = r#"
     "schema_version": 1,
     "label": "极度未知 HyperX Cloud III / II Core Wireless 耳机",
     "vendor": "极度未知 HyperX",
-    "notes": "来源 myfinder-device-battery（HyperHeadset cloud_iii_wireless，NGENUITY USBPcap 对照）与 battery-hub 2.1.4（table.js）：FF13/0001 口 62 字节 66 89（cmd 089=电量）；回包 66 89 或 66 0D，电量 [4]；[2..4] 全零为零帧/休眠；充电另发 66 8A（回包 66 8A 或 66 0C，[2] 1=充电 2=满/非充）。05B7/0C9D/0FCC=Cloud III，0995/0795=Cloud II Core。部分接收器只收 Feature 报文（write 报错 1 时读不到）。VXE 侧未实机验证。",
+    "notes": "来源 myfinder-device-battery（HyperHeadset cloud_iii_wireless，NGENUITY USBPcap 对照）与 battery-hub 2.1.4（table.js）：FF13/0001 口 62 字节 66 89（cmd 089=电量）；回包 66 89 或 66 0D，电量 [4]；[2..4] 全零为零帧/休眠；充电另发 66 8A（回包 66 8A 或 66 0C，[2] 1=充电 2=满/非充）。05B7/0C9D/0FCC=Cloud III，0995/0795=Cloud II Core；03F0:069F 仅出现在 HyperHeadset 列表（上游未实机确认）。部分接收器只收 Feature 报文（write 报错 1 时读不到）。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "03F0",
@@ -2404,6 +2577,11 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "03F0",
         "pid": "0795",
+        "wired_pid": ""
+      },
+      {
+        "vid": "03F0",
+        "pid": "069F",
         "wired_pid": ""
       }
     ],
@@ -2561,11 +2739,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -2630,11 +2819,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -2665,10 +2865,10 @@ const BUILTIN_JSON: &str = r#"
   },
   "atk-f1-family": {
     "schema_version": 1,
-    "label": "艾泰克 ATK F1 Pro Max / F1 V3 / F1 Ultimate 鼠标",
+    "label": "艾泰克 ATK F1 / A9 / X1 系列鼠标",
     "vendor": "艾泰克 ATK",
-    "keywords": "ATK F1 Pro Max F1 V3 F1 Ultimate 海王星 鼠标",
-    "notes": "CompX 17 字节 08 04…49（校验 0x55-sum）；回包电量 offset 6、offset 7 非零=充电、8..9 毫伏。373B 表外型号自动命中（精确 PID 条目优先）。",
+    "keywords": "ATK 艾泰克 F1 A9 X1 X1 V2 A9 Ultimate F1 V2 烈空 海王星 鼠标",
+    "notes": "CompX 17 字节 08 04…49（校验 0x55-sum）；回包电量 offset 6、offset 7 非零=充电、8..9 毫伏。373B 表外型号自动命中（精确 PID 条目优先）。2026-12-29 修正 373B:11D9 型号归属：从 F1 Pro Max / F1 V3 / F1 Ultimate 移除，改由 A9 Ultimate（11B6 有线）/ F1 V2 / X1 V2 共用；无唯一身份时由用户手选型号，不再默认第一项（来源 atk-battery 技术方案、ferloom 汇总与用户实机确认）。",
     "known_ids": [
       {
         "vid": "373B",
@@ -2734,11 +2934,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -2808,11 +3019,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -2872,11 +3094,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -2931,11 +3164,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -3000,11 +3244,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -3074,11 +3329,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -3401,7 +3667,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "mchose-a7-v3": {
     "schema_version": 1,
-    "label": "迈从 MCHOSE 0x4D 鼠标（A5 V3 / A7 V3 / K7 V2 等）",
+    "label": "迈从 MCHOSE A5 / A7 / K7 系列鼠标",
     "keywords": "K7 V2 A7 V3 A5 V3 迈从 Pro 鼠标",
     "vendor": "迈从 MCHOSE",
     "notes": "来源 myfinder-device-battery（OpenMouse V3 codec，#535 实机 84%）、battery-hub table.js:2426（productIds 1014…4041，f[8]==0xFF 未就绪跳过、f[20] 1..100、f[19]==1 充电）与 vigil-watt mchose.md §3.1–3.3（真机样本 4D 01 01 10 00 09 00 00 37 38 26 40 04 00 00 00 00 10 02 00 64 00 08 E4 EF）：FF01:0001 口 64 字节 4D 01 01 00 00 09 00 00 08（cmd 0x0900 只读电源查询，XOR 校验）；回包长度≥21、[0]=4D、[4]=0、[5]=9，[8]=配对 VID 低字节（0xFF 未就绪跳过），[19]=充电（0 正常 / 1 充电 / 2 满电，非零按充电），[20]=电量 1..100（0 视为尚未算出，拒绝回显）。通用 dongle 1014/1018 多型号共用；覆盖 A5 V3（本体 4035/4042/4026/4034）、A7 V3、K7 V2（本体 403B/4027/403C/4028）等。3837:4042 与 mchose-gmouse（G3 V2 Pro，FF01:0010）共用 PID，按界面 usage/型号分流。VXE 侧未实机验证。",
@@ -3654,7 +3920,7 @@ const BUILTIN_JSON: &str = r#"
     "label": "高斯 GANSS GS3104T-Pro 键盘",
     "vendor": "高斯 GANSS",
     "keywords": "高斯 GANSS GS3104T Pro 键盘 GS3104T-Pro",
-    "notes": "05AC:024F 同指纹（高斯/狼蛛同硅方案），33 字节 00 20 01…21 查询；回包电量 offset 4。品牌按产品名区分，协议相同。",
+    "notes": "来源 HaloBattery（gs3104t.json / #784，ferloom #968 实机）：05AC:024F、FF60:0061，产品串含 GS3104T（忽略大小写/trim）才认领；查询 33 字节 00 AA 10 18 + 29x00，回包 55 10 18…，电量 [25] 1..100、充电 [26] 1/2。同 PID 另有 GS3075T/AULA F108/MCHOSE 等。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "05AC",
@@ -3669,26 +3935,29 @@ const BUILTIN_JSON: &str = r#"
     },
     "request": {
       "transport": "write_read",
-      "payload_hex": "00 20 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21",
-      "out_len": null,
-      "in_len": null,
-      "report_id": null
+      "payload_hex": "00 AA 10 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 33,
+      "in_len": 33,
+      "read_matching": true
     },
     "response": {
-      "min_length": 5,
-      "status": {
-        "offset": 1,
-        "ok_values": [
-          32
-        ]
-      },
+      "min_length": 27,
+      "markers": [
+        [0, 85],
+        [1, 16],
+        [2, 24]
+      ],
       "level": {
-        "offset": 4,
+        "offset": 25,
         "encoding": "u8",
-        "min": 0,
+        "min": 1,
         "max": 100,
         "scale": 1,
         "add": 0
+      },
+      "charging": {
+        "offset": 26,
+        "when_charging_any": [1, 2]
       }
     },
     "sampling": {
@@ -3814,7 +4083,7 @@ const BUILTIN_JSON: &str = r#"
     "schema_version": 1,
     "label": "VGN 蜻蜓 F1 V5 Turbo+ 鼠标",
     "vendor": "VGN",
-    "notes": "来源 vigil-watt（VGN 网页驱动 kc2 控制器 + 真机）：FFC1/0001 口 64 字节 B3 06 + 零（report 0xB3，0xB5 备用）；回包 B4 06…，配置帧载荷[19]（Windows raw[20]）bit0-6=电量、bit7=充电。391D:1A23（2.4G）/391D:1026（有线，充电时换 PID 两码都认）。",
+    "notes": "来源 vigil-watt（VGN 网页驱动 kc2 控制器 + 真机）：FFC1/0001 口 64 字节 B3 06 + 零（report 0xB3，0xB5 备用）；回包 B4 06…，配置帧载荷[19]（Windows raw[20]）bit0-6=电量、bit7=充电。391D:1A23（2.4G）/391D:1026（有线，充电时换 PID 两码都认）。 myfinder 2.3.0 补有线 391D:1023/1024/1025/103C/103D/1042/1043/1045（skn_ultralink_8k 同帧）。",
     "known_ids": [
       {
         "vid": "391D",
@@ -3864,6 +4133,46 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "391D",
         "pid": "1A3E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1023",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1024",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1025",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "103C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "103D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1042",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1043",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1045",
         "wired_pid": ""
       }
     ],
@@ -3916,7 +4225,7 @@ const BUILTIN_JSON: &str = r#"
     "label": "凌豹 LEOBOG M5PRO Max 鼠标",
     "keywords": "LINGBAO M5PRO 凌豹 Max",
     "vendor": "凌豹 Lingbao",
-    "notes": "来源 vigil-watt（Frida 注入官方驱动抓包修正：命令是 F7 非 0x83）：FFFF/0002 口 feature 65 字节 00 F7 00…（SetFeature→GetFeature，无校验和）；回包 [2]=0 成功、[3]=电量、[5]=1 充电。3151:402D（MI_02；有线 4026 只回显不认）。",
+    "notes": "来源 vigil-watt（Frida 注入官方驱动抓包修正：命令是 F7 非 0x83）与 battery-hub 2.1.4 gearhub.js（REQUEST 第 8 字节 0x08 = 0xFF−0xF7，新固件校验，旧固件忽略；3151:5006 等需要）：FFFF/0002 口 Feature 65 字节 00 F7 00 … frame[8]=0x08（SetFeature→GetFeature）；回包 [2]=0 成功、[3]=电量、[5]=1 充电。3151:402D（MI_02；有线 4026 只回显不认）。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "3151",
@@ -3931,8 +4240,8 @@ const BUILTIN_JSON: &str = r#"
     },
     "request": {
       "transport": "feature_write_read",
-      "payload_hex": "00 F7",
-      "out_len": null,
+      "payload_hex": "00 F7 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 65,
       "in_len": 65,
       "report_id": 0
     },
@@ -3967,7 +4276,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "eweadn-s9pro": {
     "schema_version": 1,
-    "label": "前行者 EWEADN S9 PRO 8K 鼠标",
+    "label": "前行者 EWEADN S7 / S9 无线鼠标",
     "vendor": "前行者 EWEADN",
     "notes": "来源 myfinder-device-battery + vigil-watt（E-HUB 逆向）：FF00/0001 口 feature 64 字节 03 20 50 00 00 4F 81 + 零（SetFeature 后约 100ms GetFeature 03）；回包 03 50 00 0B…LL…A5 5A，字节 6 bit7=充电、低 7 位=电量。372E:1026。",
     "known_ids": [
@@ -4153,7 +4462,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "vgn-ryms": {
     "schema_version": 1,
-    "label": "VGN ryMs 多型号接收器鼠标",
+    "label": "VGN 蜻蜓 / F1 / F2 / Y2 系列鼠标",
     "vendor": "VGN",
     "keywords": "VGN 蜻蜓 Dragonfly ryMs Y2 F1 F2 3 Pro Max Ultra 接收器 鼠标 2.4G V2 V5",
     "notes": "来源 myfinder-device-battery 1.3.11-beta.12（VGN HUB ryMs 驱动）：391D:1A04/1A08/1A13/1A25/1A2B/1A41，FFFF/0002 口无编号 Feature 65 字节；发 00 F7 + 6x00 + 校验 08，回包 [3]=电量、[5]=1 休眠；充电未知。1A04 贡献者实测 92%/91%。",
@@ -4233,7 +4542,7 @@ const BUILTIN_JSON: &str = r#"
   },
   "vgn-f1-moba-f503": {
     "schema_version": 1,
-    "label": "VGN 蜻蜓 F1 Moba 鼠标",
+    "label": "VGN 蜻蜓 F1 系列鼠标",
     "vendor": "VGN",
     "keywords": "VGN 蜻蜓 F1 Moba F503 Dragonfly 鼠标",
     "notes": "来源 myfinder-device-battery（#592 用户完整回复 95%）+ CompX 同族帧：3554:F503 / FF02:0002，17 字节 08 04 + 14x00 + 49；回包电量 offset 6、offset 7 非零=充电。",
@@ -4252,11 +4561,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -4306,11 +4626,22 @@ const BUILTIN_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": null,
       "in_len": null,
       "report_id": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 17,
       "status": {
         "offset": 2,
@@ -4337,14 +4668,19 @@ const BUILTIN_JSON: &str = r#"
   },
   "atk-v75x": {
     "schema_version": 1,
-    "label": "艾泰克 ATK V75X 有线键盘",
-    "vendor": "艾泰克 ATK",
-    "keywords": "ATK V75X Evision 键盘 有线 USB",
-    "notes": "来源 HaloBattery 1.17.0（ATK HUB Evision 驱动）：仅收录 320F:5055 有线身份；2.4G 接收器 320F:5088 与 VGN V98 Pro / Rainy75 共用且需产品名分流，当前声明式引擎无法区分，暂不内置。FF1C:0092，32 字节 04 <seq lo> <seq hi> 1A + 28x00；回包 status[3]=1A、电量[8]、state[9] 非零=充电。",
+    "label": "艾泰克 ATK V75X / 黑爵 AJAZZ AK966 键盘",
+    "vendor": "艾泰克 ATK / 黑爵 AJAZZ",
+    "keywords": "ATK V75X AJAZZ AK966 Evision 键盘 有线 USB",
+    "notes": "来源 HaloBattery 1.17.0（ATK HUB Evision 驱动）与 ferloom #451（AK966 接收器 70/80%、线 93% 充电）：320F:5055 有线 / 5088 接收器，FF1C:0092 64B；请求 04 01 00 1A 00 + 零；回包长度≥10、[0]=04 [1]=01 [2]=00、[3]=1A（0xFF 休眠/线连拒绝）、[5]=[6]=0、[8] 1..100、[9] 0/1/2；拒绝回显。5088/5055 与 VGN/Rainy75 共用，5088 仅产品串含 AJAZZ AK966 才认领。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "320F",
         "pid": "5055",
+        "wired_pid": ""
+      },
+      {
+        "vid": "320F",
+        "pid": "5088",
         "wired_pid": ""
       }
     ],
@@ -4355,30 +4691,32 @@ const BUILTIN_JSON: &str = r#"
     },
     "request": {
       "transport": "write_read",
-      "payload_hex": "04 01 00 1A",
-      "out_len": null,
-      "in_len": null,
-      "report_id": null
+      "payload_hex": "04 01 00 1A 00",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
     },
     "response": {
       "min_length": 10,
-      "status": {
-        "offset": 3,
-        "ok_values": [
-          26
-        ]
-      },
+      "markers": [
+        [0, 4],
+        [1, 1],
+        [2, 0],
+        [3, 26],
+        [5, 0],
+        [6, 0]
+      ],
       "level": {
         "offset": 8,
         "encoding": "u8",
-        "min": 0,
+        "min": 1,
         "max": 100,
         "scale": 1,
         "add": 0
       },
       "charging": {
         "offset": 9,
-        "nonzero": true
+        "when_charging_any": [1, 2]
       }
     },
     "sampling": {
@@ -4525,10 +4863,10 @@ const BUILTIN_JSON: &str = r#"
   },
   "asus-rog-speednova": {
     "schema_version": 1,
-    "label": "华硕 ROG SPEEDNOVA 8K / Harpe II 鼠标",
+    "label": "华硕 ROG Harpe II Ace / Extreme 鼠标",
     "vendor": "华硕 ROG",
     "keywords": "ASUS ROG 华硕 SPEEDNOVA 8K Harpe II Ace Extreme 龙鳞 2 鼠标 1AD0 1C69",
-    "notes": "来源 G-Helper / HaloBattery AsusProvider.cs HarpeIIAce（PR #364）/ myfinder：接收器 0B05:1AD0 在 FF01:0001（mi_02&col03）报告 03、64 字节；发 03 12 07 + 61x00，回包 03 12 07 开头，电量[5]、[10]>0 充电；如有 EXTREME 产品名则为 Harpe II Extreme，否则 Harpe II Ace。有线电缆 0B05:1C69 在 FF01 接口 0 用无编号 00 12 07，由 vxe-win rog 模块读取；1AD0 同时可能是配对键盘 Azoth 96 HE（配对表 1C12）的接收器。只读。VXE 侧未实机验证。",
+    "notes": "来源 G-Helper / HaloBattery AsusProvider.cs HarpeIIAce（PR #364）/ myfinder：接收器 0B05:1AD0 在 FF01:0001（mi_02&col03）报告 03、64 字节；发 03 12 07 + 61x00，回包 03 12 07 开头，电量[5]、[10]>0 充电；如有 EXTREME 产品名则为 Harpe II Extreme，否则 Harpe II Ace。有线电缆 0B05:1C69 在 FF01 接口 0 用无编号 00 12 07，由 vxe-win rog 模块读取；1AD0 同时可能是配对键盘 Azoth 96 HE（配对表 1C12）的接收器。只读。VXE 侧未实机验证。 myfinder #4032/#4099 补 0B05:1E32 ROG Harpe II Ace Mini（MI_03 FF01:0001 64B 03 12 07，level[5]/charging[10]）。",
     "known_ids": [
       {
         "vid": "0B05",
@@ -4538,6 +4876,11 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "0B05",
         "pid": "1C69",
+        "wired_pid": ""
+      },
+      {
+        "vid": "0B05",
+        "pid": "1E32",
         "wired_pid": ""
       }
     ],
@@ -4592,21 +4935,6 @@ const BUILTIN_JSON: &str = r#"
       {
         "vid": "A8A5",
         "pid": "2255",
-        "wired_pid": ""
-      },
-      {
-        "vid": "41E4",
-        "pid": "1204",
-        "wired_pid": ""
-      },
-      {
-        "vid": "41E4",
-        "pid": "1001",
-        "wired_pid": ""
-      },
-      {
-        "vid": "41E4",
-        "pid": "1003",
         "wired_pid": ""
       },
       {
@@ -4674,7 +5002,7 @@ const COMMUNITY_JSON: &str = r#"
 {
   "mchose-kb-ff04": {
     "schema_version": 1,
-    "label": "迈从 FF04 键盘接收器",
+    "label": "迈从 MCHOSE G98 V2 / G98 Pro 键盘",
     "vendor": "迈从 MCHOSE",
     "keywords": "MCHOSE 41E4 键盘接收器 FF04",
     "notes": "myfinder 与 wushuai0802：41E4:2001 同一物理接收器在唯一 FF04:0002 或 FF02:0002 上取单一 ID 13、双向 20 字节；13 4A 01..5E，电量[5]、[6]=16 充电。",
@@ -4699,10 +5027,27 @@ const COMMUNITY_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "13 4A 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5E",
+      "read_matching": true,
       "out_len": 20,
       "in_len": 20
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 19,
+        "target": 19,
+        "endian": "little",
+        "out": "raw",
+        "zero_target": false
+      },
+      "markers": [
+        [0, 19],
+        [1, 74],
+        [2, 1],
+        [3, 0],
+        [4, 2]
+      ],
       "min_length": 20,
       "status": {
         "offset": 4,
@@ -4715,7 +5060,8 @@ const COMMUNITY_JSON: &str = r#"
       },
       "charging": {
         "offset": 6,
-        "when_charging": 16
+        "when_charging": 16,
+        "mask": 240
       }
     }
   },
@@ -4740,10 +5086,21 @@ const COMMUNITY_JSON: &str = r#"
     "request": {
       "transport": "write_read",
       "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true,
       "out_len": 17,
       "in_len": 17
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 7,
       "status": {
         "offset": 2,
@@ -5309,7 +5666,7 @@ const COMMUNITY_JSON: &str = r#"
   },
   "cooler-master-mm712": {
     "schema_version": 1,
-    "label": "酷冷至尊 Cooler Master MM712 鼠标",
+    "label": "酷冷至尊 Cooler Master MM 系列鼠标",
     "vendor": "酷冷至尊 Cooler Master",
     "keywords": "Cooler Master MM712 MM731 鼠标",
     "notes": "artnway：interface 3 / FF0A / 00 46 81 00；[10] %、[11] 充电、[12] 链路。",
@@ -5801,7 +6158,7 @@ const COMMUNITY_JSON: &str = r#"
     "label": "雷柏 VT 系列鼠标",
     "vendor": "雷柏 Rapoo",
     "keywords": "Rapoo 雷柏 VT 鼠标 系列鼠标",
-    "notes": "hurttttr/myfinder：24AE / FF00:0002 被动 report 07，[8] 电量、[7] 充电（2 充电）。ferloom（GPL-3.0，仅取事实）补充二代 VT 接收器 1413/4613、1464/4664、1417 为同一 19B 帧；一代 7B 帧见 raptoo-7b-passive。",
+    "notes": "hurttttr/myfinder：24AE / FF00:0002 被动 report 07，[8] 电量、[7] 状态（1=电池，2=充满/充电，3=充电；2/3 均判充电）。ferloom（GPL-3.0，仅取事实）补充二代 VT 接收器 1413/4613、1464/4664、1417 为同一 19B 帧；一代 7B 帧见 raptoo-7b-passive。Voltide v2.1.6 RapooProvider（24AE:1411 VT3S 实测）确认 byte7 状态 1=电池、2/3=充电。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "24AE",
@@ -6589,7 +6946,8 @@ const COMMUNITY_JSON: &str = r#"
         "ok_values": [
           0,
           1,
-          2
+          2,
+          3
         ]
       },
       "level": {
@@ -6597,16 +6955,19 @@ const COMMUNITY_JSON: &str = r#"
       },
       "charging": {
         "offset": 7,
-        "when_charging": 2
+        "when_charging_any": [
+          2,
+          3
+        ]
       }
     }
   },
   "delux-inphic-passive": {
     "schema_version": 1,
-    "label": "多彩 / 英菲克 2.4G 鼠标",
+    "label": "多彩 / 英菲克 / 攻击鲨 2.4G 鼠标",
     "vendor": "多彩 / 英菲克",
     "keywords": "DELUX Inphic Attack Shark 鼠标 2.4G",
-    "notes": "来源 wushuai0802 myfinder 43ea590 fa6x_passive.py（AGPL-3.0，仅取协议事实；C 级待实机验证）：1D57:FA60/FA65 被动 5B（000A:0000），03 <model> <event> <percent>，event 40/41；8K 接收器（model 0x10/0x91/0x95 等）与 KP 8K 要求非 0x02/0x03 合成态，0x73/0x74 要求 41/01，常规型号接受 40/41+状态 0/1；有线 FA2A 保留 40/03 充电帧；充电未知。攻击鲨清单有线变体 FA61/212C，VXE 侧未实机验证。",
+    "notes": "来源 Fan4Metal mouse_tray PR #10（c197455）、artnway PollXenta（c5286d4）、battery-hub 2.1.4 beken.js（parseFrame）与 myfinder fa6x_passive.py：1D57:FA60/FA61/FA65/FA55/2155/212C/FA2A 被动 5B（000A:0000），03 <model> <40/41> <state> <level>；对齐 beken.js：仅接收器 PID 为 FA60/FA61 且 model∈{0x10,0x4D,0x85} 且 level<=10 时按十分位 ×10；FA65（8K）state==2 视为 100% 非充电；X3 Max（0x4E）state==2 视为充电且取 level；其余非 8K 型号 state==2 取 level 非充电，state==3 为充电（满电也保留充电），level<1 或 f[4]>100 拒绝；ARDOR GAMING Fury V2（model 0x00，state 0x13/0x33/0x73/0xF3/0x17/0x37/0x77/0xF7）按 state 高 4 位映射 25/50/75/100 非充电；首次连接可能先报假 100%，需连续两帧一致才采用，15 秒无新帧隐藏；覆盖有线 212C G3 Pro 与 FA61 推送。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "1D57",
@@ -6692,8 +7053,15 @@ const COMMUNITY_JSON: &str = r#"
       "status": {
         "offset": 3,
         "ok_values": [
-          0,
-          1
+          1,
+          2,
+          3
+        ]
+      },
+      "charging": {
+        "offset": 3,
+        "when_charging_any": [
+          3
         ]
       },
       "level": {
@@ -7067,7 +7435,7 @@ const COMMUNITY2_JSON: &str = r#"{
     "label": "Ninjutso Sora V2 鼠标",
     "vendor": "Ninjutso",
     "keywords": "Ninjutso Sora V2 鼠标",
-    "notes": "mouse_tray/2.4G-viewer：1915:AE1C，FFA0:0001，Feature 5/32B，05 15 00 00 01；level[9]、charging[10]。",
+    "notes": "mouse_tray/2.4G-viewer：1915:AE1C，FFA0:0001，Feature 5/32B，05 15 00 00 01；level[9]、charging[10]。 myfinder 2.3.0 补 1915:AE13/AE15（有线/8K 需 Report 4 74B/704B 动态路由，当前仅登记身份，协议待后续核对）。",
     "known_ids": [
       {
         "vid": "1915",
@@ -7102,6 +7470,16 @@ const COMMUNITY2_JSON: &str = r#"{
       {
         "vid": "1915",
         "pid": "AE16",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1915",
+        "pid": "AE13",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1915",
+        "pid": "AE15",
         "wired_pid": ""
       }
     ],
@@ -7291,7 +7669,7 @@ const COMMUNITY2_JSON: &str = r#"{
   },
   "flydigi-vader4": {
     "schema_version": 1,
-    "label": "飞智 Flydigi Vader 4 Pro 手柄",
+    "label": "飞智 Flydigi 手柄（黑武士 / 八爪鱼等）",
     "vendor": "飞智 Flydigi",
     "keywords": "Flydigi Vader 4 Pro 手柄",
     "notes": "hurttttr：04B4:2412，FFA0:0001，interface 2，05 EC；level[11] 0..5×20；2.4G 充电位固件不下发。",
@@ -7683,10 +8061,10 @@ const COMMUNITY2_JSON: &str = r#"{
   },
   "rongyuan-keyboard": {
     "schema_version": 1,
-    "label": "容源 Rongyuan 2.4G 键盘接收器",
+    "label": "容源 Rongyuan / VGN 2.4G 键盘",
     "vendor": "容源 Rongyuan",
     "keywords": "Rongyuan 容源 接收器 键盘 2.4G 键盘接收器",
-    "notes": "来源 ferloom（GPL-3.0，仅取协议事实）与 wushuai0802 myfinder 43ea590 rongyuan.json（AGPL-3.0，仅取协议事实；C 级待实机验证）：3151 系列与 374A:A281/A272，FFFF:0002，interface 2，Feature 0/65B，00 F7；回包 [0]=0、[1]&0xFE=0、[9]&0x01=0；键盘槽 [7]∈{1,3}（level[2]，在线 [4]==0 / 休眠 [4]==1）、鼠标槽 [7]==2（另一 profile）。清单另列 3151:4011/502B/5055、391D:2A05/2A07。VXE 侧未实机验证。",
+    "notes": "来源 ferloom（GPL-3.0，仅取协议事实）与 wushuai0802 myfinder 43ea590 rongyuan.json（AGPL-3.0，仅取协议事实；C 级待实机验证）、battery-hub 2.1.4 gearhub.js（#372，0x08 为新固件校验 0xFF−0xF7，3151:5006 等需要）：3151 系列与 374A:A281/A272，FFFF:0002，interface 2，Feature 0/65B，00 F7 00 … frame[8]=0x08；回包 [0]=0、[1]&0xFE=0、[9]&0x01=0；键盘槽 [7]∈{1,3}（level[2]，在线 [4]==0 / 休眠 [4]==1）、鼠标槽 [7]==2（另一 profile）。清单另列 3151:4011/502B/5055、391D:2A05/2A07。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "3151",
@@ -7808,7 +8186,7 @@ const COMMUNITY2_JSON: &str = r#"{
     },
     "request": {
       "transport": "feature_write_read",
-      "payload_hex": "00 F7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "payload_hex": "00 F7 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
       "out_len": 65,
       "in_len": 65,
       "report_id": 0
@@ -8154,7 +8532,7 @@ const COMMUNITY2_JSON: &str = r#"{
   },
   "kysona-m600": {
     "schema_version": 1,
-    "label": "Kysona M600 鼠标",
+    "label": "Kysona / 狼蛛 / 红龙 2.4G 鼠标",
     "vendor": "Kysona",
     "keywords": "Kysona M600 Mercury 鼠标",
     "notes": "artnway/ferloom：3554:F57C/F57D/F5D5，FF02:0002，interface 1，17B，0x55−sum；level[6]、charging[7]。",
@@ -8193,6 +8571,16 @@ const COMMUNITY2_JSON: &str = r#"{
       }
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 7,
       "markers": [
         [
@@ -8222,7 +8610,7 @@ const COMMUNITY2_JSON: &str = r#"{
   },
   "aula-l9": {
     "schema_version": 1,
-    "label": "狼蛛 AULA L9 Ultra 鼠标",
+    "label": "狼蛛 AULA L9 Ultra / Ultra+ 鼠标",
     "vendor": "狼蛛 AULA",
     "keywords": "AULA L9 Ultra 鼠标",
     "notes": "LargeAkon/vigil-watt：38A6:28FD，FFA8，0B 81 → 0A 81；level[18]、charging[17]。",
@@ -8943,7 +9331,7 @@ const COMMUNITY3_JSON: &str = r#"{
   },
   "sony-pulse-passive": {
     "schema_version": 1,
-    "label": "索尼 Sony PULSE 3D / Gold / Platinum 耳机",
+    "label": "索尼 Sony INZONE H7 / H9 耳机",
     "vendor": "索尼 Sony",
     "keywords": "Sony 索尼 PULSE 3D Gold Platinum 耳机",
     "notes": "来源 myfinder（AGPL-3.0，仅取协议事实）：054C:0D5E / 12BA:0035 / 12BA:0050，FF01:0020，零写入被动 Input B0 8B；[3] 电量、[4]&0x08 为在线标志（不是充电位，故不出充电态）。VXE 侧未实机验证。",
@@ -9393,7 +9781,7 @@ const COMMUNITY4_JSON: &str = r#"
     "label": "雷蛇 Razer BlackShark V3 / V3 Pro / V3X 耳机",
     "vendor": "雷蛇 Razer",
     "keywords": "Razer 雷蛇 BlackShark V3 Pro V3X 耳机",
-    "notes": "来源 artnway（GPL-3.0，仅取协议事实）与 myfinder（AGPL-3.0，仅取协议事实）：1532:0576/0577/0579/057A（V3 / V3 Pro）、0A4E/0A55（V3 Pro Xbox 线与接收器）、0A51/0A58（V3 Xbox 线与接收器）、101B/101C/101E（V3 Pro/V3 PlayStation），FF14:0001，64B Output 02、class 0x21、末字节 XOR(0..61)；回包 [0]=02 [10]=0x21 [11]∈{1,2} [12]=01 [13] 电量 [14] 充电。至少 5 分钟查一次。057C/057D 等 V3 X 另见 razer-blackshark-v3x。VXE 侧未实机验证。",
+    "notes": "来源 artnway（GPL-3.0，仅取协议事实）、battery-hub 2.1.4 与 myfinder（AGPL-3.0，仅取协议事实）：1532:0576/0577/0579/057A（V3 / V3 Pro）、0A4E/0A55（V3 Pro Xbox 线与接收器）、0A51/0A58（V3 Xbox 线与接收器）、101B/101C/101E/101F（V3 Pro/V3 PlayStation 线与接收器），FF14:0001，64B Output 02、末字节 XOR(0..61)。native 读取先 class 0x21 取 [13] 电量（[0]=02 [1]=02 [2]=60 [10]=0x21 [11]∈{1,2} [12]=01），再 class 0x2A 取 [13]==1 充电（失败仅保留电量）；有线 PID（0576/0579/0A4E/0A51/101C/101F）先域 0x00 回退 0x80，无线相反。057C/057D 等 V3 X 另见 razer-blackshark-v3x。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "1532",
@@ -9448,6 +9836,11 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "1532",
         "pid": "101E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "101F",
         "wired_pid": ""
       }
     ],
@@ -9510,14 +9903,19 @@ const COMMUNITY4_JSON: &str = r#"
   },
   "corsair-void-legacy": {
     "schema_version": 1,
-    "label": "海盗船 Corsair Void / HS70 / HS80 耳机（老协议）",
+    "label": "海盗船 Corsair Void / HS70 / HS80 耳机",
     "vendor": "海盗船 Corsair",
     "keywords": "Corsair 海盗船 Void Elite HS70 HS80 耳机",
-    "notes": "来源 artnway（GPL-3.0，仅取协议事实）：1B1C 系列，Output C9 64；[2] 电量（bit7 为麦克风位）、[4] 状态。具体 PID 清单随固件变化，暂按 VID 通配 + FF00 集合匹配。VXE 侧未实机验证。",
+    "notes": "来源 artnway（GPL-3.0，仅取协议事实）与 battery-hub 2.1.4 table.js（1B1C:1B1C 列入 Corsair Void and Virtuoso，FFC5:0001 interface 3；上游未标注该 PID 实机确认）：1B1C 系列，Output C9 64；[2] 电量（bit7 为麦克风位）、[4] 状态。具体 PID 清单随固件变化，暂按 VID 通配 + FF00 集合匹配。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "1B1C",
         "pid": "",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "1B1C",
         "wired_pid": ""
       },
       {
@@ -10179,8 +10577,8 @@ const COMMUNITY4_JSON: &str = r#"
     "schema_version": 1,
     "label": "洛斐 Lofree Flow Lite84 / Hyzen 键盘",
     "vendor": "Lofree",
-    "keywords": "Lofree Flow Lite84 Hyzen 键盘",
-    "notes": "来源 myfinder（AGPL-3.0，仅取协议事实）与 HaloBattery（MIT）：05AC:024F / 388D:0025，FF02:0002 report 08 17B，请求 08 04 00 00 00 80 + frame[16] = 0x55 − sum；[6] 电量、[7] 充电。VXE 侧未实机验证。",
+    "keywords": "Lofree Flow Lite84 Hyzen 键盘 3554 FA0A",
+    "notes": "来源 myfinder（AGPL-3.0，仅取协议事实）、HaloBattery（MIT）与 battery-hub 2.1.4 table.js：05AC:024F / 388D:0025 / 3554:FA0A（battery-hub 标注为 2.4G Wireless Receiver，与 05AC:024F 同 lofreeSteps；上游该 PID 未单独实机确认），FF02:0002 report 08 17B，请求 08 04 00 00 00 80 + frame[16] = 0x55 − sum；[6] 电量、[7] 充电。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "05AC",
@@ -10190,6 +10588,11 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "388D",
         "pid": "0025",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3554",
+        "pid": "FA0A",
         "wired_pid": ""
       }
     ],
@@ -10307,7 +10710,7 @@ const COMMUNITY4_JSON: &str = r#"
   },
   "ajazz-ak820-max-plus": {
     "schema_version": 1,
-    "label": "黑爵 AJAZZ AK820 Max Plus / XY 键盘",
+    "label": "黑爵 AJAZZ / 攻击鲨 / 狼途 2.4G 键盘",
     "vendor": "黑爵 AJAZZ",
     "keywords": "AJAZZ 黑爵 AK820 Max Plus AK108 V2 AK820 AK820 MAX LANGTU 狼途 T75 键盘 1A2C 8FFF A071 A143 A128 A206 A207 A208",
     "notes": "来源 ai-periph-monitor 与 ferloom（GPL-3.0，仅取协议事实）：1A2C:8FFF，FF02:0002 65B，00 AA 55 CC 33 0E；[6] 电量、[7] ∈ {1 无线, 3 USB}（不是充电位，故不出充电态）。VXE 侧未实机验证。 同帧补 BrimDeck Shinetek.cs 键盘：1A2C:A071 LANGTU T75、A143 AJAZZ AK108 V2、A128 AJAZZ AK820、A206/A207/A208 AJAZZ AK820 MAX；回包 AA 55 CC 33 0E <percent> <link> <charging>，raw[6] 电量、[7] 链路 1 接收器/3 有线、[8]=1 充电（BrimDeck Shinetek.cs；原 notes 的 [7] 是链路位）。",
@@ -11380,7 +11783,7 @@ const COMMUNITY4_JSON: &str = r#"
   },
   "mchose-gmouse": {
     "schema_version": 1,
-    "label": "迈从 MCHOSE G3 A / G3 V2 / A7e / G7 鼠标（Gmouse 族）",
+    "label": "迈从 MCHOSE G3 系列鼠标",
     "vendor": "迈从 MCHOSE",
     "keywords": "MCHOSE 迈从 G3 A G3 V2 A7e G7 鼠标 gmouse",
     "notes": "来源 aliezzzz/mchose-battery（MIT）与 EZ2.4G（MIT）：A8A5:2255 / A8A4 / 3837:418C·4042·4012·4013，FF01 / usage 0x10，65B Write [1..8] = 55 30 A5 0B 2E 01 01 01；回 AA 30：[+8] 电量、[+9] 充电。VXE 侧未实机验证。",
@@ -11388,11 +11791,6 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "A8A5",
         "pid": "2255",
-        "wired_pid": ""
-      },
-      {
-        "vid": "A8A4",
-        "pid": "",
         "wired_pid": ""
       },
       {
@@ -11418,11 +11816,6 @@ const COMMUNITY4_JSON: &str = r#"
       {
         "vid": "3837",
         "pid": "4245",
-        "wired_pid": ""
-      },
-      {
-        "vid": "A8A4",
-        "pid": "2255",
         "wired_pid": ""
       }
     ],
@@ -11892,6 +12285,41 @@ const COMMUNITY5_JSON: &str = r#"{
         "vid": "1532",
         "pid": "0095",
         "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "0082",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "009B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "009D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00B5",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00BA",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00E0",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00E1",
+        "wired_pid": ""
       }
     ],
     "match": {
@@ -11997,7 +12425,7 @@ const COMMUNITY5_JSON: &str = r#"{
   },
   "mchose-a5-ax5-legacy": {
     "schema_version": 1,
-    "label": "迈从 MCHOSE A5 Pro / AX5 Pro 鼠标（旧驱动）",
+    "label": "迈从 MCHOSE A5 / AX5 Pro 系列鼠标",
     "vendor": "迈从 MCHOSE",
     "keywords": "MCHOSE 迈从 A5 Pro AX5 Pro 鼠标",
     "notes": "来源 aliezzzz/mchose-battery（MIT）与 EZ2.4G（MIT）：VID 2023，PID F012/F013/F015–F019/F021–F026，MI02，Feature 65B [3]=02 [4]=02 [6]=83 → 等 50ms → GetFeature；[8] 电量、[7] 充电（0/1/2）。VXE 侧未实机验证。",
@@ -12241,7 +12669,7 @@ const COMMUNITY5_JSON: &str = r#"{
   },
   "langtu-m8led": {
     "schema_version": 1,
-    "label": "狼途 Langtu M8LED PRO 鼠标",
+    "label": "狼途 Langtu / 狼蛛 AULA 鼠标",
     "vendor": "狼途 Langtu",
     "keywords": "Langtu 狼途 M8LED PRO 鼠标",
     "notes": "来源 myfinder（AGPL-3.0，仅取协议事实，标注实机验证）：B6A4:40C1，FF01:0001，Feature 06 41B，三步——GetFeature 同步握手 → SetFeature 06 00 00 81 <seq> 00 → 等 300ms → GetFeature；[10] & 0x7F 为电量。VXE 侧未实机验证。",
@@ -12569,7 +12997,7 @@ const COMMUNITY5_JSON: &str = r#"{
     "label": "容源 Rongyuan 2.4G 键盘接收器（扩展 PID）",
     "vendor": "容源 Rongyuan",
     "keywords": "Rongyuan 容源 键盘 接收器",
-    "notes": "来源 artnway（GPL-3.0，仅取协议事实）与 myfinder（AGPL-3.0，仅取协议事实）：3151:5038/4014/4017/4021 等，FFFF:0002，Feature 65B，00 F7…（带校验版 frame[8] = 0xFF − 0xF7）；[2] 键盘电量、[3] 鼠标电量、[4][5] 离线位。与现有 rongyuan-keyboard 同协议，本条覆盖扩展 PID。VXE 侧未实机验证。",
+    "notes": "来源 artnway（GPL-3.0，仅取协议事实）、myfinder（AGPL-3.0，仅取协议事实）与 battery-hub 2.1.4 gearhub.js：3151:5038/4014/4017/4021 等，FFFF:0002，Feature 65B，00 F7 00 … frame[8]=0x08（带校验版 = 0xFF − 0xF7，新固件校验，旧固件忽略）；[2] 键盘电量、[3] 鼠标电量、[4][5] 离线位。与现有 rongyuan-keyboard 同协议，本条覆盖扩展 PID。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "3151",
@@ -12599,7 +13027,7 @@ const COMMUNITY5_JSON: &str = r#"{
     },
     "request": {
       "transport": "feature_write_read",
-      "payload_hex": "00 F7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "payload_hex": "00 F7 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
       "out_len": 65,
       "in_len": 65
     },
@@ -12617,7 +13045,7 @@ const COMMUNITY5_JSON: &str = r#"{
   },
   "epos-h3pro": {
     "schema_version": 1,
-    "label": "EPOS H3PRO Hybrid 耳机",
+    "label": "音珀 EPOS H3PRO Hybrid 耳机",
     "vendor": "EPOS",
     "keywords": "EPOS H3PRO Hybrid 耳机",
     "notes": "来源 myfinder（AGPL-3.0，仅取协议事实）与 ferloom（GPL-3.0，仅取协议事实）：1395:0303（2.4G）/ 0101（有线），FFFF:0001 IF3 107B，Feature 01 12 03（CRC8 = 0xA5）；先发 01 09 查在线（CRC8 = 0x7A）；value[0] 为 1..100。CRC8 算法未实现，请求帧校验暂缺。VXE 侧未实机验证。",
@@ -12654,7 +13082,7 @@ const COMMUNITY5_JSON: &str = r#"{
   },
   "epos-capricorn": {
     "schema_version": 1,
-    "label": "EPOS Capricorn 耳机（H3PRO Hybrid / GSP 670 / GSA 70S / GTW 270 Hybrid / H3 Hybrid）",
+    "label": "音珀 EPOS Capricorn 耳机（H3PRO Hybrid / GSP 670 / GSA 70S / GTW 270 Hybrid / H3 Hybrid）",
     "vendor": "EPOS",
     "keywords": "EPOS 音珀 Sennheiser 森海塞尔 H3PRO Hybrid GSP 670 GSA 70S GTW 270 Hybrid H3 Hybrid 耳机 1395 0303 0101 0089 0300 008A 0301 009E 0102",
     "notes": "来源 BrimDeck Epos.cs（Apache-2.0，仅取协议事实）与 EPOS Gaming Suite 1.8.0.767 / HeadsetControl（GPL，仅取协议事实）：1395 精确产品 PID（0303/0101 H3PRO、0089/0300/008A GSP 670、0301 GSA 70S、009E GTW 270 Hybrid、0102 H3 Hybrid；不碰固件升级 PID 8089/808A/8300/8303）；厂商集合 usage page 0xFFFF/0xFFCD 或任意厂商页（>=0xFF00，兼容 Windows 高低字节互换）、usage 0x0001、OutputLength==107、InputLength>=19；报告 ID 固定 0x01，写入恰好 107 字节；请求帧 01 EB FE 01 00 04 00 <target LE> 04 00 <CRC8> 00 12 00 03 00，payload 12 00 03 00 的 CRC-8（多项式 0x07、初值 0xFF、MSB-first）=0xA5；target=5 问接收器背后的耳机，target=1 问线材/接收器自身；接收器只问 5、线材只问 1，GTW 270/H3 Hybrid 先 5 后 1（target 5 退回 from=1 仅判耳机未开，继续试 1）；应答校验 01 EB FE、len 为 4.. 偶数、13+len<=回包长、CRC 匹配、group 0x12 command 0x03，from==target-1 且 len==6 时取 LE u16 电量（<=100），target=5 且 from=1 判耳机未开/休眠；H3PRO（0303/0101）电量按 20% 步进上报（原样返回上报百分比）；只读电量查询，不发送设置/固件/事件命令。VXE 侧未实机验证。",
@@ -12857,7 +13285,7 @@ const COMMUNITY6_JSON: &str = r#"
     "label": "海盗船 Corsair Virtuoso / Void v2 / HS80 Max / Dark Core（Bragi 协议）",
     "vendor": "海盗船 Corsair",
     "keywords": "Corsair 海盗船 Virtuoso Void HS80 Max Dark Core Bragi 耳机 鼠标",
-    "notes": "来源 artnway（GPL-3.0，仅取协议事实）、HaloBattery（MIT）与 myfinder（AGPL-3.0，仅取协议事实）：1B1C 系列，FFC5 / FF00 / FF42，64B GET 帧 02 <target> 02 <prop>；target 08 = 自身、09+ = 配对设备；prop 0F 电量 0..1000、prop 10 充电（1 充 / 3 满）。本条只查自身（target 08），配对设备遍历留待后续。VXE 侧未实机验证。",
+    "notes": "来源 artnway（GPL-3.0，仅取协议事实）、HaloBattery（MIT）、myfinder（AGPL-3.0，仅取协议事实）与 battery-hub 2.1.4 table.js（2A03/2A0F/2A0C/2A05/2A12 为 OpenLinkHub devices.go 中 Void v2/HS80 MAX/Virtuoso MAX 的 Xbox/第二 ID；2A09 为 Void v2 有线，按 receiver target 08 应答；上游未逐一实机确认）：1B1C 系列，FFC5 / FF00 / FF42，64B GET 帧 02 <target> 02 <prop>；target 08 = 自身、09+ = 配对设备；prop 0F 电量 0..1000、prop 10 充电（1 充 / 3 满）。本条只查自身（target 08），配对设备遍历留待后续。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "1B1C",
@@ -13167,6 +13595,36 @@ const COMMUNITY6_JSON: &str = r#"
       {
         "vid": "1B1C",
         "pid": "0A44",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A09",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A0F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A0C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A05",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A12",
         "wired_pid": ""
       }
     ],
@@ -13520,7 +13978,7 @@ const COMMUNITY6_JSON: &str = r#"
     "label": "樱桃 CHERRY PIXIU75 键盘",
     "vendor": "樱桃 CHERRY",
     "keywords": "CHERRY 樱桃 PIXIU75 键盘",
-    "notes": "来源 LargeAkon 与 vigil-watt（MIT）：046A:01E4（2.4G）/ 01E2（有线），FF1C 64B 块协议 report 04，8 字节帧头（ID/令牌/块号/长度/偏移…），电力块 0x1A：payload[0] 电量、payload[1] bit0 充电。块协议的分块读取未做，本条按单次 Feature 04 读电力块。VXE 侧未实机验证。",
+    "notes": "来源 LargeAkon 与 vigil-watt（MIT）：046A:01E4（2.4G）/ 01E2（有线），FF1C:0092 64B 块协议 report 04，8 字节帧头（ID/令牌/块号/长度/偏移…）；电力块 0x1A 请求 04 00 00 1A 04 + 零，只有 WriteFile（中断 OUT）有回包、SetOutputReport 无应答；回包 [0]=04 [3]=1A [4]=04、payload[0]=[8] 电量 0..100、payload[1]=[9] bit0 充电。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "046A",
@@ -13534,13 +13992,18 @@ const COMMUNITY6_JSON: &str = r#"
       "require_pid_hit": false
     },
     "request": {
-      "transport": "feature_write_read",
-      "payload_hex": "04 00 00 00 1A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "transport": "write_read",
+      "payload_hex": "04 00 00 1A 04",
       "out_len": 64,
-      "in_len": 64
+      "in_len": 64,
+      "read_matching": true
     },
     "response": {
       "min_length": 10,
+      "markers": [
+        [0, 4],
+        [3, 26]
+      ],
       "level": {
         "offset": 8,
         "encoding": "u8",
@@ -13558,7 +14021,7 @@ const COMMUNITY6_JSON: &str = r#"
   },
   "inphic-in9": {
     "schema_version": 1,
-    "label": "英菲克 Inphic IN9 鼠标",
+    "label": "英菲克 Inphic / 多彩 DELUX 鼠标",
     "vendor": "多彩 / 英菲克",
     "keywords": "Inphic 英菲克 IN9 鼠标 M800 Pro DELUX 多彩",
     "notes": "来源 vigil-watt（MIT，维护者真机抓包）与 battery-hub 2.1.4（table.js，OpenMouse / M800Control）：248A:5B2F 英菲克 IN9 / 多彩 DELUX M800 Pro 同协议（接收器与有线 5B2E/5B2F），FF00:0001，Feature report 0x0C 33B；请求 0C 01 20 00 <seq>（seq 每次递增），等待 50ms 读回；回包 [0]=0C [2]=20、[18] 电量 1..100、[19] 1 充电；充电时常报 100，保留充电前电量直到满电。VXE 侧未实机验证。",
@@ -14025,13 +14488,58 @@ const COMMUNITY7_JSON: &str = r#"{
     "label": "赛睿 SteelSeries Aerox / Prime 无线鼠标",
     "vendor": "赛睿 SteelSeries",
     "keywords": "SteelSeries Aerox Prime 鼠标 2.4G",
-    "notes": "来源：ferloom/Wireless-Device-Battery-Monitor（GPL-3.0，仅取协议事实），alloyctl/gort818 逆向记录交叉核对；仅 Aerox 3 接收器 1838 有上游实机命令确认，其余为 B 级同族实现。VXE 侧未实机验证。",
+    "notes": "来源：ferloom/Wireless-Device-Battery-Monitor（GPL-3.0，仅取协议事实），alloyctl/gort818 逆向记录交叉核对；仅 Aerox 3 接收器 1838 有上游实机命令确认，其余为 B 级同族实现。VXE 侧未实机验证。 vigil-watt 补 Aerox 3 gen1 1038:183A（同 aerox3-gen1 帧）。",
     "known_ids": [
-      { "vid": "1038", "pid": "1838" }, { "vid": "1038", "pid": "1878" },
-      { "vid": "1038", "pid": "1852" }, { "vid": "1038", "pid": "185C" },
-      { "vid": "1038", "pid": "1860" }, { "vid": "1038", "pid": "1858" },
-      { "vid": "1038", "pid": "1874" }, { "vid": "1038", "pid": "1840" },
-      { "vid": "1038", "pid": "1848" }
+      {
+        "vid": "1038",
+        "pid": "1838",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1878",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1852",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "185C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1860",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1858",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1874",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1840",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "1848",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1038",
+        "pid": "183A",
+        "wired_pid": ""
+      }
     ],
     "match": { "usage_page": "0xFFC0", "interface": 3 },
     "request": { "transport": "write_read", "payload_hex": "00 D2", "out_len": 64, "in_len": 64, "read_matching": true },
@@ -14198,7 +14706,7 @@ const COMMUNITY7_JSON: &str = r#"{
   },
   "gamesir-nova": {
     "schema_version": 1,
-    "label": "盖世小鸡 GameSir Nova 手柄",
+    "label": "盖世小鸡 GameSir Nova 2 / 2 Lite 手柄",
     "vendor": "盖世小鸡 GameSir",
     "keywords": "GameSir Nova Lite Nova 2 手柄",
     "notes": "来源：ferloom/Wireless-Device-Battery-Monitor（GPL-3.0，仅取协议事实），上游 WWWyyy452/GamesirBatteryTray 与 AJAY0406/Gamesir-Nova-2-Lite-Battery-Detection（MIT）交叉核对。充电帧 0xFF 不猜百分比。VXE 侧未实机验证。",
@@ -14243,7 +14751,7 @@ const COMMUNITY7_JSON: &str = r#"{
   },
   "mchose-glw-keyboard": {
     "schema_version": 1,
-    "label": "迈从 MCHOSE 3033 2.4G 键盘（GLW 功能配置）",
+    "label": "迈从 MCHOSE G87 / K87 / K99 键盘",
     "vendor": "迈从 MCHOSE",
     "keywords": "MCHOSE 迈从 GLW 3033 G75 V2 G87 V2 K87S K99 V3 键盘",
     "notes": "来源 vigil-watt mchose.md §2.4（G87 V2 真机 90/98/100% 与充电位三态）、HaloBattery protocols.md（K99 V3 真机 #458 与 M HUB 对照一致）、ferloom mchose_glw.rs、myfinder mchose_k99v3.py、BrimDeck ReferenceMchoseTests.cs 与 battery-hub #50：3837:3033 接收器不认 0x4D QHW（三条 65 字节通道全静默），电量走 M HUB 的 GLW/CZ 功能配置读。MI_01 的 0001:0000 65 字节集合（report ID 0x00）：请求 00 55 05 00 38 38 00 00 00 补零到 65B；回包 AA 05 00 <sum8> 38 00 00 00 + 56 字节数据，校验=byte[4..64] 累加和（含 report ID 前缀时 byte[5..65] 对 byte[4]），电量与充电同在数据[0x20]（原始偏移 41：bit7 充电、bit0-6 电量 1..100）。G75 V2 / G87 V2 / K99 V3 / K87S 共用此接收器且协议无型号回执，型号靠产品串或手选。VXE 侧未实机验证。HaloBattery 记录：休眠键盘被查询可能唤醒并向上报输入。",
@@ -14306,7 +14814,7 @@ const COMMUNITY7_JSON: &str = r#"{
   },
   "mchose-qhw-0900-keyboard": {
     "schema_version": 1,
-    "label": "迈从 MCHOSE G98 V3 / K87 V3 键盘",
+    "label": "迈从 MCHOSE G87 / G98 / K87 系列键盘",
     "vendor": "迈从 MCHOSE",
     "keywords": "MCHOSE G98 V3 K87 V3 0x0900 QHW 键盘",
     "notes": "来源 HaloBattery #618 / ferloom #273/#996 真机原帧：3837:1015 接收器的 FF80:0001 64 字节集合，只读 0x4D/0x0900 设备信息查询（禁止发送 AA55 握手，上游记录会让 1015 重枚举成 1017）。请求 4D 01 01 00 00 09 00 00 09 补零到 64B；回包 4D 01 01 LL 00 09 00 00 <payload> XOR，payload[0..1]=配对本体 VID 37 38 (0x3837 LE)、[2..3]=配对型号 PID LE（0x2023/0x2024=K87 V3，0x2025/0x2026=G98 V3），[10]=连接状态、[11]=充电 0/1、[12]=电量 1..100。VXE 侧未实机验证。",
@@ -14388,10 +14896,10 @@ const COMMUNITY8_JSON: &str = r#"
 {
   "compx-report8": {
     "schema_version": 1,
-    "label": "CompX 公版 2.4G 无线鼠标（多品牌）",
+    "label": "多品牌 2.4G 鼠标（红龙 / 迈从 等）",
     "vendor": "CompX 公版",
     "keywords": "CompX Pulsar Xlite LAMZU Thorn Zaopin GravaStar Redragon M916 AJAZZ Lofree HATOR DAREU Corsair Sabre VGN ATK Dark Project Attack Shark Pwnage ENDORFY Teevo ARDOR",
-    "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 Linux hid-pulsar（GPL-2.0+）、S1berla/vxe-r1-pro-max-battery（MIT）、HaloBattery（MIT）、OpenMouse。接口 FF02:0002 17B：请求 08 04…49（0x55 减字节和），回包 status[1]=4、电量[6]、[7] 非零=充电，[8..9] 毫伏大端。只发只读查询；共用接收器 3554:FA09/FB40 不在此条。VXE 侧未实机验证。 35BB:D3FA/D3FB/D3FC/D3FD 为 HECATE 鼠标（kysona.cpp IsHecateMouse，Kysona 17B 同帧）。",
+    "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 Linux hid-pulsar（GPL-2.0+）、S1berla/vxe-r1-pro-max-battery（MIT）、HaloBattery（MIT）、OpenMouse。接口 FF02:0002 17B：请求 08 04…49（0x55 减字节和），回包 status[1]=4、电量[6]、[7] 非零=充电，[8..9] 毫伏大端。只发只读查询；共用接收器 3554:FA09/FB40 不在此条。VXE 侧未实机验证。 35BB:D3FA/D3FB/D3FC/D3FD 为 HECATE 鼠标（kysona.cpp IsHecateMouse，Kysona 17B 同帧）。 myfinder 2.3.0 补 DAREU 匠盟扩展 260D:1135/1163/1238/1246/1258/1333（同 17B 帧）。",
     "known_ids": [
       {
         "vid": "3554",
@@ -15057,6 +15565,36 @@ const COMMUNITY8_JSON: &str = r#"
         "vid": "35BB",
         "pid": "D019",
         "wired_pid": "D018"
+      },
+      {
+        "vid": "260D",
+        "pid": "1135",
+        "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1163",
+        "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1238",
+        "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1246",
+        "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1258",
+        "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1333",
+        "wired_pid": ""
       }
     ],
     "match": {
@@ -15066,9 +15604,20 @@ const COMMUNITY8_JSON: &str = r#"
     },
     "request": {
       "transport": "write_read",
-      "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49"
+      "payload_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "read_matching": true
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 10,
       "status": {
         "offset": 1,
@@ -15816,7 +16365,7 @@ const COMMUNITY8_JSON: &str = r#"
   },
   "aula-sc580se": {
     "schema_version": 1,
-    "label": "狼蛛 AULA SC580SE 鼠标",
+    "label": "狼蛛 AULA SC580 / SC580X 鼠标",
     "vendor": "狼蛛 AULA",
     "keywords": "AULA 狼蛛 SC580SE SC580 鼠标",
     "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 AULA 官方驱动与用户实测（issue #1124）。FF00:0001 Feature 0C 33B：set 0C 01 20 00 01，回包 [8..12]=M057、[18] 电量、[19] 0 电池 / 1 充电 / 2 满电、[21] 非零在线。VXE 侧未实机验证。",
@@ -15904,7 +16453,7 @@ const COMMUNITY8_JSON: &str = r#"
   },
   "aula-x5": {
     "schema_version": 1,
-    "label": "狼蛛 AULA 昆仑 X5 鼠标",
+    "label": "狼蛛 AULA 多型号鼠标（X5 / M9 / GT 等）",
     "vendor": "狼蛛 AULA",
     "keywords": "AULA 狼蛛 38A6 L9 SC800 Max SC880 X5 L5 X6 X7 X9 V3 V5 V9 SC900 V2 GT330B GT340B M9 Pro GT310 G508 G298 SI-A01 SI-A05 SI-A15 鼠标",
     "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 AULA Web Hub 与用户实测（issue #194）。FFA8:0002：请求 0B 81，回包 [3]=0、[17] 充电、[18] 电量、[19] 满电。VXE 侧未实机验证。 扩充 BrimDeck Aula.cs AulaMice.Models（38A6 系列鼠标，线材+共享接收器）：接收器 28F9/28E9/2EE4/2F04/2F1A，型号线材见模型目录；共享接收器不凭 PID 唯一断言型号。",
@@ -16164,7 +16713,7 @@ const COMMUNITY8_JSON: &str = r#"
     "label": "渴创 Keychron Link-KM / JZ 接收器鼠标",
     "vendor": "渴创 Keychron",
     "keywords": "Keychron 渴创 Link-KM M6 8K JZ 京东京造 鼠标",
-    "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 HaloBattery（MIT）与 Keychron Launcher 抓包。FFC1:0001：请求 B3 06，回包 B4 06，[20] 低 7 位电量、bit7 充电。VXE 侧未实机验证。",
+    "notes": "来源 ferloom（GPL-3.0，仅取协议事实），上游 HaloBattery（MIT）与 Keychron Launcher 抓包。FFC1:0001：请求 B3 06，回包 B4 06，[20] 低 7 位电量、bit7 充电。VXE 侧未实机验证。 myfinder / OpenMouse da38edb5 补 3434:D060 Keychron M6（仅 Output 路径）。",
     "known_ids": [
       {
         "vid": "3434",
@@ -16219,6 +16768,11 @@ const COMMUNITY8_JSON: &str = r#"
       {
         "vid": "3434",
         "pid": "D05B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3434",
+        "pid": "D060",
         "wired_pid": ""
       }
     ],
@@ -17404,7 +17958,7 @@ const COMMUNITY10_JSON: &str = r#"{
     "label": "西伯利亚 XIBERIA K03S Wireless 7.1 耳机",
     "vendor": "西伯利亚 XIBERIA",
     "keywords": "XIBERIA 西伯利亚 K03S Wireless 7.1 耳机",
-    "notes": "来源 krisgfx9 / Wedgu（用户实机抓包，MIT）：36F9:C001，FF90:0001，输入/输出 64B，55 65 01；回包 55 65 LL SS…，状态 02 放电 / 00 且 LL>1 为外接充电（百分比冻结）/ 其他（含回显）拒绝；另行按产品串限定 XIBERIA K03S Wireless 7.1，排除同 PID 的 S21/K05S。VXE 侧未实机验证。",
+    "notes": "来源 krisgfx9 / Wedgu 与 myfinder xiberia_k03s_c001（#1226/#4269/#4124）：36F9:C001，FF90:0001，输入/输出 64B，55 65 01；回包 55 65 LL SS…，状态 02 放电 / 03 与 00 充电（保留电量）/ 04 满电 100 充电 / 1A 休眠；产品串白名单 XIBERIA K03S Wireless 7.1、K02S PRO、K05S、XIBERIA S21 Wireless 7.1。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "36F9",
@@ -17440,7 +17994,7 @@ const COMMUNITY10_JSON: &str = r#"{
       },
       "charging": {
         "offset": 3,
-        "nonzero": true
+        "when_charging_any": [0, 3, 4]
       }
     },
     "sampling": {
@@ -18237,7 +18791,7 @@ const COMMUNITY11_JSON: &str = r#"{
   },
   "areson-25a7": {
     "schema_version": 1,
-    "label": "Areson / Redragon 无线鼠标（25A7 17B GetPower）",
+    "label": "红龙 Redragon / Xtrfy / Fantech 鼠标",
     "vendor": "Areson / Redragon",
     "keywords": "Areson Redragon 红龙 M913 M915 Xtrfy M4 AQIRYS 25A7 鼠标",
     "notes": "来源 krisgfx9 docs/areson.md（Redragon 官方软件抓包实测 25A7:FA07）：iface 1 的 FF02:0002 Feature 17B 发 08 04 … 49（整帧和 0x55），同设备 FF01:0000 17B 输入回 09 04 00 .. .. 02 LL CC（LL 0..10 ×10%，CC 非零充电，整帧和 0x55）；FA99 另有百分比布局。FA7B/FA7C 口径不同，未纳入。VXE 侧未实机验证。",
@@ -18321,6 +18875,16 @@ const COMMUNITY11_JSON: &str = r#"{
       "in_len": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 17,
       "markers": [],
       "level": {
@@ -18346,7 +18910,7 @@ const COMMUNITY11_JSON: &str = r#"{
   },
   "compx-feature-17b": {
     "schema_version": 1,
-    "label": "iRocks / DAREU EM901X / Sharkoon 无线鼠标（CompX Feature 17B 变体）",
+    "label": "多品牌 2.4G 鼠标（VGN / 黑爵 / Fantech）",
     "vendor": "CompX 公版",
     "keywords": "iRocks M31R DAREU EM901X 达尔优 Sharkoon 旋刚 SGM50W 14A5 260D 鼠标",
     "notes": "来源 ferloom dareu_em901x / krisgfx9 dareu.cpp（官方驱动 GetPower 抓包 + 实机）：iface 1 FF02:0002 Feature 17B 发 08 04 … 49，FF01:0000 17B 输入回 09 04 00 .. .. .. LL CC，LL 为百分比（1..100），CC 非零充电；EM901X 口径要求 [0]=09 且 [2]=0，其它允许 08/09 且 [6]>=1、[7]<=1。iRocks M31R 14A5:C009、DAREU 260D:1074/1090、Sharkoon 260D:1125。VXE 侧未实机验证。",
@@ -18405,6 +18969,16 @@ const COMMUNITY11_JSON: &str = r#"{
       "in_len": null
     },
     "response": {
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 16,
+        "target": 16,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 85,
+        "zero_target": true
+      },
       "min_length": 17,
       "markers": [],
       "level": {
@@ -18539,7 +19113,7 @@ const COMMUNITY11_JSON: &str = r#"{
     "label": "WOB / PMO RDR 2.4G 键盘（Aurora 80 / P75 / Wave75 / PMO 80）",
     "vendor": "WOB / PMO",
     "keywords": "PMO Aurora 80 P75 Wave75 PMO 80 RDR 36B0 键盘 WOB",
-    "notes": "来源 wushuai0802 pmo_keyboard（PMOHub 网页驱动 RDR 协议 + #1288/#1289 实机 33B 抓包）：36B0:3002 共享接收器与 3004/302B/3009/3012 有线，FF60:0061，33B 或 65B，无编号 0；AA <cmd> <off16> <len> … [7]=55；START 10 → 3002 先查 DEVICEINFO 12（kb_type 101/102/103/151 或回显 AA BB 36 B0 + PID）→ BATTERY 30（[8] 1..100、[9] 0/1）→ 始终 STOP 11。VXE 侧未实机验证。 36B0:2003/2018（PMO Moon75 / MR HUB）同 FF60:0061 33/65B，0x10 只读/0x30 取 24B 电量（myfinder）。",
+    "notes": "来源 wushuai0802 pmo_keyboard（PMOHub 网页驱动 RDR 协议 + #1288/#1289 实机 33B 抓包）与 krisgfx9：36B0:3002 共享接收器与 3004/302B/3009/3012 有线，FF60:0061，33B 或 65B，无编号 0；AA <cmd> <off16> <len> … [7]=55；START 10（失败重试一次，失败补 STOP）→ 3002 先查 DEVICEINFO 12（kb_type 101/102/103/151 或回显 AA BB 36 B0 + PID）→ BATTERY 30（[8] 1..100、[9] 只校验 0/1，不能作为充电标志：#1330 实测无线未插线 [9]=0x01、krisgfx9 实测充电中 Wave75 [9]=0x00，充电状态保持未知）→ 始终 STOP 11。VXE 侧未实机验证。 36B0:2003/2018（PMO Moon75 / MR HUB）同 FF60:0061 33/65B，0x10 只读/0x30 取 24B 电量（myfinder）。",
     "known_ids": [
       {
         "vid": "36B0",
@@ -18615,7 +19189,7 @@ const COMMUNITY11_JSON: &str = r#"{
   },
   "turtle-beach-stealth700": {
     "schema_version": 1,
-    "label": "乌龟海岸 Turtle Beach Stealth 700 Gen 3 耳机",
+    "label": "乌龟海岸 Turtle Beach Stealth 700 系列耳机",
     "vendor": "乌龟海岸 Turtle Beach",
     "keywords": "Turtle Beach 乌龟海岸 Stealth 700 Gen 3 700X 700PC 10F5 耳机",
     "notes": "来源 krisgfx9 turtlebeach.cpp（HaloBattery providers/turtlebeach.py + PaulRichez 逆向）：10F5:2251/2262 发射器、2253 有线，iface 3 FF13:0001 输出 62B 报告 06，输入报告 07 取 GetInputReport；RACE 05 5A 02 00 42 99 启用 CoAP，再 05 5A 0A 00 02 99 40 01 00 01 B3 GSI，拼接 payload 解析 JSON \"GSI\" 的 \"240\" 百分比。无充电字段。VXE 侧未实机验证。 2267（700X）/226B（700P）为同协议设备请求补充。",
@@ -18969,7 +19543,7 @@ const COMMUNITY11_JSON: &str = r#"{
   },
   "sinowealth-258a-002f": {
     "schema_version": 1,
-    "label": "红龙 Redragon 无线鼠标（Sinowealth 258A:002F 接收器）",
+    "label": "红龙 Redragon / HATOR 无线鼠标",
     "vendor": "Areson / Redragon",
     "keywords": "Redragon 红龙 M602-KS M690 PRO M910-KS M811 258A:002F Sinowealth 鼠标",
     "notes": "来源 ferloom sinowealth（BatteryTray / OpenMouse M690 Pro 笔记 / krisgfx9 sinowealth_receiver）：258A:002F iface 1 FF00:0001，8B Feature 报告 05；05 80 查链路（[2]==1 已连接，否则休眠），05 90 → 05 90 11 LL 电量 0..100；无充电位。VXE 侧未实机验证。",
@@ -19220,11 +19794,16 @@ const COMMUNITY11_JSON: &str = r#"{
     "label": "SKN 青龙 4.0 / 青龙 Ultra-Link 8K 键盘",
     "vendor": "SKN",
     "keywords": "SKN 青龙 Qinglong 4.0 Ultra-Link 8K 362D:D028 键盘",
-    "notes": "来源 wushuai keychron（#2833 用户实机验证）+ hurttttr：362D:D028，FFC1:0001 64B，Output B3 06 → 回包 B4 06，[20] 低 7 位 1..100 电量、bit7 充电；krisgfx9 另列 SONiX FF60:0061 20 01 33B（未实机，无充电），本 profile 取有实机证据的 FFC1 分支。VXE 侧未实机验证。 解析同时支持 B4 06 电量帧与 B6 E2 状态帧（[3]链路/[4]充电/[5]电量）；门控 64/64B。",
+    "notes": "来源 wushuai keychron（#2833 用户实机验证）+ hurttttr：362D:D028，FFC1:0001 64B，Output B3 06 → 回包 B4 06，[20] 低 7 位 1..100 电量、bit7 充电；krisgfx9 另列 SONiX FF60:0061 20 01 33B（未实机，无充电），本 profile 取有实机证据的 FFC1 分支。VXE 侧未实机验证。 解析同时支持 B4 06 电量帧与 B6 E2 状态帧（[3]链路/[4]充电/[5]电量）；门控 64/64B。 myfinder 2.3.0 补 362D:FF09 RIDLAG Owl X 8K（同 FFC1 B3 06 / B6 E2 帧）。",
     "known_ids": [
       {
         "vid": "362D",
         "pid": "D028",
+        "wired_pid": ""
+      },
+      {
+        "vid": "362D",
+        "pid": "FF09",
         "wired_pid": ""
       }
     ],
@@ -19641,6 +20220,64 @@ const COMMUNITY11_JSON: &str = r#"{
       "total_timeout_s": 4.5,
       "pick": "last"
     }
+  },
+  "mchose-g7-max": {
+    "schema_version": 1,
+    "label": "迈从 MCHOSE G7 Max 鼠标",
+    "vendor": "迈从 MCHOSE",
+    "keywords": "MCHOSE 迈从 G7 Max 鼠标 41E4 1001 1003 1204",
+    "notes": "来源 myfinder（BrimDeck MchoseG7Max.cs）：41E4:1001/1003/1204，FF00:0001 Feature Report 0x03 64B；请求 03 22 50 00 02 4F 81 + 零（[1]=sum[2..] 0x22），等 100ms GetFeature 03；回包 03 50 00 0B 02/00 01 <byte6>，[6]&0x7F 电量 1..100、bit7 充电、0 休眠；与 eweadn-s9pro 的 seq=0（03 20）不同。VXE 侧未实机验证。",
+    "known_ids": [
+      {"vid": "41E4", "pid": "1001", "wired_pid": ""},
+      {"vid": "41E4", "pid": "1003", "wired_pid": ""},
+      {"vid": "41E4", "pid": "1204", "wired_pid": ""}
+    ],
+    "match": {"usage_page": "0xFF00", "usage": "0x0001", "require_pid_hit": false},
+    "request": {
+      "transport": "feature_write_read",
+      "payload_hex": "03 22 50 00 02 4F 81",
+      "out_len": 64,
+      "in_len": 64,
+      "report_id": 3
+    },
+    "response": {
+      "min_length": 7,
+      "markers": [[0, 3], [1, 80], [2, 0], [3, 11], [5, 1]],
+      "any_markers": [[[4, 2]], [[4, 0]]],
+      "level": {"offset": 6, "encoding": "u8", "min": 1, "max": 100, "scale": 1, "add": 0, "mask": 127},
+      "charging": {"offset": 6, "nonzero": true, "mask": 128}
+    },
+    "sampling": {"attempts": 3, "stable_count": 2, "request_timeout_ms": 1200, "total_timeout_s": 4.5, "pick": "mode_nonzero"}
+  },
+  "yjx-mouse-f0": {
+    "schema_version": 1,
+    "label": "YJX Protocol C 鼠标（Report 0xF0）",
+    "vendor": "YJX / AJAZZ",
+    "keywords": "YJX AJAZZ AJ139 Protocol C 鼠标 A8A4 A8A5 A8A7 A8A9",
+    "notes": "来源 BrimDeck AjazzDevices.cs 与 myfinder（#4109/#4018/#4060）：FF01:0010 Report 0xF0 双向 64B；Output F0 30 01 + 零；回包 F0 30 target [2]（0/1 有效，0x02 为键盘拒绝）、[8] 电量 1..100、[9] 充电 0/1（&0xFE 必须为 0）；拒绝回显。A8A4:2255/A8A7/A8A9 2213/2214/2218/2222/2224 直接命中；A8A5:2255 需非 EWEADN/非 MCHOSE G7/非 ML MX301_2.4G 且描述符为 64B。VXE 侧未实机验证。",
+    "known_ids": [
+      {"vid": "A8A4", "pid": "2255", "wired_pid": ""},
+      {"vid": "A8A5", "pid": "2255", "wired_pid": ""},
+      {"vid": "A8A7", "pid": "2213", "wired_pid": ""},
+      {"vid": "A8A7", "pid": "2214", "wired_pid": ""},
+      {"vid": "A8A7", "pid": "2218", "wired_pid": ""},
+      {"vid": "A8A7", "pid": "2222", "wired_pid": ""},
+      {"vid": "A8A7", "pid": "2224", "wired_pid": ""},
+      {"vid": "A8A9", "pid": "2213", "wired_pid": ""},
+      {"vid": "A8A9", "pid": "2214", "wired_pid": ""},
+      {"vid": "A8A9", "pid": "2218", "wired_pid": ""},
+      {"vid": "A8A9", "pid": "2222", "wired_pid": ""},
+      {"vid": "A8A9", "pid": "2224", "wired_pid": ""}
+    ],
+    "match": {"usage_page": "0xFF01", "usage": "0x0010", "require_pid_hit": false},
+    "request": {"transport": "write_read", "payload_hex": "F0 30 01", "out_len": 64, "in_len": 64, "read_matching": true},
+    "response": {
+      "min_length": 10,
+      "markers": [[0, 240], [1, 48]],
+      "level": {"offset": 8, "encoding": "u8", "min": 1, "max": 100, "scale": 1, "add": 0},
+      "charging": {"offset": 9, "when_charging": 1}
+    },
+    "sampling": {"attempts": 3, "stable_count": 2, "request_timeout_ms": 1200, "total_timeout_s": 4.5, "pick": "mode_nonzero"}
   }
 }"#;
 
@@ -20066,7 +20703,7 @@ const COMMUNITY12_JSON: &str = r#"{
   },
   "havit-dexp-ff0f": {
     "schema_version": 1,
-    "label": "Havit Houyi M4 Pro X / DEXP GS Flare 鼠标",
+    "label": "Havit / DEXP / 英菲克 Inphic 鼠标",
     "vendor": "Havit / DEXP",
     "keywords": "Havit Houyi M4 Pro X DEXP GS Flare 32C2 0027 鼠标",
     "notes": "来源 ferloom havit_houyi（Houyi 驱动，M4 Pro X 实测）与 krisgfx9 dexp（32C2:0027 同帧）：FF0F:0001 16B 输出 report 0E（0E 20 00…）→ 32B 输入 0E 20 … [8] bit7 充电/低7位电量，[9] bit7 在线。仅只读。VXE 侧未实机验证。",
@@ -20402,8 +21039,8 @@ const COMMUNITY12_JSON: &str = r#"{
     "schema_version": 1,
     "label": "HyperX Cloud II Wireless（Kingston 版）耳机",
     "vendor": "极度未知 HyperX",
-    "keywords": "HyperX Cloud II Wireless 0951 1718 Cloud Flight S 16EA 16EB 耳机",
-    "notes": "来源 ferloom hyperx_cloud2（HeadsetControl hyperx_cloud_2_wireless_kingston.hpp；Flight S 按 C++ BatteryHub）：0951:1718 Cloud II Wireless 与 16EA/16EB Cloud Flight S，62B 输出 06 00 02 … BB cmd（02 电量 / 03 充电）；输入 0B … BB cmd，电量 [7]、充电 [4]==1。仅只读。VXE 侧未实机验证。",
+    "keywords": "HyperX Cloud II Wireless 0951 1718 Cloud Flight S 16EA 16EB 0B92 耳机",
+    "notes": "来源 ferloom hyperx_cloud2（HeadsetControl hyperx_cloud_2_wireless_kingston.hpp；Flight S 按 C++ BatteryHub）与 battery-hub 2.1.4 table.js（0951:0B92 仅出现在 HyperHeadset 列表，上游未实机确认）：0951:1718 Cloud II Wireless 与 16EA/16EB/0B92 Cloud Flight S，62B 输出 06 00 02 … BB cmd（02 电量 / 03 充电）；输入 0B … BB cmd，电量 [7]、充电 [4]==1。仅只读。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "0951",
@@ -20418,6 +21055,11 @@ const COMMUNITY12_JSON: &str = r#"{
       {
         "vid": "0951",
         "pid": "16EB",
+        "wired_pid": ""
+      },
+      {
+        "vid": "0951",
+        "pid": "0B92",
         "wired_pid": ""
       }
     ],
@@ -20685,8 +21327,8 @@ const COMMUNITY12_JSON: &str = r#"{
     "schema_version": 1,
     "label": "AJAZZ AJ159P / Red Square Airox SE 鼠标（249A:5C2F）",
     "vendor": "AJAZZ / Red Square",
-    "keywords": "AJAZZ AJ159P AJ179 Red Square Airox SE Meetion 249A 5C2F 鼠标",
-    "notes": "来源 ferloom ajazz_aj179（HaloBattery 抓包 / BatteryTray，Airox SE 实测）：249A:5C2F interface 2，33B 无编号报告请求 00 10 …；回包 10 00/02 … 状态 0 ok/2 away，[12] 1 充电 2 满，[13] 电量 0..100，[14] linked，[31] sum([4..31]) 校验；型号串 G300 为 Red Square Airox SE。仅只读。VXE 侧未实机验证。",
+    "keywords": "AJAZZ AJ159P AJ179 AJ179 V2 Red Square Airox SE Meetion 249A 5C2F 248A 5C2E 5D2E 5E2E 鼠标",
+    "notes": "来源 ferloom ajazz_aj179（HaloBattery 抓包 / BatteryTray，Airox SE 实测）与 battery-hub 2.1.4 table.js（249A:5C2F AJAZZ AJ179 V2 实测 #105/#112/#351；有线 248A:5C2E/5D2E/5E2E 来自 AJAZZ config.xml 与 PR #353，有线未实机确认）：249A:5C2F interface 2，33B 无编号报告请求 00 10 …；回包 10 00/02 … 状态 0 ok/2 away，[12] 1 充电 2 满，[13] 电量 0..100，[14] linked，[31] sum([4..31]) 校验；型号串 G300 为 Red Square Airox SE。仅只读。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "249A",
@@ -20696,6 +21338,16 @@ const COMMUNITY12_JSON: &str = r#"{
       {
         "vid": "248A",
         "pid": "5C2E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "248A",
+        "pid": "5D2E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "248A",
+        "pid": "5E2E",
         "wired_pid": ""
       }
     ],
@@ -21376,7 +22028,7 @@ const COMMUNITY12_JSON: &str = r#"{
     "label": "Ninjutso Ten / Ten Air / Sora V3 鼠标",
     "vendor": "Ninjutso",
     "keywords": "Ninjutso Ten Ten Air Sora V3 093A E010 E020 EB01 EB02 鼠标",
-    "notes": "来源 ferloom ninjutso / krisgfx9 ninjutso.cpp：093A:EB01 接收器 / E020 有线 Ninjutso Ten、EB02 接收器 / E010 有线 Sora V3，FF01:0001 Feature 16B report 06；请求 06 cmd 00 00 01；Ten 先查 13 在线==1，再 12 电量（≤100）、11 充电（≠0）；Sora V3 电量须 1..100。仅只读。VXE 侧未实机验证。",
+    "notes": "来源 ferloom ninjutso / krisgfx9 ninjutso.cpp 与 myfinder：093A:EB01/E020 Ninjutso Ten、EA01 Ten Air、EB03/E021 Ten Air Pro，EB02 接收器 / E010 有线 Sora V3，FF01:0001 Feature 16B report 06；请求 06 cmd 00 00 01；除 E010 外先查 13 在线==1，再 12 电量、11 充电（≠0）；EB02 需产品串精确 Ninjutso Sora V3，Sora V3 电量 1..100。仅只读。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "093A",
@@ -21401,6 +22053,16 @@ const COMMUNITY12_JSON: &str = r#"{
       {
         "vid": "093A",
         "pid": "EA01",
+        "wired_pid": ""
+      },
+      {
+        "vid": "093A",
+        "pid": "EB03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "093A",
+        "pid": "E021",
         "wired_pid": ""
       }
     ],
@@ -21507,7 +22169,7 @@ const COMMUNITY12_JSON: &str = r#"{
   },
   "pulsar-fusion2": {
     "schema_version": 1,
-    "label": "Pulsar X2 V3 / Feinmann FO1 / 8K 接收器鼠标（Sonix Fusion2）",
+    "label": "派世 Pulsar XS-1 / X2A v3 鼠标",
     "vendor": "派世 Pulsar",
     "keywords": "Pulsar 派世 X2 V3 eS Feinmann FO1 8K 1K 3402 3406 5402 5403 5404 鼠标",
     "notes": "来源 ferloom pulsar / krisgfx9 pulsar.cpp / battery-hub table.js：3710:3402 X2 V3 有线、3406 X2 V3 eS 有线、5402 1K、5403 8K、5404 Feinmann FO1 8K，FFFF:0001 Feature 65B report 0；请求 00 08 81 01 … 含 [63..65] 和；回包 [1] 状态（01 应答 / 02 待定 / 05 未连接）、[2..5]=08 81 01、[7] 电量 ≤100（FF 无读数），有线恒充电、接收器 0 视为未连接。仅只读。VXE 侧未实机验证。",
@@ -21776,7 +22438,7 @@ const COMMUNITY12_JSON: &str = r#"{
   },
   "gamesir-sapjoy": {
     "schema_version": 1,
-    "label": "GameSir NovaPro / Super Nova / Tarantula Pro 手柄",
+    "label": "盖世小鸡 GameSir NovaPro / Super Nova 手柄",
     "vendor": "盖世小鸡 GameSir",
     "keywords": "GameSir 盖世小鸡 NovaPro Super Nova Tarantula Pro 3537 100E 103E 1050 手柄",
     "notes": "来源 ferloom/krisgfx9 gamesir_sapjoy 与 battery-hub table.js（GameSir 客户端；NovaPro 实机）：3537:100E NovaPro 有线、103E Super Nova/Tarantula Pro 接收器、1050 Tarantula Pro 接收器，FFA0 32B→64B；请求 07 03 0A 01，回包 06 len 0A 01 … [13] 电量 0..100，FF=充电中；电量 0 视为离线。仅只读。VXE 侧未实机验证。",
@@ -22328,7 +22990,7 @@ const COMMUNITY12_JSON: &str = r#"{
   },
   "rawm-mouse": {
     "schema_version": 1,
-    "label": "RAWM HS 接收器鼠标",
+    "label": "RAWM SA / ES 系列鼠标",
     "vendor": "RAWM",
     "keywords": "RAWM HS Receiver 1915 2346 232A 232B 2335 2336 233B 233C 2347 234B 鼠标",
     "notes": "来源 ferloom rawm（BatteryHub rawm.cpp / RAWM HUB 设备表；1915:2346 实测）：1915:2346 及同系列 232A/232B/2335/2336/233B/233C/2347/234B 接收器，FF00:0001 65B 无编号；输出 0 先写 info（C0 8D 01 0D 03 00 + Unix 时间 LE32）与 status（87 06 07 42…），读取 1500ms；收集 C0 8L 载荷为流，解析 JSON battery/chr 或事件 FF FF FF FF 0B 05 17 LL CC。仅只读。VXE 侧未实机验证。",
@@ -22828,7 +23490,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "aula-hfd-2g4-keyboard": {
     "schema_version": 1,
-    "label": "狼蛛 AULA / 狼途 LANGTU 2.4G 键盘（0C45:FEFC）",
+    "label": "狼蛛 AULA / 狼途 LANGTU / 黑爵 键盘",
     "keywords": "AULA 狼蛛 LANGTU 狼途 F87 Pro V2 C MINI60HE MAX NOVA98 T87 Ultra 键盘",
     "vendor": "狼蛛 AULA",
     "notes": "来源 wushuai0802 myfinder（aula_f87v2c.py，AGPL-3.0，仅取协议事实）与 battery-hub table.js（MIT）：0C45:FEFC 接收器 FF80:0001 33B 无编号；请求 00 AA 10 18 00 → 回包 55 10 18 00 …，电量 [25]（1..100，0 视为休眠）；AULA 身份 38A6:2712/2738/2747（回复 [12..16]）或 Mode C（狼途 T87 Ultra / AULA MINI60HE MAX / NOVA98）。battery-hub 2.1.4：回包 [26] 充电态 1 或 2 均算充电（原仅认 1）；电量 [25]（1..100，0 视为休眠）。VXE 侧未实机验证。",
@@ -22894,7 +23556,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "gamebooster-gb": {
     "schema_version": 1,
-    "label": "GAMEBOOSTER / 同帧 2.4G 鼠标（Feature 06 报告）",
+    "label": "SXS W908 / W909 2.4G 鼠标",
     "keywords": "GAMEBOOSTER GB-WM18W 36A4 B6A4 B832 FURYCUBE G11 AULA SC580 EVO Fantech KANATA EWEADN G2 SE SXS 鼠标",
     "vendor": "GAMEBOOSTER",
     "notes": "来源 krisgfx9 gamebooster.cpp：36A4:4000/4001、B6A4:4000/4001、B6A4:40C1/40A1/4091/4101/4100、36A4:4080/4081、B832:0010/0011（FURYCUBE G11 选择字节 0x10）；FF01:0001 41B Feature 06：SET [06 00 sel 81 seq 00 00 00 03 00 …] 约 80/310ms 后 GET，回包 [0]=06 [3]=81 [4]=seq [8]!=0；电量 r[10] 低 7 位、bit7 充电；r[9]=连接位。只读。VXE 侧未实机验证。 B6A4:40C1/4101 与既有 langtu-m8led 同帧（Feature 06），保留在 langtu-m8led 条目不重复收录。",
@@ -23068,7 +23730,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "akko-hfd-receiver": {
     "schema_version": 1,
-    "label": "艾酷 Akko / 御斧 ROYALAXE 2.4G 无线键盘接收器（25A7:2420）",
+    "label": "艾酷 Akko / 御斧 ROYALAXE 键盘",
     "keywords": "Akko 艾酷 御斧 ROYALAXE R87 R100 Y98 2.4G 接收器 25A7 2420 键盘",
     "vendor": "艾酷 Akko",
     "notes": "来源 krisgfx9 akko_keyboard.cpp / docs/akko_keyboard_receiver.md：25A7:2420，接口 0 键盘集合 0001:0006 无编号 65B Feature：先 0x83 状态查询（SET [83 00×6 7C …]，GET 回 [00 LL CH 01 00 01]），失败回退 FD（回 AA 55）→ FB（回 01 LL 0x 01）；电量 [1] 1..100，0x83 有充电位；只读。VXE 侧未实机验证。",
@@ -23554,7 +24216,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "io-graphite-2-pro": {
     "schema_version": 1,
-    "label": "IO by Red Square Graphite 2 Pro Wireless 耳机",
+    "label": "IO by Red Square / 狼蛛 AULA 耳机",
     "keywords": "IO by Red Square Graphite 2 Pro Wireless 4C4A 4155 耳机",
     "vendor": "IO by Red Square",
     "notes": "来源 krisgfx9 graphite.cpp（JieLi 4C4A:4155 接收器，FF22:0001 64B Feature 邮箱，bcdDevice 0x0012）：AA 01 握手 → AA 03 <len> <addr> 读 MCU RAM 0x0100A078：充电状态 +0x142、电压 +0x160 mV、固件缓存百分比 +0x1D5（不可用时按电压查表）；需先确认模块指针 *0x0100F9F8==0x0100F9C0，避免误认同 PID 的 G435 JieLi。只读。VXE 侧未实机验证。",
@@ -23847,7 +24509,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "corsair-slipstream-v2": {
     "schema_version": 1,
-    "label": "海盗船 Corsair Slipstream v2 无线接收器",
+    "label": "海盗船 Corsair 无线键盘 / 鼠标",
     "keywords": "Corsair 海盗船 Slipstream v2 2B1B 2B42 2B43 VANGUARD 96 99 AIR NIGHTSWORD V2 2B0F 2B21 2B1C SABRE v3 PRO 键盘 鼠标",
     "vendor": "海盗船 Corsair",
     "notes": "来源 HaloBattery CorsairProvider.Protocol.cs/Bragi.cs（#729，OpenLinkHub slipstreamV2，仅取协议事实）与 battery-hub 2.1.4（table.js）：1B1C:2B1B 通用 v2 接收器（端点 1）与 2B0F VANGUARD 96 / 2B21 VANGUARD 99 AIR / 2B1C NIGHTSWORD V2（端点 0，有线）、2B42 SABRE v3 PRO 接收器（端点 1，513B 请求）、2B43 SABRE v3 PRO 有线（端点 0，65B），FF42:0001；帧 00 endpoint 01 01 02 prop …，回包 endpoint .. 01 02 status data…；prop 0F 电量（十分之一%，u16，10..1000）、prop 10 充电（1 充 / 2·3 否）、prop 12 产品 PID。只读。VXE 侧未实机验证。",
@@ -24046,7 +24708,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "ichip-keyboard": {
     "schema_version": 1,
-    "label": "I-CHIP 2.4G 键盘接收器（Yunzii B87 等）",
+    "label": "MageGee / Yunzii 2.4G 键盘",
     "keywords": "I-CHIP Yunzii B87 MageGee 056D C077 键盘",
     "vendor": "I-CHIP",
     "notes": "来源 krisgfx9 ichip_keyboard.cpp / jordan-lee-code/yunzii-applet battery_reader.py：056D:C077，iface1 FF00:0001 64B，只读 0A 05；回包 [0]=0A [1]=05、[14] 电量 1..100。接收器缓存上次电量。VXE 侧未实机验证。",
@@ -24172,7 +24834,7 @@ const COMMUNITY13_JSON: &str = r#"{
   },
   "sonix-keyboard-65b": {
     "schema_version": 1,
-    "label": "SONiX 方案 65B 报告键盘（WEIKAV NUT75 / AULA F87S 等）",
+    "label": "多品牌 2.4G 键盘（狼蛛 / WEIKAV 等）",
     "keywords": "SONiX WEIKAV NUT75 NUT87 NUT21 NUT108 VEGA108 AULA F87S 0C45 FEF9 FEFA 键盘",
     "vendor": "SONiX 方案",
     "notes": "来源 krisgfx9 sonix.cpp Is65Byte：0C45:FEF9（AULA F87S / WEIKAV NUT75 / NUT87 / VEGA108）、0C45:FEFA（WEIKAV NUT21 / GS3108T），FF60:0061 65B 报告，载荷同 33B SONiX 帧 00 20 01 … 21；回包 [1]=0x20 状态、[4] 电量 1..100。VXE 侧未实机验证。",
@@ -24567,7 +25229,7 @@ const COMMUNITY13_JSON: &str = r#"{
     "label": "Glorious Model I 2 / O 2 / D 2 Wireless 鼠标（被动 06 FB）",
     "keywords": "Glorious Model I 2 Model O 2 Model D 2 Wireless 鼠标 被动",
     "vendor": "奥丁（俗称）Glorious",
-    "notes": "来源 krisgfx9 glorious_model_i2.cpp / HaloBattery：093A:821D Model I 2、822D/822A Model O 2、824D Model D 2、826D Model O 2 Mini Wireless；FF00:FF00 interface 1 被动 input report 6：06 FB <percent> <toggle>；byte3 不是充电位，仅取 [2] 电量。只读。VXE 侧未实机验证。",
+    "notes": "来源 krisgfx9 glorious_model_i2.cpp / HaloBattery #883：093A:821D Model I 2、822D/822A Model O 2、824D Model D 2、826D Model O 2 Mini Wireless；FF00:FF00 interface 1 被动 input report 6：06 FB <percent> <toggle>；byte3 不是充电位，仅取 [2] 电量。线缆 093A:821A 仅做在位检测：在位显示充电 + 上次电量；拔线直到新 06 FB 帧前显示未知，390s 无新帧隐藏；墙充 PC 不可见 821A 时按无线（90s 新鲜、390s 隐藏）。只读。VXE 侧未实机验证。",
     "known_ids": [
       {
         "vid": "093A",
@@ -24604,6 +25266,10 @@ const COMMUNITY13_JSON: &str = r#"{
     "request": {
       "transport": "passive",
       "in_len": 8
+    },
+    "passive": {
+      "stale_after_s": 90,
+      "initial_wait_ms": 1500
     },
     "response": {
       "min_length": 3,
@@ -27025,7 +27691,7 @@ const COMMUNITY14_JSON: &str = r#"{
   },
   "beitong-kp40a": {
     "schema_version": 1,
-    "label": "北通 BETOP KP40 / KP40D 手柄（KP40A 编码批次）",
+    "label": "北通 BETOP KP40A / KP40B 手柄",
     "vendor": "北通 BETOP",
     "keywords": "北通 BETOP 鲲鹏 40 KP40D KP40 KP40A KP40B 手柄 20BC",
     "notes": "来源 s0ng1v/Octans c4a451b（GPL-3.0，仅取协议事实；上游 🧪 协议已内置待真机复测）：iControl kp40b* 批次（20BC:5146/5145、5155/5154、515E/515D、516A/5169），00FF:0003 64B Output 02 AD + 62×08（SetHidWriteEnc，高半字节查表反编码 + bit3 翻转）；回包 02 AD 后 [2] 编码电量、[4] 编码充电（1 充电），非法值拒绝。VXE 侧未实机验证。",
@@ -27220,6 +27886,1054 @@ const COMMUNITY14_JSON: &str = r#"{
       "attempts": 2,
       "stable_count": 1,
       "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "mchose-qhw-wired": {
+    "schema_version": 1,
+    "label": "迈从 MCHOSE G98 V3 / K87 V3 有线键盘（QHW 0x4D）",
+    "vendor": "迈从 MCHOSE",
+    "keywords": "MCHOSE G98 V3 K87 V3 有线 QHW FF80 2025 2023 键盘",
+    "notes": "来源 BrimDeck AjazzDevices.cs（L3866-3950，Apache-2.0）与 myfinder #4230（AGPL-3.0，仅取协议事实）：3837:2025 G98 V3 有线 / 3837:2023 K87 V3 有线，FF80:0001 Report 0x4D 双向 64B；请求 4D 01 03 00 04 09 00 01 0F 补零到 64B，回包 4D 01 03 02 04 09 00 01 <state@8: 0 电池 / 1 充电 / 2 满> <level@9: 0..100>；拒绝请求回显。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "3837",
+        "pid": "2025",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3837",
+        "pid": "2023",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF80",
+      "usage": "0x0001",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "4D 01 03 00 04 09 00 01 0F",
+      "out_len": 64,
+      "in_len": 64,
+      "report_id": null,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 10,
+      "markers": [
+        [
+          0,
+          77
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          2
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          5,
+          9
+        ],
+        [
+          6,
+          0
+        ],
+        [
+          7,
+          1
+        ]
+      ],
+      "status": {
+        "offset": 8,
+        "ok_values": [
+          0,
+          1,
+          2
+        ]
+      },
+      "level": {
+        "offset": 9,
+        "encoding": "u8",
+        "min": 0,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 8,
+        "when_charging_any": [
+          1,
+          2
+        ]
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "aula-v9pro-plus": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA V9 Pro+ 2.4G 鼠标",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 V9 Pro+ 鼠标 320F 22BA",
+    "notes": "来源 myfinder 2.3.0 V9Pro+（C 级，贡献者实机三态 27 次采样 80→82→82 与 [9] 0/1/0）及 vigil-watt aula.md §5：仅 320F:22BA，FF1C:0092 64B，要求产品串 AULA-V9Pro+、接口 1、输入输出均单一报告 04/64B；请求 04 00 00 1A 00 补零；接收器不回显参数字节，电量 [8] 1..100、充电 [9] 0/1。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "320F",
+        "pid": "22BA",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF1C",
+      "usage": "0x0092",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "04 00 00 1A 00",
+      "out_len": 64,
+      "in_len": 64,
+      "report_id": null,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 10,
+      "markers": [
+        [
+          0,
+          4
+        ]
+      ],
+      "level": {
+        "offset": 8,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 9,
+        "nonzero": true
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "sonix-f99-max": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA F99 MAX 键盘",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 F99 MAX 键盘 05AC 024F",
+    "notes": "来源 myfinder 2.3.0 F99 MAX（C 级，AULA HUB 双页 GET_DEVICE_INFO）与 krisgfx9 sonix.cpp（GPL-3.0，仅取协议事实）：仅 05AC:024F、MI_03 FF60:0061、精确产品串 F99 MAX Dongle、33B；查询 00 AA 10 18 00 补零 33B，回包 55 10 18 00 …，电量 [25] 1..100、充电 [26] 1/2（仅 2.4G）。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF60",
+      "usage": "0x0061",
+      "interface": 3,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 AA 10 18 00",
+      "out_len": 33,
+      "in_len": 33,
+      "report_id": null,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 27,
+      "markers": [
+        [
+          0,
+          85
+        ],
+        [
+          1,
+          16
+        ],
+        [
+          2,
+          24
+        ],
+        [
+          3,
+          0
+        ]
+      ],
+      "level": {
+        "offset": 25,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 26,
+        "when_charging_any": [
+          1,
+          2
+        ]
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 1,
+      "request_timeout_ms": 750,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "sonix-f87-prov2d": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA F87 Pro V2D 键盘",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 F87 Pro V2D F87ProV2D 键盘 0C45 FEFE",
+    "notes": "来源 myfinder 2.3.0 F87ProV2（C 级；参考 BakulBd/OpenKey，MIT）：仅 0C45:FEFE、MI_03 FF60:0061、精确产品串 AULA F87ProV2D Dongle、33B；单发 AA 10 18 00 补零 33B，回包 55 10 18 00 …，电量 [25] 1..100，充电未知；不探 0xA0、不重试。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "FEFE",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF60",
+      "usage": "0x0061",
+      "interface": 3,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 AA 10 18 00",
+      "out_len": 33,
+      "in_len": 33,
+      "report_id": null,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 27,
+      "markers": [
+        [
+          0,
+          85
+        ],
+        [
+          1,
+          16
+        ],
+        [
+          2,
+          24
+        ],
+        [
+          3,
+          0
+        ]
+      ],
+      "level": {
+        "offset": 25,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 750,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "rongyuan-5026": {
+    "schema_version": 1,
+    "label": "Veekos Shine 60 / 容源 Rongyuan 2.4G 键盘（3151:5026）",
+    "vendor": "容源 Rongyuan",
+    "keywords": "Veekos Shine 60 Rongyuan 容源 2.4G 键盘 3151 5026",
+    "notes": "来源 myfinder 2.3.0 veekos_shine60 / #4236（AGPL-3.0，仅取协议事实）：3151:5026，MI_02 FFFF:0002 Feature 65B 只读状态页（Feature 读，零写入）；Shine 60 精确产品串布局 [report_id,0,level,100]；通用容源键盘槽 [7]∈{1,3} → 电量[2]（休眠[4] 拒绝）、鼠标槽 [7]==2 → 电量[3]（休眠[5] 拒绝）。充电未知。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5026",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFFFF",
+      "usage": "0x0002",
+      "interface": 2,
+      "feature_len": 65,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "feature_read",
+      "payload_hex": "00",
+      "out_len": null,
+      "in_len": 65,
+      "report_id": 0
+    },
+    "response": {
+      "min_length": 4,
+      "markers": [],
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 1,
+      "request_timeout_ms": 1000,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "rongyuan-ext": {
+    "schema_version": 1,
+    "label": "容源 Rongyuan 2.4G 接收器（扩展 PID / F7 状态页）",
+    "vendor": "容源 Rongyuan",
+    "keywords": "Rongyuan 容源 2.4G 接收器 扩展 PID F7 键盘 鼠标",
+    "notes": "来源 myfinder 2.3.0 rongyuan（AGPL-3.0，仅取协议事实；C 级待实机验证）：68 个新增 VID:PID，FFFF:0002 interface 2 Feature 65B，00 F7 查询；回包 [0]=0、[1]&0xFE=0、[9]&0x01=0；键盘槽 [7]∈{1,3} 电量[2]（休眠[4]==1 拒绝）、鼠标槽 [7]==2 电量[3]（休眠[5]==1 拒绝）；不推断充电。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "4007",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "5029",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "502D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "5045",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "504E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "5050",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "5052",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "505A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "3151",
+        "pid": "5072",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E0",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E1",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E2",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E6",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E7",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3E8",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3F5",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3F6",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3F7",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3FB",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3FC",
+        "wired_pid": ""
+      },
+      {
+        "vid": "342D",
+        "pid": "E3FD",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A205",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A217",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A220",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A223",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A226",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A229",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A234",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A237",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A251",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A263",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A268",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A311",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A314",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A319",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A355",
+        "wired_pid": ""
+      },
+      {
+        "vid": "374A",
+        "pid": "A364",
+        "wired_pid": ""
+      },
+      {
+        "vid": "38EE",
+        "pid": "0000",
+        "wired_pid": ""
+      },
+      {
+        "vid": "38EE",
+        "pid": "0002",
+        "wired_pid": ""
+      },
+      {
+        "vid": "38EE",
+        "pid": "0004",
+        "wired_pid": ""
+      },
+      {
+        "vid": "38EE",
+        "pid": "0039",
+        "wired_pid": ""
+      },
+      {
+        "vid": "347A",
+        "pid": "A302",
+        "wired_pid": ""
+      },
+      {
+        "vid": "347A",
+        "pid": "A305",
+        "wired_pid": ""
+      },
+      {
+        "vid": "379A",
+        "pid": "1804",
+        "wired_pid": ""
+      },
+      {
+        "vid": "379A",
+        "pid": "1807",
+        "wired_pid": ""
+      },
+      {
+        "vid": "38A9",
+        "pid": "0002",
+        "wired_pid": ""
+      },
+      {
+        "vid": "25AA",
+        "pid": "2008",
+        "wired_pid": ""
+      },
+      {
+        "vid": "25AA",
+        "pid": "4008",
+        "wired_pid": ""
+      },
+      {
+        "vid": "25AA",
+        "pid": "4018",
+        "wired_pid": ""
+      },
+      {
+        "vid": "0DB0",
+        "pid": "197E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "0DB0",
+        "pid": "8E9A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "145F",
+        "pid": "0376",
+        "wired_pid": ""
+      },
+      {
+        "vid": "145F",
+        "pid": "038D",
+        "wired_pid": ""
+      },
+      {
+        "vid": "145F",
+        "pid": "03B5",
+        "wired_pid": ""
+      },
+      {
+        "vid": "145F",
+        "pid": "03B6",
+        "wired_pid": ""
+      },
+      {
+        "vid": "14A5",
+        "pid": "C045",
+        "wired_pid": ""
+      },
+      {
+        "vid": "046A",
+        "pid": "012F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1A34",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "2017",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7000",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7003",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7004",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7005",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7006",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7007",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7008",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "7009",
+        "wired_pid": ""
+      },
+      {
+        "vid": "39AB",
+        "pid": "9019",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFFFF",
+      "usage": "0x0002",
+      "interface": 2,
+      "feature_len": 65,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "feature_write_read",
+      "payload_hex": "00 F7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 65,
+      "in_len": 65,
+      "report_id": 0
+    },
+    "response": {
+      "min_length": 10,
+      "markers": [
+        [
+          0,
+          0
+        ]
+      ],
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "corsair-nxp": {
+    "schema_version": 1,
+    "label": "海盗船 Corsair K63 Wireless 键盘（NXP 协议）",
+    "vendor": "海盗船 Corsair",
+    "keywords": "Corsair 海盗船 K63 Wireless 键盘 1B1C 1B50",
+    "notes": "来源 battery-hub 2.1.4 corsair-nxp.js 与 ckb-next（nxp_proto.h CMD_GET 0x0e / FIELD_BATTERY 0x50，device.c nxp_get_battery_info）：1B1C:1B50（K63 Wireless USB 接收器），电量在 FFC2 usage 0x0003 collection，写请求到 FFC2 usage 0x0004 或 0x0003；请求 0e 50，Windows 无 report id 时首字节会被吞，先发 65B 00 0E 50 + 62×00，无应答/拒绝再回退 2B 0E 50；应答 len>=6、[0]=0E、[1]=50、[4]=level 1..4、[5]=status 1..3；LEVELS=[0,15,30,50,100]，charging 仅 status==2（1 电池 / 2 充电 / 3 充满）；非法 level/status 丢弃；先读 FFC2:0003 队列已有输入帧，没有则写请求并 100ms 切片轮询最多 2s。Windows 实测接收器拆成两个 HID 实例：MI_00 的 FFC2:0003 collection（输入 64B/无输出）与 MI_01 的 FFC2:0004 collection（65/65/65 可写）；match 只认带 0x0003 应答集合的实例，避免同型号出现两个条目，读取器跨同一物理设备的兄弟接口写 0x0004 再从 0x0003 读回包。上游未实机确认（issue #387，iCUE 同帧抓包；ckb-next NXP 协议）。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "1B1C",
+        "pid": "1B50",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFFC2",
+      "usage": "0x0003",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 0E 50 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 65,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 6,
+      "markers": [
+        [0, 14],
+        [1, 80]
+      ],
+      "level": {
+        "offset": 4,
+        "encoding": "u8",
+        "min": 1,
+        "max": 4,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 5,
+        "when_charging": 2
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "last"
+    }
+  },
+  "aula-a700": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA A700 耳机",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 A700 耳机 38A6 001F",
+    "notes": "来源 battery-hub 2.1.4 table.js（issue #519/#520，AULA Hub 2.3.39 C-Media Xear Service battery.rs）：38A6:001F（不抢 38A6:0001 AULA A7 Pro），FF90:0001 64B，请求 55 65 01；回包 55 65 <level> <status>：level [2] 1..100、status [3] 2 电池 / 3 充电 / 4 充满（AULA UI 也算充电）/ 0x1A 断开（level=0 被拒）；对齐 table.js mchoseStatus + AULA 包装（when_charging_any 3/4）；上游未实机确认。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "38A6",
+        "pid": "001F",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF90",
+      "usage": "0x0001",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "55 65 01",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 4,
+      "markers": [
+        [0, 85]
+      ],
+      "status": {
+        "offset": 1,
+        "ok_values": [101]
+      },
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 3,
+        "when_charging_any": [3, 4]
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 2,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "mode_nonzero"
+    }
+  },
+  "misiom-aries-pro": {
+    "schema_version": 1,
+    "label": "Misiom Aries Pro 耳机",
+    "vendor": "Misiom",
+    "keywords": "Misiom Aries Pro 耳机 39A5 3D21",
+    "notes": "来源 battery-hub 2.1.4 table.js（issue #532，O HUB 1.2.2 ariesProBattery.js）：39A5:3D21，FF90:0001 64B，请求 pad([0x55,0x70],64)；回包 len>=3、[0]=0x55、[1]=0x70、[2]∈1..100 → capacity=[2]；无充电/离线位，>100 拒绝；只发这一条，不碰 FF82；上游未实机确认。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "39A5",
+        "pid": "3D21",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF90",
+      "usage": "0x0001",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "55 70 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 3,
+      "markers": [
+        [0, 85],
+        [1, 112]
+      ],
+      "level": {
+        "offset": 2,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 2,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "mode_nonzero"
+    }
+  },
+  "vgn-v98pro-v4": {
+    "schema_version": 1,
+    "label": "VGN V98Pro V4 键盘",
+    "vendor": "VGN",
+    "keywords": "VGN V98Pro V4 键盘 2.4G 391D 2A03 2A04 2A0A",
+    "notes": "来源 battery-hub 2.1.4 table.js（issue #331，VGN HUB BY Tech SDK，myfinder vgn_v4_keyboard.py 仅取协议事实）：391D:2A03（8K）/2A04/2A0A（TIMI），FF60:0061，64B report 9；请求 pad([0x09,0x87,0x00,0x00,0x01,0x00,0x00],64) 且 r[63]=0xFF−(sum(r[0..63])%256)；回包 o=f[0]==0x09?1:0，要求 f[o]=0x87、f[o+1]=0、f[o+3]=1、f[o+4]=0、f[o+5]∈2..56、f[o+6]∈1..100 → capacity=f[o+6]、charging=(f[o+7]&0xF0)!=0；部分 dongle 可能要 SDK 8K 0x66 分帧（未实现，先按表内直查）；上游未实机确认。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "391D",
+        "pid": "2A03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "2A04",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "2A0A",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF60",
+      "usage": "0x0061",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "09 87 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true,
+      "checksum": {
+        "algo": "sum8",
+        "start": 0,
+        "end": 63,
+        "target": 63,
+        "endian": "little",
+        "out": "base_minus",
+        "base": 255,
+        "zero_target": false
+      }
+    },
+    "response": {
+      "min_length": 8,
+      "level": {
+        "offset": 6,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 2,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "mode_nonzero"
+    }
+  },
+  "aula-mini60he-cable": {
+    "schema_version": 1,
+    "label": "狼蛛 AULA MINI60 HE 键盘（有线）",
+    "vendor": "狼蛛 AULA",
+    "keywords": "AULA 狼蛛 MINI60 HE MINI60HE 有线 键盘 0C45 8032",
+    "notes": "来源 battery-hub 2.1.4 table.js（issue #316；AJAZZ driveall 列 0C45:8032；MyFinder #966 在 0c45:8039 实机同协议）：0C45:8032，FF68 65B 无编号（不碰 FF67）；请求 pad([0x00,0xAA,0x10,0x30,0x00,0x00,0x00,0x01,0x00],65)；回包 len>26、[0]=0x55、[1]=0x10、[3]=0、[4]=0、[25]∈1..100 → capacity=[25]、charging=[26]==1||2；上游 MINI60 HE 未实机确认。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "8032",
+        "wired_pid": ""
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF68",
+      "usage": null,
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "00 AA 10 30 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 65,
+      "in_len": 65,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 27,
+      "markers": [
+        [0, 85],
+        [1, 16],
+        [3, 0],
+        [4, 0]
+      ],
+      "level": {
+        "offset": 25,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 26,
+        "when_charging_any": [1, 2]
+      }
+    },
+    "sampling": {
+      "attempts": 3,
+      "stable_count": 2,
+      "request_timeout_ms": 1200,
+      "total_timeout_s": 4.5,
+      "pick": "mode_nonzero"
+    }
+  },
+  "cherry-xtrfy-k63w": {
+    "schema_version": 1,
+    "label": "樱桃 CHERRY XTRFY K63W Pro 键盘",
+    "vendor": "樱桃 CHERRY",
+    "keywords": "CHERRY 樱桃 XTRFY K63W Pro 键盘 046A 0144 0142",
+    "notes": "来源 battery-hub 2.1.4 cherry.js（EVision 0xFF1C/0x0092 collection，64B report 4）：046A:0144（UWB 接收器）/ 046A:0142（有线 USB）；帧头 04，bytes 3..63 的 16-bit LE 求和写入 bytes 1..2（与现有 evision-keyboard 的 ~sum 不同，需专用 reader）；无线先 online check pad([0x04,0xAA,0x00,0xAA],64)：回包 len>=9、[0]=0x04、[3]=0xAA，[7]=0 且 [8]=0xFF 在线，[7]∈{0xFF,0xFE} 不支持则继续读电量，[7]=0 但 [8]!=0xFF 视为离线；电量 pad([0x04,0xA0,0x00,0x9A,0x06],64)，回包 len>=10、[0]=0x04、[3]=0x9A、[7]=0、[8]∈1..100、charging=[9]==1，[7]∈{0xFF,0xFE} 回退 pad([0x04,0x20,0x00,0x1A,0x06],64) 解析 [3]=0x1A；[7]=0 但 [8]=0 或 >100 视为离线；有线 0142 跳过在线检查。上游写 046A:0142 已真机验证（Tsuki-07 #564），0144 未确认。VXE 侧未实机验证。",
+    "known_ids": [
+      {
+        "vid": "046A",
+        "pid": "0144",
+        "wired_pid": "0142"
+      }
+    ],
+    "match": {
+      "usage_page": "0xFF1C",
+      "usage": "0x0092",
+      "require_pid_hit": false
+    },
+    "request": {
+      "transport": "write_read",
+      "payload_hex": "04 A0 00 9A 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "out_len": 64,
+      "in_len": 64,
+      "read_matching": true
+    },
+    "response": {
+      "min_length": 10,
+      "markers": [
+        [0, 4],
+        [3, 154]
+      ],
+      "level": {
+        "offset": 8,
+        "encoding": "u8",
+        "min": 1,
+        "max": 100,
+        "scale": 1,
+        "add": 0
+      },
+      "charging": {
+        "offset": 9,
+        "when_charging": 1
+      }
+    },
+    "sampling": {
+      "attempts": 1,
+      "stable_count": 1,
+      "request_timeout_ms": 2000,
       "total_timeout_s": 4.5,
       "pick": "last"
     }
@@ -27677,6 +29391,9 @@ pub struct ChargingRule {
     pub offset: Option<u8>,
     pub nonzero: bool,
     pub when_charging: Option<i32>,
+    /// 多值充电状态（如 Rapoo VT 的 byte7=2/3 都算充电）；非空时优先于 `when_charging`。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub when_charging_any: Vec<i32>,
     /// 可选位掩码（如 `0x80`）：字节先按位与再判 nonzero/when_charging。
     pub mask: Option<u8>,
     /// 可选动态锚点：给了就按「先找 pattern、再取相对偏移」定位，忽略 `offset`。
@@ -28313,6 +30030,14 @@ pub fn normalize(raw: &Value, source: &str, fallback_id: &str) -> Result<Profile
         Some(value) => Some(offset_of(Some(value), "response.charging.offset", None)?),
     };
     let when_charging = int_of(sub(charging_raw, "when_charging"), None).map(clamp_i32);
+    let when_charging_any = match sub(charging_raw, "when_charging_any") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|value| clamp_i32(as_int(value).unwrap_or(-9999)))
+            .collect(),
+        Some(_) => return Err("response.charging.when_charging_any 必须是数组".to_string()),
+    };
     let charging_nonzero = sub(charging_raw, "nonzero").map(truthy).unwrap_or(true);
     let charging_mask =
         int_of(sub(charging_raw, "mask"), None).map(|value| value.clamp(0, 255) as u8);
@@ -28517,6 +30242,7 @@ pub fn normalize(raw: &Value, source: &str, fallback_id: &str) -> Result<Profile
                 offset: charging_offset,
                 nonzero: charging_nonzero,
                 when_charging,
+                when_charging_any,
                 mask: charging_mask,
                 anchor: parse_anchor(sub(charging_raw, "anchor"), "response.charging.anchor")?,
                 frame: charging_frame,
@@ -28621,7 +30347,57 @@ fn read_profile(path: &Path, source: &str) -> Result<(Profile, Value), String> {
 /// 返回 `(id -> profile, 错误列表)`。调用方想要 `profile-errors.log` 时，
 /// 自己把错误列表交给 [`log_errors`]（在 `load` 里直接写日志，这里拆开，
 /// 因为路径由调用方决定）。
+///
+/// 外置目录的文件列表与 mtime/长度作为缓存键：文件不变时复用解析结果，
+/// 外置 JSON 一旦修改或增删，键变化后会重新解析，保持实时生效。
 pub fn load(dirs: &[PathBuf]) -> (HashMap<String, Profile>, Vec<ProfileError>) {
+    use std::time::UNIX_EPOCH;
+
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct FileKey {
+        path: PathBuf,
+        len: u64,
+        modified: Option<u128>,
+    }
+
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct CacheKey {
+        dirs: Vec<PathBuf>,
+        files: Vec<FileKey>,
+    }
+
+    static CACHE: OnceLock<Mutex<HashMap<CacheKey, (HashMap<String, Profile>, Vec<ProfileError>)>>> =
+        OnceLock::new();
+
+    let mut files = Vec::new();
+    for dir in dirs.iter().rev() {
+        let mut list = json_files(dir);
+        list.sort();
+        for path in list {
+            let meta = std::fs::metadata(&path).ok();
+            let len = meta.as_ref().map_or(0, |meta| meta.len());
+            let modified = meta
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_nanos());
+            files.push(FileKey {
+                path,
+                len,
+                modified,
+            });
+        }
+    }
+    let key = CacheKey {
+        dirs: dirs.to_vec(),
+        files,
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit.clone();
+    }
+
     let (mut table, mut errors) = builtin_profiles().clone();
 
     for dir in dirs.iter().rev() {
@@ -28657,21 +30433,16 @@ pub fn load(dirs: &[PathBuf]) -> (HashMap<String, Profile>, Vec<ProfileError>) {
     for error in &errors {
         eprintln!("[profile] 跳过 {}: {}", error.file, error.error);
     }
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 8 {
+            guard.clear();
+        }
+        guard.insert(key, (table.clone(), errors.clone()));
+    }
     (table, errors)
 }
 
 // ---------- 选协议 ----------
-
-/// 归一化后的候选 PID 列表（去空、去重）。
-fn candidate_pids(pid: &str, wired_pid: &str) -> Vec<String> {
-    let mut pids: Vec<String> = Vec::new();
-    for candidate in [pid.trim().to_uppercase(), wired_pid.trim().to_uppercase()] {
-        if !candidate.is_empty() && !pids.contains(&candidate) {
-            pids.push(candidate);
-        }
-    }
-    pids
-}
 
 /// 同 VID/PID 精确命中的所有 profile（不含只写 VID 的通配条目），按 id 字典序。
 ///
@@ -28687,7 +30458,7 @@ pub fn exact_matches<'a>(
     if vid.is_empty() {
         return Vec::new();
     }
-    let pids = candidate_pids(pid, wired_pid);
+    let pids = super::candidate_pids(pid, wired_pid);
     if pids.is_empty() {
         return Vec::new();
     }
@@ -28719,7 +30490,7 @@ pub fn for_ids<'a>(
     if vid.is_empty() {
         return None;
     }
-    let pids = candidate_pids(pid, wired_pid);
+    let pids = super::candidate_pids(pid, wired_pid);
     // 精确 PID 命中优先于 vid 通配：0B05/36F9 全系通配条目不能抢走
     // Omni、PELTA、X7 等带明确 PID 的协议（同表字典序裁决时会踩到）。
     let exact = exact_matches(&vid, pid, wired_pid, table);
@@ -28753,7 +30524,8 @@ pub fn same_wire_protocol(a: &Profile, b: &Profile) -> bool {
         && a.sampling.min_interval_s == b.sampling.min_interval_s
 }
 
-/// 解析顺序：显式 `dev.profile` → `known_ids` 推断 → `key == "mouse"` 默认 profile。
+/// 解析顺序：显式 `dev.profile` → 显式 `dev.model` 的默认协议 → `known_ids` 推断 →
+/// `key == "mouse"` 默认 profile。
 ///
 /// 显式 profile 不存在时返回 `None`（调用方按 error 处理，不静默回退）。
 pub fn for_device<'a>(
@@ -28763,6 +30535,15 @@ pub fn for_device<'a>(
     let explicit = dev.profile.trim().to_lowercase();
     if !explicit.is_empty() {
         return table.get(&explicit);
+    }
+    if let Some(profile) = crate::battery::models::profile_for_model(
+        &dev.model,
+        &dev.vid,
+        &dev.pid,
+        &dev.wired_pid,
+    ) && let Some(found) = table.get(profile)
+    {
+        return Some(found);
     }
     if let Some(profile) = for_ids(&dev.vid, &dev.pid, &dev.wired_pid, table) {
         return Some(profile);
@@ -28917,6 +30698,63 @@ mod tests {
                 "{vid}:{pid}"
             );
         }
+    }
+
+    #[test]
+    fn for_device_prefers_explicit_model_profile_when_ids_are_shared() {
+        let (table, errors) = load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = |model: &str| DeviceSpec {
+            vid: "320F".to_string(),
+            pid: "5088".to_string(),
+            model: model.to_string(),
+            ..DeviceSpec::default()
+        };
+        assert_eq!(
+            for_device(&spec("rainy75-keyboard"), &table).map(|p| p.id.as_str()),
+            Some("rainy75-keyboard")
+        );
+        assert_eq!(
+            for_device(&spec("wob-wave75"), &table).map(|p| p.id.as_str()),
+            Some("rainy75-keyboard")
+        );
+        assert_eq!(
+            for_device(&spec("vgn-v98-pro"), &table).map(|p| p.id.as_str()),
+            Some("vgn-v98-kb")
+        );
+        assert_eq!(
+            for_device(&spec("atk-v75x"), &table).map(|p| p.id.as_str()),
+            Some("atk-v75x")
+        );
+        assert_eq!(
+            for_device(&spec(""), &table).map(|p| p.id.as_str()),
+            Some("atk-v75x")
+        );
+    }
+
+    #[test]
+    fn for_device_ignores_model_that_does_not_cover_current_pid() {
+        let (table, errors) = load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = |model: &str| DeviceSpec {
+            vid: "373B".to_string(),
+            pid: "11D9".to_string(),
+            model: model.to_string(),
+            ..DeviceSpec::default()
+        };
+        // 旧配置残留的 10D8 型号不能把 11D9 的 CompX 协议抢成 Holtek FF10。
+        assert_eq!(
+            for_device(&spec("atk-x1-holtek"), &table).map(|p| p.id.as_str()),
+            Some("atk-f1-family")
+        );
+        assert_eq!(
+            for_device(&spec("atk-f1-pro-max"), &table).map(|p| p.id.as_str()),
+            Some("atk-f1-family")
+        );
+        assert_eq!(
+            for_device(&spec(""), &table).map(|p| p.id.as_str()),
+            Some("atk-f1-family")
+        );
     }
 
     #[test]
@@ -29160,7 +30998,7 @@ mod tests {
     fn community12_all_known_ids_resolve() {
         let (table, errors) = load(&[]);
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(table.len(), 331, "内置协议总数应为 331");
+        assert_eq!(table.len(), 345, "内置协议总数应为 345");
         // 虚拟设备全量清点：43 条新协议的每个 known_id 都必须被精确认领，不做抽样。
         let ids = [
             "fractal-scape",
@@ -29223,7 +31061,7 @@ mod tests {
                 pairs += 1;
             }
         }
-        assert_eq!(pairs, 185, "community12 及后续 Razer/Kraken/第 12 批增补 + HyperX 线材 + Dareu 型号共 185 个 VID:PID 对");
+        assert_eq!(pairs, 190, "community12 及后续 Razer/Kraken/第 12 批增补 + HyperX 线材 + Dareu + Ninjutso + 2.1.4 PID 增补共 190 个 VID:PID 对");
     }
 
     #[test]
@@ -29326,8 +31164,8 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
             table.len(),
-            331,
-            "57 builtin + 17 community + 24 community2 + 7 community3 + 21 community4 + 14 community5 + 10 community6 + 14 community7 + 13 community8 + 12 community9 + 4 community10 + 25 community11 + 43 community12 + 40 community13 + 20 community14 + 3 community11_fork"
+            345,
+            "57 builtin + 17 community + 24 community2 + 7 community3 + 22 community4 + 15 community5 + 10 community6 + 19 community7 + 13 community8 + 12 community9 + 4 community10 + 27 community11 + 43 community12 + 40 community13 + 32 community14 + 3 community11_fork"
         );
         assert!(table.contains_key("mchose-kb-ff04"));
         assert!(table.contains_key("nzxt-lift-elite"));
@@ -30059,8 +31897,8 @@ mod tests {
         );
         assert_eq!(
             builtin_profiles().0.len(),
-            331,
-            "外置协议不影响内置协议（331 = 98 原始 + 230 上游新增 + 3 fork 新增）"
+            345,
+            "外置协议不影响内置协议（345 = 98 原始 + 244 上游新增 + 3 fork 新增）"
         );
     }
 
@@ -30408,7 +32246,7 @@ mod tests {
             ("1B1C", "0A3F", "corsair-bragi"),
             ("1B1C", "0A41", "corsair-bragi"),
             ("3738", "00F0", "audeze-maxwell"),
-            ("A8A4", "2255", "mchose-gmouse"),
+            ("A8A4", "2255", "yjx-mouse-f0"),
             ("248A", "5C2E", "ajazz-5c2f"),
         ] {
             assert_eq!(
@@ -30947,11 +32785,151 @@ mod tests {
         assert_eq!(eweadn.response.exact_length, Some(17));
         assert_eq!((eweadn.request.out_len, eweadn.request.in_len), (Some(17), Some(17)));
         let delux = &table["delux-inphic-passive"];
-        assert_eq!(delux.response.status.ok_values, vec![0, 1]);
+        assert_eq!(delux.response.status.ok_values, vec![1, 2, 3]);
         assert!(delux.response.markers.contains(&(0, 3)));
         assert_eq!(
             delux.response.any_markers,
             vec![vec![(2, 0x40)], vec![(2, 0x41)]]
         );
+    }
+
+    #[test]
+    fn brimdeck_and_other_20261228_profiles_fields() {
+        let (table, errors) = load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        for (vid, pid, profile) in [
+            ("0B05", "1E32", "asus-rog-speednova"),
+            ("3434", "D060", "keychron-link-km"),
+            ("391D", "1023", "vgn-f1-kc2"),
+            ("391D", "1024", "vgn-f1-kc2"),
+            ("391D", "1025", "vgn-f1-kc2"),
+            ("391D", "103C", "vgn-f1-kc2"),
+            ("391D", "103D", "vgn-f1-kc2"),
+            ("391D", "1042", "vgn-f1-kc2"),
+            ("391D", "1043", "vgn-f1-kc2"),
+            ("391D", "1045", "vgn-f1-kc2"),
+            ("362D", "FF09", "skn-qinglong"),
+            ("36F9", "F039", "xiberia-t7"),
+            ("36F9", "C009", "xiberia-t7"),
+            ("36F9", "F009", "xiberia-t7"),
+            ("36F9", "F027", "xiberia-t7"),
+            ("10D6", "4801", "xiberia-t7"),
+            ("260D", "1135", "compx-report8"),
+            ("260D", "1163", "compx-report8"),
+            ("260D", "1238", "compx-report8"),
+            ("260D", "1246", "compx-report8"),
+            ("260D", "1258", "compx-report8"),
+            ("260D", "1333", "compx-report8"),
+            ("1915", "AE13", "ninjutso-sora-v2"),
+            ("1915", "AE15", "ninjutso-sora-v2"),
+            ("1038", "183A", "steelseries-aerox-wireless"),
+            ("260D", "1117", "dareu-a950-air"),
+            ("3837", "2025", "mchose-qhw-wired"),
+            ("3837", "2023", "mchose-qhw-wired"),
+            ("320F", "22BA", "aula-v9pro-plus"),
+            ("05AC", "024F", "sonix-f99-max"),
+            ("0C45", "FEFE", "sonix-f87-prov2d"),
+            ("3151", "5026", "rongyuan-5026"),
+            ("3151", "4007", "rongyuan-ext"),
+            ("342D", "E3E0", "rongyuan-ext"),
+            ("39AB", "9019", "rongyuan-ext"),
+        ] {
+            assert!(
+                table[profile]
+                    .known_ids
+                    .iter()
+                    .any(|known| known.vid == vid && known.pid == pid),
+                "{profile} 缺 {vid}:{pid}"
+            );
+        }
+        assert_eq!(
+            for_ids("0C45", "FEFE", "", &table).map(|profile| profile.id.as_str()),
+            Some("eweadn-x87"),
+            "新增 AULA AA1018 协议不能顶掉 0C45:FEFE 的既有回退协议"
+        );
+
+        let mchose = &table["mchose-qhw-wired"];
+        assert_eq!(mchose.known_ids.len(), 2);
+        assert_eq!(mchose.match_rule.usage_page, 0xFF80);
+        assert_eq!(mchose.match_rule.usage, Some(0x0001));
+        assert_eq!(mchose.request.transport, Transport::WriteRead);
+        assert_eq!(
+            mchose.request.payload,
+            vec![0x4D, 0x01, 0x03, 0x00, 0x04, 0x09, 0x00, 0x01, 0x0F]
+        );
+        assert_eq!(
+            (mchose.request.out_len, mchose.request.in_len),
+            (Some(64), Some(64))
+        );
+        assert!(mchose.request.read_matching);
+        assert_eq!(mchose.response.min_length, 10);
+        assert_eq!(mchose.response.level.offset, 9);
+        assert_eq!(mchose.response.charging.offset, Some(8));
+        assert_eq!(mchose.response.charging.when_charging_any, vec![1, 2]);
+
+        let v9 = &table["aula-v9pro-plus"];
+        assert_eq!(v9.known_ids.len(), 1);
+        assert_eq!(v9.match_rule.usage_page, 0xFF1C);
+        assert_eq!(v9.match_rule.usage, Some(0x0092));
+        assert_eq!(v9.request.payload, vec![0x04, 0x00, 0x00, 0x1A, 0x00]);
+        assert_eq!(
+            (v9.request.out_len, v9.request.in_len),
+            (Some(64), Some(64))
+        );
+        assert_eq!(
+            (v9.response.level.min, v9.response.level.max),
+            (1, 100)
+        );
+        assert_eq!(v9.response.charging.offset, Some(9));
+        assert!(v9.response.charging.nonzero);
+
+        let f99 = &table["sonix-f99-max"];
+        assert_eq!(f99.match_rule.interface, Some(3));
+        assert_eq!(
+            f99.request.payload,
+            vec![0x00, 0xAA, 0x10, 0x18, 0x00]
+        );
+        assert_eq!(
+            (f99.request.out_len, f99.request.in_len),
+            (Some(33), Some(33))
+        );
+        assert_eq!(f99.response.min_length, 27);
+        assert!(f99.response.markers.contains(&(0, 0x55)));
+        assert!(f99.response.markers.contains(&(3, 0x00)));
+        assert_eq!(f99.response.charging.offset, Some(26));
+        assert_eq!(f99.response.charging.when_charging_any, vec![1, 2]);
+        let f87 = &table["sonix-f87-prov2d"];
+        assert_eq!(f87.match_rule.interface, Some(3));
+        assert_eq!(f87.response.min_length, 27);
+        assert_eq!(f87.response.charging.offset, None);
+        assert!(f87.response.charging.when_charging_any.is_empty());
+
+        let r5026 = &table["rongyuan-5026"];
+        assert_eq!(r5026.match_rule.usage_page, 0xFFFF);
+        assert_eq!(r5026.match_rule.usage, Some(0x0002));
+        assert_eq!(r5026.match_rule.interface, Some(2));
+        assert_eq!(r5026.match_rule.feature_len, Some(65));
+        assert_eq!(r5026.request.transport, Transport::FeatureRead);
+        assert!(r5026.request.payload.is_empty());
+        assert_eq!(r5026.request.in_len, Some(65));
+        assert_eq!(r5026.request.report_id, Some(0));
+        assert_eq!(r5026.response.min_length, 4);
+
+        let ext = &table["rongyuan-ext"];
+        assert_eq!(ext.known_ids.len(), 68);
+        assert_eq!(ext.match_rule.feature_len, Some(65));
+        assert_eq!(ext.request.transport, Transport::FeatureWriteRead);
+        assert_eq!(ext.request.payload.len(), 65);
+        assert_eq!(&ext.request.payload[..2], &[0x00, 0xF7]);
+        assert_eq!(
+            (ext.request.out_len, ext.request.in_len),
+            (Some(65), Some(65))
+        );
+        assert_eq!(ext.request.report_id, Some(0));
+        assert_eq!(ext.response.min_length, 10);
+        assert_eq!(ext.response.markers, vec![(0, 0x00)]);
+        assert_eq!(ext.response.charging.offset, None);
+        assert!(ext.response.charging.when_charging_any.is_empty());
     }
 }

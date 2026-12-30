@@ -11,8 +11,9 @@ mod layout;
 pub(super) use layout::clear as clear_artwork;
 use std::sync::Arc;
 
-const W: f32 = 162.0;
-const H: f32 = 243.0;
+pub(super) const W: f32 = 162.0;
+pub(super) const H: f32 = 243.0;
+pub(super) const RADIUS: f32 = 14.0;
 const PAD: f32 = 12.0;
 
 /// Full-width title artwork for cards whose title overflows 134 px: the gallery
@@ -329,7 +330,7 @@ impl Face {
         for (i, j, pixel) in self.image.enumerate_pixels_mut() {
             let x = (i as f32 + 0.5) / self.d - PAD - W / 2.0;
             let y = (j as f32 + 0.5) / self.d - PAD - H / 2.0;
-            let edge = distance(x, y, W, H, 14.0);
+            let edge = distance(x, y, W, H, RADIUS);
             if edge < -1.5 - 0.5 / self.d {
                 continue;
             }

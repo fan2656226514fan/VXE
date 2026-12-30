@@ -11,10 +11,12 @@ type Raster = (usize, u32, Arc<RenderImage>);
 
 thread_local! {
     static RASTERS: RefCell<Vec<Raster>> = const { RefCell::new(Vec::new()) };
+    static WINDOW_ICONS: RefCell<Vec<((ThemeId, u32), Vec<u8>)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn release_rasters() {
     RASTERS.with_borrow_mut(Vec::clear);
+    WINDOW_ICONS.with_borrow_mut(Vec::clear);
 }
 
 const LIGHT_PNG: &[u8] = include_bytes!("../../../../src/assets/app-icon-light.png");
@@ -60,14 +62,24 @@ pub fn app_icon_at(
 }
 
 pub(crate) fn window_icon_rgba(theme: ThemeId, side: u32) -> Option<Vec<u8>> {
-    let png = match theme {
-        ThemeId::Light => LIGHT_PNG,
-        ThemeId::Dark => DARK_PNG,
-    };
-    let source = image::load_from_memory_with_format(png, ImageFormat::Png)
-        .ok()?
-        .into_rgba8();
-    Some(resize_coverage(source, side).into_raw())
+    WINDOW_ICONS.with_borrow_mut(|icons| {
+        if let Some((_, bytes)) = icons.iter().find(|((t, s), _)| *t == theme && *s == side) {
+            return Some(bytes.clone());
+        }
+        let png = match theme {
+            ThemeId::Light => LIGHT_PNG,
+            ThemeId::Dark => DARK_PNG,
+        };
+        let source = image::load_from_memory_with_format(png, ImageFormat::Png)
+            .ok()?
+            .into_rgba8();
+        let bytes = resize_coverage(source, side).into_raw();
+        if icons.len() >= 8 {
+            icons.remove(0);
+        }
+        icons.push(((theme, side), bytes.clone()));
+        Some(bytes)
+    })
 }
 
 fn resize_coverage(source: RgbaImage, side: u32) -> RgbaImage {
@@ -120,7 +132,9 @@ mod tests {
         let bgra = icon.as_bytes(0).unwrap();
         assert_eq!(bgra.len(), 54 * 54 * 4);
         assert!(
-            bgra.chunks_exact(4)
+            bgra.as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| (0..255).contains(&pixel[3]) && pixel[3] > 0)
         );
     }
@@ -147,9 +161,11 @@ mod tests {
             let bgra = icon.as_bytes(0).expect("brand icon has a rendered frame");
             assert_eq!(bgra.len(), expected.as_raw().len());
             assert!(
-                bgra.chunks_exact(4)
+                bgra.as_chunks::<4>()
+                    .0
+                    .iter()
                     .zip(expected.pixels())
-                    .all(|(pixel, rgba)| pixel == [rgba[2], rgba[1], rgba[0], rgba[3]]),
+                    .all(|(pixel, rgba)| *pixel == [rgba[2], rgba[1], rgba[0], rgba[3]]),
                 "wrong brand artwork for {theme:?}, photo={photo_style}",
             );
         }

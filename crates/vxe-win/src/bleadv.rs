@@ -262,10 +262,12 @@ fn on_advertisement(args: &BluetoothLEAdvertisementReceivedEventArgs) {
             .find_map(|section| parse_service_data(&buffer_bytes(&section.Data().ok()?)?))
     });
     if let Some(reading) = reading {
+        let key = mac_of(address);
         let mut cache = lock_cache();
         cache.retain(|_, entry| entry.at.elapsed() < STALE_AFTER);
+        let name = name.or_else(|| cache.get(&key).and_then(|entry| entry.name.clone()));
         cache.insert(
-            mac_of(address),
+            key,
             Entry {
                 reading,
                 name,
@@ -284,6 +286,7 @@ fn lock_cache() -> std::sync::MutexGuard<'static, HashMap<String, Entry>> {
 struct WatcherControl {
     desired: bool,
     running: bool,
+    hold_until: Option<Instant>,
 }
 
 static CONTROL: OnceLock<(Mutex<WatcherControl>, std::sync::Condvar)> = OnceLock::new();
@@ -294,10 +297,15 @@ fn control() -> &'static (Mutex<WatcherControl>, std::sync::Condvar) {
             Mutex::new(WatcherControl {
                 desired: false,
                 running: false,
+                hold_until: None,
             }),
             std::sync::Condvar::new(),
         )
     })
+}
+
+fn holding(state: &WatcherControl) -> bool {
+    state.hold_until.is_some_and(|deadline| deadline > Instant::now())
 }
 
 /// 起一个后台监听线程；重复调用是幂等的。
@@ -319,7 +327,8 @@ pub fn start() {
             loop {
                 {
                     let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if !state.desired {
+                    if !state.desired && !holding(&state) {
+                        state.hold_until = None;
                         state.running = false;
                         break;
                     }
@@ -348,8 +357,19 @@ pub fn start() {
                     return;
                 }
                 let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                while state.desired {
-                    state = cv.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                while state.desired || holding(&state) {
+                    if state.desired {
+                        state = cv.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                    } else {
+                        let remaining = state
+                            .hold_until
+                            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                            .unwrap_or_default();
+                        let (next, _) = cv
+                            .wait_timeout(state, remaining)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        state = next;
+                    }
                 }
                 drop(state);
                 let _ = watcher.Stop();
@@ -368,6 +388,19 @@ pub fn stop() {
     let (lock, cv) = control();
     let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     state.desired = false;
+    cv.notify_all();
+}
+
+/// 延长广播监听保留期：期间 `stop()` 不会立刻停止 watcher，到期后自动退出。
+pub fn retain(duration: std::time::Duration) {
+    let (lock, cv) = control();
+    let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let deadline = Instant::now() + duration;
+    state.hold_until = Some(
+        state
+            .hold_until
+            .map_or(deadline, |old| old.max(deadline)),
+    );
     cv.notify_all();
 }
 

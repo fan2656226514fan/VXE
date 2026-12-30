@@ -161,7 +161,7 @@ pub fn frame(app: &AppState, id: SurfaceId) -> Frame {
 }
 
 /// Keep the same metrics for every frame, including the prepared first paint.
-pub fn metrics(base: Metrics, _frame: &Frame) -> Metrics {
+pub fn metrics(base: Metrics) -> Metrics {
     base
 }
 
@@ -375,7 +375,7 @@ mod tests {
         let base = Metrics::main(1.25);
         for (alpha, scale, dy) in [window_enter(0.0), window_enter(0.5), window_leave(0.5)] {
             let frame = Frame::from_sample((alpha, scale, dy));
-            assert_eq!(metrics(base, &frame), base);
+            assert_eq!(metrics(base), base);
             assert_eq!((frame.alpha, frame.dy), (alpha, dy));
         }
     }

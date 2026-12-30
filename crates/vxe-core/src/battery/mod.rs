@@ -174,6 +174,18 @@ pub fn is_audio(dev: &DeviceSpec) -> bool {
         || (dev.profile.trim().is_empty() && dev.link == AUDIO_LINK)
 }
 
+/// 归一化后的候选 PID 列表（去空、去重）。
+pub(crate) fn candidate_pids(pid: &str, wired_pid: &str) -> Vec<String> {
+    let mut pids = Vec::new();
+    for value in [pid, wired_pid] {
+        let value = value.trim().to_uppercase();
+        if !value.is_empty() && !pids.contains(&value) {
+            pids.push(value);
+        }
+    }
+    pids
+}
+
 pub fn describe(result: &ReadResult) -> (bool, String) {
     match (result.state, result.level) {
         (BatteryState::Ok, Some(level)) => {

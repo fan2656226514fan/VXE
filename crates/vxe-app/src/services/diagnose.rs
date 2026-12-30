@@ -76,11 +76,11 @@ fn log_file_name(mode: DiagMode, device: &str) -> String {
         }
     }
     let clean: String = clean
-        .trim_end_matches(|ch| ch == '_' || ch == '.')
+        .trim_end_matches(['_', '.'])
         .chars()
         .take(60)
         .collect();
-    let clean = clean.trim_end_matches(|ch| ch == '_' || ch == '.');
+    let clean = clean.trim_end_matches(['_', '.']);
     if clean.is_empty() {
         return mode.log_name().to_string();
     }
@@ -1135,8 +1135,12 @@ struct AttemptOutcome {
 
 impl AttemptOutcome {
     fn ok(level: u8, charging: bool) -> Self {
+        Self::ok_reading(Some(level), charging)
+    }
+
+    fn ok_reading(level: Option<u8>, charging: bool) -> Self {
         Self {
-            level: Some(level),
+            level,
             charging,
             failure: None,
         }
@@ -1166,7 +1170,10 @@ impl AttemptOutcome {
 
     fn ok_summary(&self) -> String {
         let charging = if self.charging { "，充电中" } else { "" };
-        format!("读取正常（电量 {}%{charging}）", self.level.unwrap_or(0))
+        match self.level {
+            Some(level) => format!("读取正常（电量 {level}%{charging}）"),
+            None => format!("读取正常（电量未知{charging}）"),
+        }
     }
 
     fn summary(&self) -> String {
@@ -2413,18 +2420,13 @@ fn run_hid_attempt(
             if raw.charging { "是" } else { "否" }
         ));
         let outcome = outcome_from_hid(&raw, &stats, profile);
-        log_and_stage_outcome(ctx, &outcome, io_attempt_no, &profile.id);
+        log_and_stage_outcome(ctx, &outcome, io_attempt_no);
         outcome
     };
     outcome
 }
 
-fn log_and_stage_outcome(
-    ctx: &Ctx<'_>,
-    outcome: &AttemptOutcome,
-    attempt_no: u32,
-    _profile_id: &str,
-) {
+fn log_and_stage_outcome(ctx: &Ctx<'_>, outcome: &AttemptOutcome, attempt_no: u32) {
     match &outcome.failure {
         None => {
             ctx.line(&format!(
@@ -2481,7 +2483,7 @@ fn run_passive_attempt(
                 "passive_path 未匹配目标实例的协议接口（usage/长度/接口门控或实例不符）",
                 "请查看接口列表跳过原因，确认型号/协议或设备连接后重试。",
             );
-            log_and_stage_outcome(ctx, &outcome, attempt_no, &profile.id);
+            log_and_stage_outcome(ctx, &outcome, attempt_no);
             return outcome;
         }
     };
@@ -2510,7 +2512,7 @@ fn run_passive_attempt(
         "等待回包…",
         format!("被动监听窗口 {wait_ms} ms（不写设备）"),
     );
-    let outcome = match hid::PassiveReader::open(&path) {
+    let outcome = match hid::PassiveReader::open(&path, &spec.pid) {
         None => {
             let stats = ctx.shared.borrow().attempt.clone();
             let reason = stats
@@ -2528,7 +2530,7 @@ fn run_passive_attempt(
             let reading = reader.read(usize::from(in_len).max(1), wait_ms, profile);
             let stats = ctx.shared.borrow().attempt.clone();
             match reading {
-                Some((level, charging)) => AttemptOutcome::ok(level, charging),
+                Some((level, charging)) => AttemptOutcome::ok_reading(level, charging),
                 None => {
                     if ctx.cancelled() {
                         AttemptOutcome::fail(
@@ -2583,7 +2585,7 @@ fn run_passive_attempt(
             }
         }
     };
-    log_and_stage_outcome(ctx, &outcome, attempt_no, &profile.id);
+    log_and_stage_outcome(ctx, &outcome, attempt_no);
     outcome
 }
 
@@ -3443,6 +3445,44 @@ fn run_hidpp(ctx: &Ctx<'_>, spec: &DeviceSpec, start_stamp: &str) -> DiagResult 
         "枚举目标接口",
         format!("在场 · {where_text}"),
     );
+    if matches!(first.outcome, hidpp::HidppDiagOutcome::Blocked(_))
+        && let Some(reading) = vxe_win::ghub::reading_for(spec, None)
+    {
+        let charging = if reading.charging { "（充电中）" } else { "" };
+        ctx.line(&format!(
+            "G HUB 桥接: 原生 HID++ 接口不可用；只读 127.0.0.1:9010 匹配到「{}」，电量 {level}%{charging}",
+            reading.name,
+            level = reading.level,
+        ));
+        ctx.stage(
+            "ghub",
+            StageStatus::Ok,
+            "G HUB 只读桥接",
+            format!(
+                "匹配到「{}」 · 电量 {level}%{charging}",
+                reading.name,
+                level = reading.level,
+            ),
+        );
+        let conclusion = FlowConclusion {
+            cancelled: false,
+            summary: format!("读取成功（G HUB 桥接 · 电量 {}%）", reading.level),
+            where_line: format!(
+                "G HUB 桥接 · {} · 电量 {}%",
+                reading.name, reading.level
+            ),
+            suggestion: "原生 HID++ 接口被 G HUB 占用时，VXE 通过 G HUB 本地只读桥提供电量；无需退出 G HUB。"
+                .to_string(),
+        };
+        ctx.line(&format!("最终结论: {}", conclusion.summary));
+        ctx.stage(
+            "conclude",
+            StageStatus::Ok,
+            format!("最终结论：{}", conclusion.summary),
+            format!("{}；{}", conclusion.where_line, conclusion.suggestion),
+        );
+        return ctx.finalize(start_stamp, &target_desc, conclusion);
+    }
     let flow = if ctx.req.mode == DiagMode::Normal {
         run_hidpp_normal(ctx, spec, first)
     } else {
@@ -3800,7 +3840,7 @@ fn run_system(
                 "snap",
                 StageStatus::Ok,
                 "设备快照：系统通道目标在线",
-                format!("{detail}"),
+                detail.clone(),
             );
         }
     }

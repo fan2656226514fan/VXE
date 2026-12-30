@@ -820,6 +820,7 @@ fn main() {
                 let prewarming = Rc::new(Cell::new(false));
                 let mut last_theme_check = Instant::now() - Duration::from_secs(5);
                 let mut last_periodic = Instant::now();
+                let mut last_resize_poll = Instant::now() - Duration::from_secs(1);
                 let mut pending_device_refresh: Option<Instant> = None;
                 // USB 拔除后无线/蓝牙链路需要一点时间恢复，再补扫一次设备状态。
                 let mut pending_followup_rescan: Option<Instant> = None;
@@ -865,36 +866,50 @@ fn main() {
                                             .as_ref()
                                             .and_then(|s| s.surface_handle(SurfaceId::Main))
                                         else {
-                                            return None;
+                                            return services::theme_reveal::PrepareOutcome::Unavailable;
                                         };
-                                        let prepared = services::theme_reveal::prepare(
+                                        let outcome = services::theme_reveal::prepare(
                                             hwnd, origin, direction,
                                         );
-                                        if prepared.is_some()
-                                            && let Some(view) = shell
-                                                .borrow()
-                                                .as_ref()
-                                                .and_then(|s| s.main_view(app))
+                                        if matches!(
+                                            outcome,
+                                            services::theme_reveal::PrepareOutcome::Prepared(_)
+                                        ) && let Some(view) = shell
+                                            .borrow()
+                                            .as_ref()
+                                            .and_then(|s| s.main_view(app))
                                         {
                                             view.update(app, |view, cx| {
                                                 view.prebake_theme(target, cx);
                                             });
                                         }
-                                        prepared
+                                        outcome
                                     });
-                                    let Some(services::theme_reveal::PreparedReveal {
-                                        ready_rx,
-                                        go_tx,
-                                    }) = prepared
-                                    else {
-                                        cx.update(|cx| {
-                                            state.update(cx, |app, cx| {
-                                                app.toggle_theme_deferred(cx);
-                                                cx.notify();
+                                    let (ready_rx, go_tx) = match prepared {
+                                        services::theme_reveal::PrepareOutcome::Prepared(
+                                            services::theme_reveal::PreparedReveal {
+                                                ready_rx,
+                                                go_tx,
+                                            },
+                                        ) => (ready_rx, go_tx),
+                                        services::theme_reveal::PrepareOutcome::Busy => {
+                                            println!(
+                                                "[main] theme reveal already running; duplicate click ignored"
+                                            );
+                                            return;
+                                        }
+                                        services::theme_reveal::PrepareOutcome::Unavailable => {
+                                            cx.update(|cx| {
+                                                state.update(cx, |app, cx| {
+                                                    app.toggle_theme_deferred(cx);
+                                                    cx.notify();
+                                                });
                                             });
-                                        });
-                                        println!("[main] theme reveal unavailable; instant toggle");
-                                        return;
+                                            println!(
+                                                "[main] theme reveal unavailable; instant toggle"
+                                            );
+                                            return;
+                                        }
                                     };
                                     // Await readiness off the foreground thread so the
                                     // message pump keeps running (a blocking wait here
@@ -935,8 +950,10 @@ fn main() {
                                         cx.update(|app| {
                                             services::theme_reveal::complete(go_tx, || {
                                                 state.update(app, |app, cx| {
-                                                    app.toggle_theme_deferred(cx);
-                                                    cx.notify();
+                                                    if app.theme != target {
+                                                        app.toggle_theme_deferred(cx);
+                                                        cx.notify();
+                                                    }
                                                 });
                                             });
                                         });
@@ -946,20 +963,39 @@ fn main() {
                                         );
                                         // Gate the region animation on the main view
                                         // having painted the new theme under the overlay.
+                                        let mut painted = false;
                                         for _ in 0..160 {
                                             cx.background_executor()
                                                 .timer(Duration::from_millis(25))
                                                 .await;
-                                            let painted = cx.update(|app| {
-                                                shell.borrow().as_ref().and_then(|s| {
-                                                    s.main_baked_theme(app)
-                                                }) == Some(target)
+                                            let (painted_now, cancelled) = cx.update(|app| {
+                                                if state.read(app).theme != target {
+                                                    return (false, true);
+                                                }
+                                                let painted_now = shell
+                                                    .borrow()
+                                                    .as_ref()
+                                                    .and_then(|s| s.main_baked_theme(app))
+                                                    == Some(target);
+                                                (painted_now, false)
                                             });
-                                            if painted {
+                                            if cancelled {
+                                                println!(
+                                                    "[main] theme changed during reveal gate; overlay cancelled"
+                                                );
+                                                services::theme_reveal::cancel_active();
+                                                break;
+                                            }
+                                            if painted_now {
+                                                painted = true;
                                                 break;
                                             }
                                         }
-                                        services::theme_reveal::begin_animation();
+                                        if painted {
+                                            services::theme_reveal::begin_animation();
+                                        } else {
+                                            services::theme_reveal::cancel_active();
+                                        }
                                     } else {
                                         services::theme_reveal::abort(go_tx);
                                         cx.update(|cx| {
@@ -1422,8 +1458,13 @@ fn main() {
                                 }
                                 if id == SurfaceId::Alert {
                                     // The alert spec has no reaper; parking it hidden
-                                    // would strand the GPU attached forever.
+                                    // would strand the GPU attached forever. 直接关窗
+                                    // （Alt+F4）同时复位定位/显示状态，避免 tick 早退。
                                     cx.update(|cx| {
+                                        refresh_state.update(cx, |app, cx| {
+                                            app.finish_alert_window_closed();
+                                            cx.notify();
+                                        });
                                         if let Some(shell) = shell.borrow_mut().as_mut() {
                                             shell.hide_alert(cx);
                                         }
@@ -1901,7 +1942,11 @@ fn main() {
 
                     cx.update(|cx| {
                         if let Some(shell) = shell.borrow_mut().as_mut() {
-                            shell.poll_resize(cx);
+                            // 空闲窗口尺寸检测降为 200ms 一次，减少每 50ms 的 Win32 查询。
+                            if last_resize_poll.elapsed() >= Duration::from_millis(200) {
+                                last_resize_poll = Instant::now();
+                                shell.poll_resize(cx);
+                            }
                             shell.sync_diag_fit(cx);
                         }
                     });
@@ -2123,7 +2168,7 @@ fn hide_with_motion(
             }
         });
         let handle = shell.borrow().as_ref().and_then(|s| s.motion_window(id));
-        let landing = flight.and_then(|f| {
+        let landing_request = flight.and_then(|f| {
             let (hwnd, true) = shell
                 .borrow()
                 .as_ref()?
@@ -2131,13 +2176,13 @@ fn hide_with_motion(
             else {
                 return None;
             };
-            services::theme_reveal::landing_backdrop(hwnd, f.source)
+            Some((hwnd, f.source))
         });
         let generation = state.update(cx, |app, cx| {
             let generation = app.begin_window_leave(id);
             if let Some(motion) = app.window_motion.get_mut(&id) {
                 motion.flight = flight;
-                motion.landing = landing;
+                motion.landing = None;
                 if flight.is_some() {
                     motion.fade_from = None;
                 }
@@ -2209,11 +2254,35 @@ fn hide_with_motion(
             generation,
             state.read(cx).window_motion[&id].duration_ms(),
             target_surface,
+            landing_request,
         ))
     });
-    let Some((generation, ms, target_surface)) = generation else {
+    let Some((generation, ms, target_surface, landing_request)) = generation else {
         return;
     };
+    if let Some((hwnd, source)) = landing_request {
+        let landing_state = state.clone();
+        cx.spawn(async move |cx| {
+            let landing = cx
+                .background_executor()
+                .spawn(async move { services::theme_reveal::landing_backdrop(hwnd, source) })
+                .await;
+            let _ = cx.update(|cx| {
+                landing_state.update(cx, |app, cx| {
+                    if !app.is_current_motion(id, generation) {
+                        return;
+                    }
+                    if let Some(motion) = app.window_motion.get_mut(&id)
+                        && motion.flight.is_some()
+                    {
+                        motion.landing = landing;
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+    }
     let shell = shell.clone();
     let state = state.clone();
     cx.spawn(async move |cx| {
@@ -2335,8 +2404,10 @@ async fn open_tray_popup(cx: &mut AsyncApp, shell: &SharedShell, state: &Entity<
                 Some(SurfaceId::Popup | SurfaceId::Tooltip)
             ) {
                 app.scale_preview = None;
-                cx.notify();
             }
+            app.clear_window_motion(SurfaceId::Tooltip);
+            app.clear_window_motion(SurfaceId::Menu);
+            cx.notify();
         });
         if let Some(shell) = shell.borrow_mut().as_mut() {
             shell.hide(SurfaceId::Tooltip);
@@ -2357,11 +2428,22 @@ async fn open_tray_popup(cx: &mut AsyncApp, shell: &SharedShell, state: &Entity<
 
 /// 托盘右键 / 任务栏效果右键：隐藏 Tooltip/Popup 后打开托盘菜单。
 async fn open_tray_menu(cx: &mut AsyncApp, shell: &SharedShell, state: &Entity<AppState>) {
-    cx.update(|_| {
+    cx.update(|cx| {
         if let Some(shell) = shell.borrow_mut().as_mut() {
             shell.hide(SurfaceId::Tooltip);
             shell.hide(SurfaceId::Popup);
         }
+        state.update(cx, |app, cx| {
+            if matches!(
+                app.scale_preview,
+                Some(SurfaceId::Popup | SurfaceId::Tooltip)
+            ) {
+                app.scale_preview = None;
+            }
+            app.clear_window_motion(SurfaceId::Tooltip);
+            app.clear_window_motion(SurfaceId::Popup);
+            cx.notify();
+        });
     });
     show_surface(cx, shell, state, SurfaceId::Menu, 1).await;
 }

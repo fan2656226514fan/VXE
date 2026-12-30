@@ -196,7 +196,7 @@ impl PanelCache {
                             .flatten();
                         saved
                             .or_else(shared_wallpaper)
-                            .unwrap_or_else(|| Arc::new(fallback_wallpaper(theme)))
+                            .unwrap_or_else(|| fallback_wallpaper(theme))
                     }
                 };
                 for (key, image) in targets {
@@ -404,7 +404,7 @@ impl AuxiliaryBackdrop {
             source
         } else {
             fallback = fallback_wallpaper(theme);
-            &fallback
+            fallback.as_ref()
         };
         let (width, height) = key.physical;
         let texture = glass::bake_window(source, &theme, width, height, key.scale, params);
@@ -510,7 +510,16 @@ fn panel_extent(geometry: Option<((i32, i32), f32)>, ui_scale: f32) -> (f32, f32
 }
 
 /// Token-derived stand-in background so every surface still renders without assets.
-pub(crate) fn fallback_wallpaper(theme: Theme) -> RgbaImage {
+pub(crate) fn fallback_wallpaper(theme: Theme) -> Arc<RgbaImage> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<ThemeId, Arc<RgbaImage>>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some(image) = map.get(&theme.id)
+    {
+        return image.clone();
+    }
     let width = 1600u32;
     let height = 1000u32;
     let mut image = RgbaImage::new(width, height);
@@ -536,6 +545,10 @@ pub(crate) fn fallback_wallpaper(theme: Theme) -> RgbaImage {
         let glow = (1.0 - (dx * dx + dy * dy).sqrt() / 0.55).clamp(0.0, 1.0);
         let color = mix(base, accent, glow * glow * 0.30);
         *pixel = Rgba([channel(color.r), channel(color.g), channel(color.b), 255]);
+    }
+    let image = Arc::new(image);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(theme.id, image.clone());
     }
     image
 }

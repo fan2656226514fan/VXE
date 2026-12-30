@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
-    TranslateMessage, UnregisterClassW, WNDCLASSW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW,
+    RegisterClassW, TranslateMessage, UnregisterClassW, WNDCLASSW, WNDPROC, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -128,4 +128,20 @@ pub(crate) fn message_loop() {
 
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// 向隐藏窗口投递一条唤醒消息；窗口已销毁时静默失败。
+pub(crate) fn post_wake(hwnd: isize, message: u32) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: PostMessageW is thread-safe; a dead HWND only makes it fail.
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(hwnd as *mut std::ffi::c_void)),
+            message,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(0),
+        );
+    }
 }

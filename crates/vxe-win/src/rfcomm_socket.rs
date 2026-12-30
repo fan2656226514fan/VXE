@@ -22,10 +22,28 @@ const SOL_SOCKET: i32 = 0xFFFF;
 const SO_RCVTIMEO: i32 = 0x1006;
 /// `SO_SNDTIMEO`
 const SO_SNDTIMEO: i32 = 0x1005;
+/// `SO_ERROR`
+const SO_ERROR: i32 = 0x1007;
+/// `FIONBIO`
+const FIONBIO: i32 = -2147195266;
+const WSAEWOULDBLOCK: i32 = 10035;
+const WSAEINPROGRESS: i32 = 10036;
 /// `SOCK_STREAM`
 const SOCK_STREAM: i32 = 1;
 /// `WSAStartup` 需要的版本 2.2。
 const WINSOCK_VERSION: u16 = 0x0202;
+
+#[repr(C)]
+struct FdSet {
+    fd_count: u32,
+    fd_array: [Socket; 64],
+}
+
+#[repr(C)]
+struct TimeVal {
+    tv_sec: i32,
+    tv_usec: i32,
+}
 
 // SAFETY: 声明与 ws2_32 的文档化 ABI 一致（`system` 调用约定、`SOCKET` 是
 // `UINT_PTR`、所有指针参数都指向调用方存活的缓冲）。
@@ -37,6 +55,16 @@ unsafe extern "system" {
     fn send(s: Socket, buf: *const u8, len: i32, flags: i32) -> i32;
     fn recv(s: Socket, buf: *mut u8, len: i32, flags: i32) -> i32;
     fn setsockopt(s: Socket, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
+    fn getsockopt(s: Socket, level: i32, optname: i32, optval: *mut u8, optlen: *mut i32) -> i32;
+    fn ioctlsocket(s: Socket, cmd: i32, argp: *mut u32) -> i32;
+    fn select(
+        nfds: i32,
+        readfds: *mut FdSet,
+        writefds: *mut FdSet,
+        exceptfds: *mut FdSet,
+        timeout: *const TimeVal,
+    ) -> i32;
+    fn WSAGetLastError() -> i32;
     fn closesocket(s: Socket) -> i32;
 }
 
@@ -77,6 +105,46 @@ fn sockaddr_bth(bt_addr: u64, port: u32) -> SOCKADDR_BTH {
     }
 }
 
+fn timeout_to_timeval(timeout: Duration) -> TimeVal {
+    let secs = timeout.as_secs().min(i32::MAX as u64) as i32;
+    let usec = if secs == i32::MAX {
+        999_999
+    } else {
+        timeout.subsec_micros() as i32
+    };
+    TimeVal {
+        tv_sec: secs,
+        tv_usec: usec,
+    }
+}
+
+fn wait_connect_writable(socket: Socket, timeout: Duration) -> bool {
+    let mut set = FdSet {
+        fd_count: 1,
+        fd_array: [0; 64],
+    };
+    set.fd_array[0] = socket;
+    let timeval = timeout_to_timeval(timeout);
+    // SAFETY: set/timeval 在调用期间存活；select 只读取它们。
+    let ready = unsafe { select(0, std::ptr::null_mut(), &mut set, std::ptr::null_mut(), &timeval) };
+    if ready <= 0 {
+        return false;
+    }
+    let mut error = 0i32;
+    let mut len = std::mem::size_of::<i32>() as i32;
+    // SAFETY: error/len 是有效输出参数；getsockopt 按 i32 长度写入错误码。
+    let rc = unsafe {
+        getsockopt(
+            socket,
+            SOL_SOCKET,
+            SO_ERROR,
+            (&mut error as *mut i32).cast(),
+            &mut len,
+        )
+    };
+    rc == 0 && error == 0
+}
+
 /// 连到设备的 RFCOMM 通道；失败返回 `None`。
 ///
 /// `port` 必须是 SDP 查到的通道号。
@@ -87,7 +155,44 @@ pub fn connect_rfcomm(bt_addr: u64, port: u32, timeout: Duration) -> Option<Rfco
     if socket == INVALID_SOCKET {
         return None;
     }
+    let mut nonblocking = 1u32;
+    // SAFETY: nonblocking 是有效 u32 输出参数。
+    if unsafe { ioctlsocket(socket, FIONBIO, &mut nonblocking) } != 0 {
+        // SAFETY: `socket` 有效且只在这里关闭一次。
+        unsafe { closesocket(socket) };
+        return None;
+    }
 
+    let addr = sockaddr_bth(bt_addr, port);
+    // SAFETY: `addr` 是完整的 `SOCKADDR_BTH`，长度按其大小传入。
+    let rc = unsafe {
+        connect(
+            socket,
+            (&addr as *const SOCKADDR_BTH).cast(),
+            std::mem::size_of::<SOCKADDR_BTH>() as i32,
+        )
+    };
+    let connected = if rc == 0 {
+        true
+    } else {
+        // SAFETY: WSAGetLastError 无前置条件。
+        let error = unsafe { WSAGetLastError() };
+        (error == WSAEWOULDBLOCK || error == WSAEINPROGRESS)
+            && wait_connect_writable(socket, timeout)
+    };
+    if !connected {
+        // SAFETY: `socket` 有效且只在这里关闭一次。
+        unsafe { closesocket(socket) };
+        return None;
+    }
+
+    let mut blocking = 0u32;
+    // SAFETY: blocking 是有效 u32 输出参数。
+    if unsafe { ioctlsocket(socket, FIONBIO, &mut blocking) } != 0 {
+        // SAFETY: `socket` 有效且只在这里关闭一次。
+        unsafe { closesocket(socket) };
+        return None;
+    }
     // 收发都设超时：RFCOMM 没有「设备休眠不回话」的概念，超时就当读不到。
     let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
     // SAFETY: `millis` 是有效的 `i32` 值，`setsockopt` 按 `int` 长度读取。
@@ -106,21 +211,6 @@ pub fn connect_rfcomm(bt_addr: u64, port: u32, timeout: Duration) -> Option<Rfco
             (&millis as *const i32).cast(),
             std::mem::size_of::<i32>() as i32,
         );
-    }
-
-    let addr = sockaddr_bth(bt_addr, port);
-    // SAFETY: `addr` 是完整的 `SOCKADDR_BTH`，长度按其大小传入。
-    let rc = unsafe {
-        connect(
-            socket,
-            (&addr as *const SOCKADDR_BTH).cast(),
-            std::mem::size_of::<SOCKADDR_BTH>() as i32,
-        )
-    };
-    if rc != 0 {
-        // SAFETY: `socket` 有效且只在这里关闭一次。
-        unsafe { closesocket(socket) };
-        return None;
     }
     Some(RfcommSocket { socket })
 }
@@ -142,11 +232,19 @@ impl RfcommIo for RfcommSocket {
 }
 
 impl RfcommSocket {
-    /// 发一帧；`None` 表示发送失败或没发完。
+    /// 发一帧；`None` 表示发送失败。
     pub fn send_frame(&self, frame: &[u8]) -> Option<()> {
-        // SAFETY: `frame` 是调用方存活的只读缓冲，长度按 `frame.len()` 传入。
-        let sent = unsafe { send(self.socket, frame.as_ptr(), frame.len() as i32, 0) };
-        (sent >= 0 && sent as usize == frame.len()).then_some(())
+        let mut offset = 0usize;
+        while offset < frame.len() {
+            let len = (frame.len() - offset).min(i32::MAX as usize) as i32;
+            // SAFETY: `frame[offset..]` 是调用方存活的只读缓冲，长度不超过 i32::MAX。
+            let sent = unsafe { send(self.socket, frame[offset..].as_ptr(), len, 0) };
+            if sent <= 0 {
+                return None;
+            }
+            offset += sent as usize;
+        }
+        Some(())
     }
 
     /// 读一帧到 `buffer`；返回实际读到的字节数，`None` 表示超时或出错。
@@ -189,5 +287,13 @@ mod tests {
         // AF_BTH = 32，RFCOMM 协议号 = 3。
         assert_eq!(AF_BTH, 32);
         assert_eq!(windows::Win32::Devices::Bluetooth::BTHPROTO_RFCOMM, 3);
+    }
+
+    #[test]
+    fn connect_timeout_converts_to_timeval() {
+        let tv = super::timeout_to_timeval(std::time::Duration::from_millis(1500));
+        assert_eq!((tv.tv_sec, tv.tv_usec), (1, 500_000));
+        let tv = super::timeout_to_timeval(std::time::Duration::from_secs(u64::MAX));
+        assert_eq!((tv.tv_sec, tv.tv_usec), (i32::MAX, 999_999));
     }
 }

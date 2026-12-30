@@ -25,7 +25,7 @@
 //! on a `Div`: an element's transform API exists only for SVG sprites. The original
 //! `translateY(-1px)` lift and `brightness(1.06)` are therefore approximated with
 //! brighter hover fills (`brighten(accent, 1.06)`), and the 180 ms token is exposed
-//! by [`interaction_motion`] for callers that drive a `with_animation` themselves.
+//! as [`CONTROL_TRANSITION_MS`] for callers that drive a `with_animation` themselves.
 //! Focus rings are painted from `--focus` / `--focus-shadow` and are handled by the
 //! owning view where a `FocusHandle` is required (only [`TextField`] owns one).
 //!
@@ -33,7 +33,7 @@
 //!
 //! Button presses use an independent 80 ms downstroke and 280 ms release.
 //! Hover transitions are 180 ms (`--speed` / `--dur-fast`,
-//! [`MotionKind::Hover`]). The segmented control's selected item, the toggle knob
+//! `MotionKind::Hover`). The segmented control's selected item, the toggle knob
 //! and the fold chevron use the same duration.
 
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -53,7 +53,6 @@ use gpui_base::input::{Input, InputEditorStyle, InputEvent, InputState};
 
 use crate::icons::{self, DeviceIconName, LineIconName, TrayStyleIcon};
 use crate::metrics::Metrics;
-use crate::motion::{MotionKind, MotionSpec};
 use crate::text::FONT_BODY;
 use crate::theme::Theme;
 use crate::tokens::{Tokens, mix, parse_color as parse_css_color, split_top_level};
@@ -100,11 +99,6 @@ pub const TEXT_FIELD_HEIGHT: f32 = 34.0;
 
 /// Interactive transition duration in milliseconds (`--speed`, 180 ms).
 pub const CONTROL_TRANSITION_MS: f32 = 180.0;
-
-/// The motion spec shared by every interactive control (180 ms, `--ease-out`).
-pub fn interaction_motion() -> MotionSpec {
-    MotionKind::Hover.spec()
-}
 
 // -------------------------------------------------------------------------
 // Style context
@@ -1765,7 +1759,7 @@ pub fn toggle_knob_offset(checked: bool) -> f32 {
 ///
 /// Checked paints the accent track and border; unchecked uses `--toggle-track` /
 /// `--toggle-line`. Disabled is 0.45 opacity and inert. The 180 ms knob travel is
-/// the [`MotionKind::Hover`] duration; GPUI has no style transitions (module docs).
+/// the `MotionKind::Hover` duration; GPUI has no style transitions (module docs).
 pub fn toggle_switch(
     id: impl Into<ElementId>,
     checked: bool,
@@ -1865,6 +1859,7 @@ pub fn toggle_switch(
 // -------------------------------------------------------------------------
 
 /// Chip colour: charging always wins with `ink-good`, otherwise the caller colour.
+#[cfg(test)]
 pub fn state_chip_color(charging: bool, fallback: Rgba, good: Rgba) -> Rgba {
     if charging { good } else { fallback }
 }
@@ -1907,7 +1902,7 @@ pub fn state_chip(
 // Fold section
 // -------------------------------------------------------------------------
 
-/// Row sizing shared by [`fold_section`] and [`setting_row`].
+/// Row sizing shared by [`fold_section_with_progress`] and [`setting_row`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RowSize {
     /// Card-level row: 64 px tall, 18 px bold label.
@@ -1954,36 +1949,7 @@ pub fn fold_menu_progress(expanded: bool) -> f32 {
     if expanded { 1.0 } else { 0.0 }
 }
 
-/// A collapsible settings section.
-///
-/// The header carries the animated menu icon (progress `0.0`/`1.0`),
-/// the title and a right-aligned `收起` / `展开设置` hint. The body is rendered
-/// only while expanded: v1 has no height animation. Disabled folds are inert at
-/// 0.45 opacity.
-pub fn fold_section(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    expanded: bool,
-    disabled: bool,
-    size: RowSize,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    child: impl IntoElement,
-    style: ControlStyle,
-) -> impl IntoElement {
-    fold_section_with_progress(
-        id,
-        title,
-        expanded,
-        disabled,
-        size,
-        fold_menu_progress(expanded),
-        on_toggle,
-        child,
-        style,
-    )
-}
-
-/// [`fold_section`] with a caller-sampled menu progress (`0.0..=1.0`).
+/// A collapsible settings section with a caller-sampled menu progress (`0.0..=1.0`).
 pub fn fold_section_with_progress(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
@@ -2352,6 +2318,9 @@ impl TextField {
 
     /// Enable / disable editing and paint the 0.45 disabled opacity.
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled == disabled {
+            return;
+        }
         self.disabled = disabled;
         self.input
             .update(cx, |state, cx| state.set_disabled(disabled, cx));
@@ -2534,7 +2503,8 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
 }
 
 fn token_gradient(tokens: &Tokens, name: &str) -> Option<GradientSpec> {
-    parse_linear_gradient(tokens.raw(name)?)
+    let (angle, from, to) = crate::tokens::parse_linear_gradient(tokens.raw(name)?)?;
+    Some(GradientSpec { angle, from, to })
 }
 
 fn gradient_or(tokens: &Tokens, name: &str, fallback: Rgba) -> Background {
@@ -2545,42 +2515,6 @@ fn gradient_or(tokens: &Tokens, name: &str, fallback: Rgba) -> Background {
 
 fn parse_shadow_token(tokens: &Tokens, name: &str) -> Vec<ShadowSpec> {
     tokens.raw(name).map(parse_shadow_list).unwrap_or_default()
-}
-
-fn parse_linear_gradient(text: &str) -> Option<GradientSpec> {
-    let inner = text
-        .trim()
-        .strip_prefix("linear-gradient(")?
-        .strip_suffix(')')?;
-    let parts = split_top_level(inner, ',');
-    if parts.len() < 2 {
-        return None;
-    }
-    let (angle, stop_start) = match parts[0]
-        .trim()
-        .strip_suffix("deg")
-        .and_then(|value| value.trim().parse::<f32>().ok())
-    {
-        Some(angle) => (angle, 1),
-        None => (180.0, 0),
-    };
-    let stops = &parts[stop_start..];
-    if stops.len() < 2 {
-        return None;
-    }
-    let from = parse_color_stop(stops[0])?;
-    let to = parse_color_stop(stops[stops.len() - 1])?;
-    Some(GradientSpec { angle, from, to })
-}
-
-fn parse_color_stop(text: &str) -> Option<Rgba> {
-    let text = text.trim();
-    if let Some(space) = text.rfind(' ')
-        && text[space + 1..].ends_with('%')
-    {
-        return parse_css_color(text[..space].trim());
-    }
-    parse_css_color(text)
 }
 
 fn parse_shadow_list(text: &str) -> Vec<ShadowSpec> {
@@ -2852,7 +2786,6 @@ mod tests {
         assert_eq!(stepper_direction_for_wheel(12.0), 1);
         assert_eq!(stepper_direction_for_wheel(-12.0), -1);
         assert_eq!(stepper_direction_for_wheel(0.0), 0);
-        assert_eq!(interaction_motion().duration_ms, CONTROL_TRANSITION_MS);
     }
 
     #[test]
@@ -2900,12 +2833,8 @@ mod tests {
                 size(gpui::DevicePixels(128), gpui::DevicePixels(128))
             );
             let mut ink = [side, side, 0, 0];
-            for (i, pixel) in image
-                .as_bytes(0)
-                .expect("one frame")
-                .chunks_exact(4)
-                .enumerate()
-            {
+            let frame = image.as_bytes(0).expect("one frame");
+            for (i, pixel) in frame.as_chunks::<4>().0.iter().enumerate() {
                 if pixel[3] >= 128 {
                     let (x, y) = (i % side, i / side);
                     ink = [
@@ -3147,12 +3076,13 @@ mod tests {
         );
         let _ = toggle_switch("toggle", true, false, |_, _, _| {}, style);
         let _ = state_chip("充电中", true, style.tokens().good(), style);
-        let _ = fold_section(
+        let _ = fold_section_with_progress(
             "fold",
             "高级",
             true,
             false,
             RowSize::Sub,
+            fold_menu_progress(true),
             |_, _, _| {},
             div().child("body"),
             style,

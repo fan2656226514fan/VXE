@@ -298,6 +298,13 @@ pub fn normalize_brand(vendor: &str) -> String {
         "奥丁（俗称）Glorious" => "奥丁 Glorious",
         "联想" => "联想 Lenovo",
         "凌豹 Lingbao" => "凌豹 LEOBOG",
+        "MonsGeek" => "魔极客 MonsGeek",
+        "EPOS" => "音珀 EPOS",
+        "京东京造" => "京东京造 J.ZAO",
+        "多彩 / 英菲克" => "多彩 DELUX / 英菲克 Inphic",
+        "联想 拯救者" => "联想拯救者 Lenovo Legion",
+        "RIDLAG" => "赴极 RIDLAG",
+        "IROK" => "艾石头 IROK",
         "WOB" => "WOB / PMO",
         "PMO" => "WOB / PMO",
         "VGN / Fantech" => "VGN",
@@ -675,7 +682,7 @@ fn brand_sort_key(brand: &str) -> String {
 /// `capacity_em` = 型号名可用宽度 ÷ 字号（单位 em）。中文 1em、空格 0.3em、
 /// 大写/数字 0.62em、其余 ASCII 0.55em；估算偏保守，界面按估算行数固定行高。
 pub fn label_lines(label: &str, capacity_em: f32) -> usize {
-    if !(capacity_em > 0.0) {
+    if capacity_em.is_nan() || capacity_em <= 0.0 {
         return 1;
     }
     let units: f32 = label
@@ -737,17 +744,6 @@ pub struct LibraryCard {
     pub hint_height: f32,
 }
 
-impl LibraryCard {
-    /// 当前实际绘制的行数：折叠时最多 [`CARD_LIMIT`] 行，展开时为全部。
-    pub fn visible_row_count(&self) -> usize {
-        if self.expanded {
-            self.rows.len()
-        } else {
-            self.rows.len().min(CARD_LIMIT)
-        }
-    }
-}
-
 /// 空状态。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LibraryEmpty {
@@ -782,13 +778,6 @@ pub struct LibraryLayout {
 }
 
 impl LibraryCatalog {
-    /// 计算一次查询布局（所有品牌卡默认折叠）：搜索 → 分类过滤 → 品牌分组 → 5 行截断 → 两列分配。
-    ///
-    /// `label_capacity_em` 是型号名可用宽度（em）；固定 860 宽窗口下约 24.8 em。
-    pub fn layout(&self, query: &str, tab: LibraryTab, label_capacity_em: f32) -> LibraryLayout {
-        self.layout_with_expanded(query, tab, label_capacity_em, &HashSet::new())
-    }
-
     /// 计算一次查询布局：搜索 → 分类过滤 → 品牌分组 → 5 行截断 / 按品牌展开 → 两列分配。
     ///
     /// `expanded` 中的品牌若在当前结果里超过 [`CARD_LIMIT`] 行，则展开显示全部行；
@@ -1010,6 +999,14 @@ mod tests {
         ]
     }
 
+    fn collapsed_layout(
+        catalog: &LibraryCatalog,
+        query: &str,
+        tab: LibraryTab,
+    ) -> LibraryLayout {
+        catalog.layout_with_expanded(query, tab, 24.8, &HashSet::new())
+    }
+
     #[test]
     fn brand_aliases_fold_duplicates() {
         assert_eq!(normalize_brand("AJAZZ"), "黑爵 AJAZZ");
@@ -1018,10 +1015,17 @@ mod tests {
         assert_eq!(normalize_brand("VGN / Fantech"), "VGN");
         assert_eq!(normalize_brand("Royal Kludge"), "Royal Kludge / Bytech");
         assert_eq!(normalize_brand("凌豹 Lingbao"), "凌豹 LEOBOG");
+        assert_eq!(normalize_brand("MonsGeek"), "魔极客 MonsGeek");
+        assert_eq!(normalize_brand("RIDLAG"), "赴极 RIDLAG");
+        assert_eq!(normalize_brand("IROK"), "艾石头 IROK");
         assert_eq!(normalize_brand("Lofree"), "洛斐 Lofree");
         assert_eq!(normalize_brand("MpandaMouse"), "玄熊猫 MpandaMouse");
         assert_eq!(normalize_brand("奥丁（俗称）Glorious"), "奥丁 Glorious");
         assert_eq!(normalize_brand("联想"), "联想 Lenovo");
+        assert_eq!(normalize_brand("联想 拯救者"), "联想拯救者 Lenovo Legion");
+        assert_eq!(normalize_brand("京东京造"), "京东京造 J.ZAO");
+        assert_eq!(normalize_brand("多彩 / 英菲克"), "多彩 DELUX / 英菲克 Inphic");
+        assert_eq!(normalize_brand("EPOS"), "音珀 EPOS");
         assert_eq!(normalize_brand("  艾酷 Akko "), "艾酷 Akko");
         assert_eq!(normalize_brand(""), "其他");
     }
@@ -1087,7 +1091,7 @@ mod tests {
 
         let profiles = builtin_profiles();
         let catalog = collect(&profiles, &generic_fixture());
-        let all = catalog.layout("", LibraryTab::All, 24.8);
+        let all = collapsed_layout(&catalog, "", LibraryTab::All);
         assert_eq!(all.tab_counts[0], catalog.total());
         assert!(all.empty.is_none());
         assert_eq!(all.count_text, format!("共 {} 款", catalog.total()));
@@ -1097,7 +1101,7 @@ mod tests {
         let rows: usize = all.cards.iter().map(|card| card.rows.len()).sum();
         assert_eq!(rows, catalog.total());
 
-        let g75 = catalog.layout("g75", LibraryTab::All, 24.8);
+        let g75 = collapsed_layout(&catalog, "g75", LibraryTab::All);
         assert_eq!(g75.tab_counts[0], 2);
         assert_eq!(g75.count_text, "找到 2 款");
         let names: Vec<&str> = g75
@@ -1109,21 +1113,21 @@ mod tests {
         assert!(names.iter().any(|name| name.contains("G75 Pro")));
         assert!(names.iter().all(|name| name.to_lowercase().contains("g75")));
 
-        let two_words = catalog.layout("迈从 G75", LibraryTab::All, 24.8);
+        let two_words = collapsed_layout(&catalog, "迈从 G75", LibraryTab::All);
         assert_eq!(two_words.tab_counts[0], 2);
 
-        let logi = catalog.layout("hidpp", LibraryTab::All, 24.8);
+        let logi = collapsed_layout(&catalog, "hidpp", LibraryTab::All);
         assert_eq!(logi.tab_counts[0], 1);
         let row = &logi.cards[0].rows[0];
         assert_eq!(row.why, Some(WhyReason::Protocol("hidpp".to_owned())));
 
-        let vid = catalog.layout("373B:10C9", LibraryTab::All, 24.8);
+        let vid = collapsed_layout(&catalog, "373B:10C9", LibraryTab::All);
         assert_eq!(vid.tab_counts[0], 6);
         let row = &vid.cards[0].rows[0];
         assert_eq!(row.why, Some(WhyReason::Vids("373B:10C9".to_owned())));
         assert_eq!(row.why.as_ref().unwrap().prefix(), "VID:PID ");
 
-        let kw = catalog.layout("nearlink", LibraryTab::All, 24.8);
+        let kw = collapsed_layout(&catalog, "nearlink", LibraryTab::All);
         assert!(kw.tab_counts[0] >= 2);
         assert!(kw
             .cards
@@ -1136,8 +1140,8 @@ mod tests {
     fn category_tabs_counts_and_empty_states() {
         let profiles = builtin_profiles();
         let catalog = collect(&profiles, &generic_fixture());
-        let all = catalog.layout("", LibraryTab::All, 24.8);
-        let mouse = catalog.layout("", LibraryTab::Mouse, 24.8);
+        let all = collapsed_layout(&catalog, "", LibraryTab::All);
+        let mouse = collapsed_layout(&catalog, "", LibraryTab::Mouse);
         assert_eq!(mouse.tab_counts, all.tab_counts);
         assert_eq!(mouse.tab_counts[0], catalog.total());
         // Every visible card in Mouse only contains mouse entries.
@@ -1148,7 +1152,7 @@ mod tests {
         }
 
         // G75 exists only as keyboard: mouse tab shows empty with jump to all.
-        let empty = catalog.layout("G75", LibraryTab::Mouse, 24.8);
+        let empty = collapsed_layout(&catalog, "G75", LibraryTab::Mouse);
         assert_eq!(empty.tab_counts[0], 2);
         assert_eq!(empty.tab_counts[2], 2);
         assert_eq!(empty.count_text, "本类 0 款");
@@ -1161,7 +1165,7 @@ mod tests {
         assert!(state.text.contains("全部设备中有 2 款匹配"));
 
         // A query with no hits anywhere only offers clearing the search.
-        let none = catalog.layout("zzzz不存在", LibraryTab::All, 24.8);
+        let none = collapsed_layout(&catalog, "zzzz不存在", LibraryTab::All);
         assert_eq!(none.tab_counts, [0; 5]);
         assert_eq!(none.count_text, "找到 0 款");
         assert!(none.count_zero);
@@ -1171,12 +1175,12 @@ mod tests {
         assert!(state.text.contains("没有找到匹配“zzzz不存在”的设备"));
 
         // Keyboard tab with the same query shows only keyboard cards and labels.
-        let kb = catalog.layout("G75", LibraryTab::Keyboard, 24.8);
+        let kb = collapsed_layout(&catalog, "G75", LibraryTab::Keyboard);
         assert_eq!(kb.count_text, "本类 2 款");
         assert!(!kb.count_zero);
         assert!(kb.empty.is_none());
         let row = &kb.cards[0].rows[0];
-        assert_eq!(kb.cards[0].count_text, "2 / 14 款");
+        assert_eq!(kb.cards[0].count_text, "2 / 17 款");
         assert!(catalog.entries[row.entry].label.contains("G75"));
         assert_eq!(catalog.entries[row.entry].kind, DeviceKind::Keyboard);
     }
@@ -1185,7 +1189,7 @@ mod tests {
     fn card_rows_clamp_at_five_and_two_columns_stay_balanced() {
         let profiles = builtin_profiles();
         let catalog = collect(&profiles, &generic_fixture());
-        let layout = catalog.layout("", LibraryTab::All, 24.8);
+        let layout = collapsed_layout(&catalog, "", LibraryTab::All);
 
         // 迈从 has >5 models: clamped to 5 visible rows with a scroll hint.
         let mchose = layout
@@ -1281,7 +1285,7 @@ mod tests {
     fn expanded_brand_card_reveals_all_rows_and_recomputes_layout() {
         let profiles = builtin_profiles();
         let catalog = collect(&profiles, &generic_fixture());
-        let collapsed = catalog.layout("", LibraryTab::All, 24.8);
+        let collapsed = collapsed_layout(&catalog, "", LibraryTab::All);
         let brand = collapsed
             .cards
             .iter()
@@ -1296,7 +1300,6 @@ mod tests {
             .expect("collapsed card");
         assert!(collapsed_card.clamped);
         assert!(!collapsed_card.expanded);
-        assert_eq!(collapsed_card.visible_row_count(), CARD_LIMIT);
         assert_eq!(collapsed_card.remaining, collapsed_card.rows.len() - CARD_LIMIT);
         assert_eq!(collapsed_card.hint_height, SCROLL_HINT_H);
         let first_five: f32 = collapsed_card
@@ -1324,7 +1327,6 @@ mod tests {
         assert!(expanded_card.clamped);
         assert!(expanded_card.expanded);
         assert_eq!(expanded_card.remaining, 0);
-        assert_eq!(expanded_card.visible_row_count(), expanded_card.rows.len());
         assert_eq!(expanded_card.hint_height, SCROLL_HINT_H);
         assert_eq!(expanded_card.list_height, LIST_PAD_Y * 2.0 + all_rows);
         // 展开后不再需要卡内滚动。
@@ -1361,7 +1363,6 @@ mod tests {
             .unwrap();
         assert_eq!(before.height, after.height);
         assert!(!after.expanded);
-        assert_eq!(after.visible_row_count(), after.rows.len());
         assert_eq!(
             expanded.column_heights[0],
             column_height(&expanded.cards[..expanded.column_split])
@@ -1404,7 +1405,6 @@ mod tests {
         assert!(!g75_card.clamped);
         assert!(!g75_card.expanded);
         assert_eq!(g75_card.hint_height, 0.0);
-        assert_eq!(g75_card.visible_row_count(), 2);
         assert!(g75
             .cards
             .iter()
@@ -1492,6 +1492,31 @@ mod tests {
         assert!(cut.starts_with('…') || cut.ends_with('…'));
         assert!(cut.contains("HID++"));
         assert!(cut.chars().count() <= 22);
+    }
+
+    #[test]
+    fn pinyin_covers_model_labels_and_common_brand_order() {
+        // 常用品牌排序：补字后按拼音（含声调）稳定排序。
+        assert!(sort_key("杜伽") < sort_key("魔咖"));
+        assert!(sort_key("华为") < sort_key("惠普"));
+        assert!(sort_key("玄熊猫") < sort_key("竹林鸟"));
+
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = crate::battery::models::load(&profiles);
+        let mut missing = Vec::new();
+        for model in models.values() {
+            for text in [&model.label, &model.vendor] {
+                for c in text.chars() {
+                    if is_han(c) && pinyin::pinyin(c).is_none() {
+                        missing.push(c);
+                    }
+                }
+            }
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(missing.is_empty(), "缺少拼音映射: {missing:?}");
     }
 
     #[test]

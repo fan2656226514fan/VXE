@@ -307,18 +307,36 @@ pub fn primary_screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
-pub fn notification_area_rect() -> Option<(i32, i32, i32, i32)> {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect};
+/// 主屏任务栏窗口（`Shell_TrayWnd`）；explorer 重启间隙可能不存在。
+fn shell_tray_window() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
     use windows::core::w;
-    // SAFETY: Explorer class names are terminated and each out pointer is valid until return.
-    unsafe {
-        let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
-        let area = FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), None).ok()?;
-        let mut rect = RECT::default();
-        GetWindowRect(area, &mut rect).ok()?;
-        Some((rect.left, rect.top, rect.right, rect.bottom))
-    }
+    // SAFETY: class name is NUL-terminated; a missing taskbar only yields an error.
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() }
+}
+
+fn window_rect(window: windows::Win32::Foundation::HWND) -> Option<Rect> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut rect = RECT::default();
+    // SAFETY: `window` is a live handle and `rect` is a valid out-parameter.
+    unsafe { GetWindowRect(window, &mut rect).ok()? };
+    Some(Rect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    })
+}
+
+pub fn notification_area_rect() -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
+    use windows::core::w;
+    let taskbar = shell_tray_window()?;
+    // SAFETY: Explorer class names are terminated; window handle comes from the taskbar query.
+    let area = unsafe { FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), None).ok()? };
+    let rect = window_rect(area)?;
+    Some((rect.left, rect.top, rect.right, rect.bottom))
 }
 
 /// 桌面窗口（Progman / WorkerW / 桌面图标宿主）不是全屏应用：点击桌面、刷新或显示桌面时
@@ -352,18 +370,15 @@ fn is_desktop_class(class: &str) -> bool {
 pub fn foreground_fullscreen() -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetForegroundWindow, GetWindowRect, IsZoomed,
+        GetForegroundWindow, GetWindowRect, IsZoomed,
     };
-    use windows::core::w;
     // SAFETY: window handles are queried; rect is a valid out-parameter.
     unsafe {
         let foreground = GetForegroundWindow();
         if foreground.0.is_null() || desktop_window(foreground) {
             return false;
         }
-        if let Ok(shell) = FindWindowW(w!("Shell_TrayWnd"), None)
-            && foreground == shell
-        {
+        if shell_tray_window().is_some_and(|shell| foreground == shell) {
             return false;
         }
         if IsZoomed(foreground).as_bool() {
@@ -401,21 +416,8 @@ pub fn covers_monitor(window: Rect, monitor: Rect) -> bool {
 // shortcut: 只读主屏 Shell_TrayWnd；Win10 副屏 Shell_SecondaryTrayWnd 不处理，后续需要再扩。
 #[cfg(windows)]
 pub fn taskbar_rect() -> Option<Rect> {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
-    use windows::core::w;
-    // SAFETY: class name is NUL-terminated and the out rect is valid for the call.
-    unsafe {
-        let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
-        let mut rect = RECT::default();
-        GetWindowRect(taskbar, &mut rect).ok()?;
-        Some(Rect {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-        })
-    }
+    let taskbar = shell_tray_window()?;
+    window_rect(taskbar)
 }
 
 /// 任务栏可见厚度（物理 px）：自动隐藏时任务栏窗口整体平移出屏幕，矩形高度/宽度不变，
@@ -445,36 +447,19 @@ pub struct TaskbarState {
 /// 读取主屏任务栏状态；任务栏不存在（explorer 重启间隙）时返回 `None`。
 #[cfg(windows)]
 pub fn taskbar_state() -> Option<TaskbarState> {
-    use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect};
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
     use windows::core::w;
-    // SAFETY: Explorer class names are NUL-terminated and each out rect is valid.
+    let taskbar_window = shell_tray_window()?;
+    let taskbar = window_rect(taskbar_window)?;
+    let tray = unsafe {
+        FindWindowExW(Some(taskbar_window), None, w!("TrayNotifyWnd"), None).ok()
+    }
+    .and_then(window_rect);
+    // SAFETY: the taskbar handle comes from the live shell query.
     unsafe {
-        let taskbar_window = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
-        let mut rect = RECT::default();
-        GetWindowRect(taskbar_window, &mut rect).ok()?;
-        let taskbar = Rect {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-        };
-        let tray = FindWindowExW(Some(taskbar_window), None, w!("TrayNotifyWnd"), None)
-            .ok()
-            .and_then(|area| {
-                let mut tray_rect = RECT::default();
-                GetWindowRect(area, &mut tray_rect)
-                    .ok()
-                    .map(|_| Rect {
-                        left: tray_rect.left,
-                        top: tray_rect.top,
-                        right: tray_rect.right,
-                        bottom: tray_rect.bottom,
-                    })
-            });
         let obstacles = taskbar_obstacles(taskbar_window);
         let vertical = taskbar.height() > taskbar.width();
         let (screen_w, screen_h) = primary_screen_size();

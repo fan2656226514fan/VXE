@@ -17,7 +17,7 @@ use std::fmt;
 use std::ptr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vxe_core::taskbar::{TaskbarColor, TaskbarItem, TaskbarStyle};
 use vxe_core::taskbar_icon::{self, DeviceIcon, RgbaImage};
@@ -78,6 +78,8 @@ const OVERLAY_TIMER_ID: usize = 1;
 const OVERLAY_TIMER_MS: u32 = 1000;
 /// Z 序巡检：任务栏被激活/前台变化抬到覆盖窗之上时，重新插回任务栏上方。
 const ZORDER_TIMER_ID: usize = 2;
+/// 兜底巡检间隔：事件脏标记已即时触发置顶，静默期间降低 SetWindowPos 频率。
+const ZORDER_REASSERT_MS: u64 = 1000;
 const ZORDER_TIMER_MS: u32 = 100;
 /// 拖动中轮询左键与光标：非前台窗口的 SetCapture 在窗口外不可靠。
 const DRAG_TIMER_ID: usize = 3;
@@ -308,42 +310,46 @@ impl Drop for TaskbarHandle {
 /// 启动任务栏效果 overlay 线程。
 pub fn start() -> Result<(TaskbarHandle, Receiver<TaskbarEvent>), TaskbarError> {
     let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, TaskbarError>>();
+    let (gate_tx, gate_rx) = mpsc::channel::<bool>();
     let (events_tx, events_rx) = mpsc::channel::<TaskbarEvent>();
     let (commands_tx, commands_rx) = mpsc::channel::<TaskbarCommand>();
     let join = thread::Builder::new()
         .name("vxe-taskbar".to_owned())
-        .spawn(move || overlay_thread(commands_rx, events_tx, ready_tx))
+        .spawn(move || overlay_thread(commands_rx, events_tx, ready_tx, gate_rx))
         .map_err(|error| TaskbarError::Spawn(error.to_string()))?;
     match ready_rx.recv_timeout(START_TIMEOUT) {
-        Ok(Ok(hwnd)) => Ok((
-            TaskbarHandle {
-                commands: commands_tx,
-                hwnd,
-                join: Some(join),
-            },
-            events_rx,
-        )),
+        Ok(Ok(hwnd)) => {
+            let _ = gate_tx.send(true);
+            Ok((
+                TaskbarHandle {
+                    commands: commands_tx,
+                    hwnd,
+                    join: Some(join),
+                },
+                events_rx,
+            ))
+        }
         Ok(Err(error)) => {
+            let _ = gate_tx.send(false);
             let _ = join.join();
             Err(error)
         }
-        Err(_) => Err(TaskbarError::StartupTimeout),
+        Err(_) => {
+            let _ = gate_tx.send(false);
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !join.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if join.is_finished() {
+                let _ = join.join();
+            }
+            Err(TaskbarError::StartupTimeout)
+        }
     }
 }
 
 fn wake(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
-    // SAFETY: PostMessageW is thread-safe; a dead HWND only makes it fail.
-    unsafe {
-        let _ = PostMessageW(
-            Some(HWND(hwnd as *mut c_void)),
-            WM_APP_WAKE,
-            WPARAM(0),
-            LPARAM(0),
-        );
-    }
+    crate::hidden_window::post_wake(hwnd, WM_APP_WAKE);
 }
 
 // ---------------------------------------------------------------------------
@@ -1243,6 +1249,8 @@ struct OverlayState {
     drag: Option<DragState>,
     track_hook: Option<HWINEVENTHOOK>,
     tracked_taskbar: Option<isize>,
+    zorder_dirty: bool,
+    last_zorder_assert: Option<Instant>,
 }
 
 impl OverlayState {
@@ -1353,6 +1361,8 @@ impl OverlayState {
             drag: None,
             track_hook: None,
             tracked_taskbar: None,
+            zorder_dirty: true,
+            last_zorder_assert: None,
         };
         state.sync_track_hook();
         Ok(state)
@@ -1439,6 +1449,7 @@ impl OverlayState {
     fn hide(&mut self) {
         if self.shown {
             self.shown = false;
+            self.zorder_dirty = true;
             // SAFETY: owned top-level window.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -1446,7 +1457,7 @@ impl OverlayState {
         }
     }
 
-    fn present(&self, pos: (i32, i32)) -> bool {
+    fn present(&mut self, pos: (i32, i32)) -> bool {
         let Some(surface) = self.gfx.surface.as_ref() else {
             return false;
         };
@@ -1485,6 +1496,7 @@ impl OverlayState {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
+            self.zorder_dirty = true;
             self.ensure_above_taskbar();
         }
         ok
@@ -1697,9 +1709,18 @@ impl OverlayState {
 
     /// 任务栏被激活/前台变化（开始菜单、点击任务栏等）时会抬到覆盖窗之上；Z 序巡检
     /// 直接把覆盖窗重新置顶（只调 z 序）。不先用 `GetWindow`/`EnumWindows` 判断当前次序：
-    /// 任务栏刚被激活的瞬间这些枚举拿不到任务栏窗口，判断会失效。
-    fn ensure_above_taskbar(&self) {
+    /// 任务栏刚被激活的瞬间这些枚举拿不到任务栏窗口，判断会失效。事件触发置脏，
+    /// 静默时最多每秒兜底对齐一次，避免每 100ms 无条件 SetWindowPos。
+    fn ensure_above_taskbar(&mut self) {
         if !self.shown {
+            return;
+        }
+        let now = Instant::now();
+        if !self.zorder_dirty
+            && self
+                .last_zorder_assert
+                .is_some_and(|last| now.duration_since(last) < Duration::from_millis(ZORDER_REASSERT_MS))
+        {
             return;
         }
         // SAFETY: owned layered window; only z-order is adjusted.
@@ -1714,12 +1735,23 @@ impl OverlayState {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
+        self.zorder_dirty = false;
+        self.last_zorder_assert = Some(now);
     }
 }
 
 impl Drop for OverlayState {
     fn drop(&mut self) {
         self.uninstall_track_hook();
+        // SAFETY: 启动握手取消/异常退出时窗口仍存活；补销毁避免窗口与定时器泄漏。
+        unsafe {
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = KillTimer(Some(self.hwnd), OVERLAY_TIMER_ID);
+                let _ = KillTimer(Some(self.hwnd), ZORDER_TIMER_ID);
+                let _ = KillTimer(Some(self.hwnd), DRAG_TIMER_ID);
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
         // SAFETY: window is already destroyed or being torn down on its own thread.
         if self.class_registered {
             self.class_registered = false;
@@ -1737,6 +1769,7 @@ fn overlay_thread(
     commands: Receiver<TaskbarCommand>,
     events: Sender<TaskbarEvent>,
     ready: Sender<Result<isize, TaskbarError>>,
+    gate: Receiver<bool>,
 ) {
     let state = match OverlayState::create(commands, events) {
         Ok(state) => state,
@@ -1747,7 +1780,18 @@ fn overlay_thread(
     };
     let hwnd = state.hwnd.0 as isize;
     OVERLAY.with(|slot| *slot.borrow_mut() = Some(state));
-    let _ = ready.send(Ok(hwnd));
+    if ready.send(Ok(hwnd)).is_err() {
+        let taken = OVERLAY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        OVERLAY_HWND.with(|cell| cell.set(0));
+        return;
+    }
+    if !gate.recv_timeout(START_TIMEOUT).unwrap_or(false) {
+        let taken = OVERLAY.with(|slot| slot.borrow_mut().take());
+        drop(taken);
+        OVERLAY_HWND.with(|cell| cell.set(0));
+        return;
+    }
 
     let mut message = MSG::default();
     loop {
@@ -1842,6 +1886,7 @@ unsafe extern "system" fn overlay_proc(
     };
     let mut keep = true;
     let result = if state.taskbar_created != 0 && msg == state.taskbar_created {
+        state.zorder_dirty = true;
         state.sync_track_hook();
         state.revalidate(true);
         LRESULT(0)
@@ -1880,10 +1925,12 @@ unsafe extern "system" fn overlay_proc(
             }
             WM_APP_TRACK => {
                 TRACK_QUEUED.with(|queued| queued.set(false));
+                state.zorder_dirty = true;
                 state.revalidate(false);
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+                state.zorder_dirty = true;
                 state.revalidate(false);
                 LRESULT(0)
             }

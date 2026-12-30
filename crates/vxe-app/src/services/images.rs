@@ -42,6 +42,10 @@ const PNG_SIZE_CEILING: usize = 5 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 90;
 /// Preview decode cap keeps one wall paper under ~6 MiB of resident RGBA.
 pub const PREVIEW_MAX_SIDE: u32 = 1600;
+/// 全量解码前的像素上限，防止压缩炸弹耗尽内存。
+const MAX_DECODE_PIXELS: u64 = 40_000_000;
+/// 存储图片读取上限（含 data URL/base64 膨胀）。
+const STORED_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// One encoded picture ready to be stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +285,152 @@ pub fn detect_mime(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// 轻量读取图片头部的宽高，不进行完整解码。
+fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    match detect_mime(bytes)? {
+        "image/png" => {
+            if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+                return None;
+            }
+            let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+            let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+            Some((width, height))
+        }
+        "image/gif" => {
+            if bytes.len() < 10 {
+                return None;
+            }
+            let width = u32::from(u16::from_le_bytes(bytes[6..8].try_into().ok()?));
+            let height = u32::from(u16::from_le_bytes(bytes[8..10].try_into().ok()?));
+            Some((width, height))
+        }
+        "image/bmp" => {
+            if bytes.len() < 26 {
+                return None;
+            }
+            let dib = u32::from_le_bytes(bytes[14..18].try_into().ok()?);
+            if dib == 12 {
+                let width = u32::from(u16::from_le_bytes(bytes[18..20].try_into().ok()?));
+                let height = u32::from(u16::from_le_bytes(bytes[20..22].try_into().ok()?));
+                Some((width, height))
+            } else {
+                let width = i32::from_le_bytes(bytes[18..22].try_into().ok()?);
+                let height = i32::from_le_bytes(bytes[22..26].try_into().ok()?).unsigned_abs();
+                Some((width.unsigned_abs(), height))
+            }
+        }
+        "image/webp" => {
+            if bytes.len() < 30 {
+                return None;
+            }
+            match &bytes[12..16] {
+                b"VP8X" => {
+                    let width = 1
+                        + u32::from(bytes[24])
+                        + (u32::from(bytes[25]) << 8)
+                        + (u32::from(bytes[26]) << 16);
+                    let height = 1
+                        + u32::from(bytes[27])
+                        + (u32::from(bytes[28]) << 8)
+                        + (u32::from(bytes[29]) << 16);
+                    Some((width, height))
+                }
+                b"VP8 " => {
+                    if bytes.len() < 30 || &bytes[23..26] != &[0x9d, 0x01, 0x2a] {
+                        return None;
+                    }
+                    let width = u32::from(u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3fff);
+                    let height =
+                        u32::from(u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3fff);
+                    Some((width, height))
+                }
+                b"VP8L" => {
+                    if bytes.len() < 25 || bytes[20] != 0x2f {
+                        return None;
+                    }
+                    let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+                    let width = 1 + (bits & 0x3fff);
+                    let height = 1 + ((bits >> 14) & 0x3fff);
+                    Some((width, height))
+                }
+                _ => None,
+            }
+        }
+        "image/jpeg" => {
+            let mut index = 2usize;
+            while index + 4 <= bytes.len() {
+                if bytes[index] != 0xff {
+                    index += 1;
+                    continue;
+                }
+                while index < bytes.len() && bytes[index] == 0xff {
+                    index += 1;
+                }
+                if index >= bytes.len() {
+                    return None;
+                }
+                let marker = bytes[index];
+                index += 1;
+                match marker {
+                    0xd8 | 0xd9 | 0x01 | 0xd0..=0xd7 => continue,
+                    _ => {}
+                }
+                if index + 2 > bytes.len() {
+                    return None;
+                }
+                let length = usize::from(u16::from_be_bytes([bytes[index], bytes[index + 1]]));
+                if length < 2 || index + length > bytes.len() {
+                    return None;
+                }
+                let is_sof = matches!(
+                    marker,
+                    0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+                );
+                if is_sof {
+                    if length < 7 {
+                        return None;
+                    }
+                    let height = u32::from(u16::from_be_bytes([bytes[index + 3], bytes[index + 4]]));
+                    let width = u32::from(u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]));
+                    return Some((width, height));
+                }
+                index += length;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn check_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("图片解码失败".to_owned());
+    }
+    if u64::from(width).saturating_mul(u64::from(height)) > MAX_DECODE_PIXELS {
+        return Err("图片尺寸过大，无法解码".to_owned());
+    }
+    Ok(())
+}
+
+fn decode_bounded_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    if let Some((width, height)) = image_dimensions(bytes) {
+        check_dimensions(width, height)?;
+    }
+    let decoded = image::load_from_memory(bytes).map_err(|err| format!("图片解码失败：{err}"))?;
+    check_dimensions(decoded.width(), decoded.height())?;
+    Ok(decoded)
+}
+
+fn read_limited(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= limit).then_some(bytes)
+}
+
 // ---------------------------------------------------------------------------
 // Decode / downscale / encode
 // ---------------------------------------------------------------------------
@@ -429,7 +579,19 @@ pub fn prepare_image(
     }
     let mime = detect_mime(source)
         .ok_or_else(|| "不是支持的图片格式（png / jpg / webp / gif / bmp）".to_owned())?;
-    let decoded = image::load_from_memory(source).map_err(|err| format!("图片解码失败：{err}"))?;
+    if let Some((width, height)) = image_dimensions(source) {
+        check_dimensions(width, height)?;
+        let (target_w, target_h) = resize_dimensions(width, height, max_side);
+        if (target_w, target_h) == (width, height) && matches!(mime, "image/png" | "image/jpeg") {
+            return Ok(PreparedImage {
+                bytes: source.to_vec(),
+                mime,
+                width,
+                height,
+            });
+        }
+    }
+    let decoded = decode_bounded_image(source)?;
     let (target_w, target_h) = resize_dimensions(decoded.width(), decoded.height(), max_side);
     let resized = (target_w, target_h) != (decoded.width(), decoded.height());
     if !resized && matches!(mime, "image/png" | "image/jpeg") {
@@ -502,7 +664,8 @@ pub fn prepare_card_image_from_path(path: &Path) -> Result<PreparedImage, String
 
 /// Read + prepare a wallpaper from disk.
 pub fn prepare_background_image_from_path(path: &Path) -> Result<PreparedImage, String> {
-    let bytes = std::fs::read(path).map_err(|err| format!("读取图片失败：{err}"))?;
+    let bytes = read_limited(path, BACKGROUND_MAX_INPUT_BYTES)
+        .ok_or_else(|| "读取图片失败或文件过大".to_owned())?;
     prepare_background_image(&bytes)
 }
 
@@ -567,11 +730,15 @@ pub fn write_background(image: Option<&PreparedImage>) -> Result<(), String> {
 }
 
 fn stored_bytes(path: &Path) -> Option<Vec<u8>> {
-    let raw = std::fs::read(path).ok()?;
+    let raw = read_limited(path, STORED_MAX_BYTES)?;
     if raw.starts_with(b"data:image/") {
         let text = String::from_utf8_lossy(&raw);
         let (_, payload) = text.split_once(',')?;
-        base64_decode(payload.trim())
+        let bytes = base64_decode(payload.trim())?;
+        if let Some((width, height)) = image_dimensions(&bytes) {
+            check_dimensions(width, height).ok()?;
+        }
+        Some(bytes)
     } else {
         Some(raw)
     }
@@ -583,7 +750,7 @@ pub fn read_card_picture(id: &str) -> Option<RgbaImage> {
 }
 
 fn decode_card_bytes(bytes: &[u8]) -> Option<RgbaImage> {
-    let image = image::load_from_memory(bytes).ok()?;
+    let image = decode_bounded_image(&bytes).ok()?;
     let (w, h) = resize_dimensions(image.width(), image.height(), CARD_MAX_SIDE);
     if (w, h) == (image.width(), image.height()) {
         Some(image.into_rgba8())
@@ -634,7 +801,7 @@ pub fn read_background_preview() -> Option<RgbaImage> {
 fn read_background_preview_from_path(path: &Path) -> Option<RgbaImage> {
     let bytes = stored_bytes(path)?;
     detect_mime(&bytes)?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
+    let decoded = decode_bounded_image(&bytes).ok()?;
     drop(bytes); // Release the encoded payload before resizing the decoded pixels.
     Some(preview_rgba(decoded))
 }

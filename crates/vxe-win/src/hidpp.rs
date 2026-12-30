@@ -34,8 +34,9 @@ const ROOT_FEATURE_INDEX: u8 = 0x00;
 const FEATURE_UNIFIED_BATTERY: u16 = 0x1004;
 /// Battery Level Status：旧固件的电量百分比特性。
 const FEATURE_BATTERY_STATUS: u16 = 0x1000;
-/// Battery Voltage and Status：只给电压，**不伪造百分比**。
+/// Battery Voltage and Status：只给电压，按锂电电压曲线折算百分比（G502 LIGHTSPEED 等）。
 const FEATURE_VOLTAGE_STATUS: u16 = 0x1001;
+const FEATURE_ADC_MEASUREMENT: u16 = 0x1F20;
 /// Device Information：fn0 返回 4 字节 unit ID（载荷 `[1..5]`）。
 const FEATURE_DEVICE_INFO: u16 = 0x0003;
 /// Device Name：fn0 长度、fn1 分块 UTF-8（每块 ≤16 字节）、fn2 类型字节。
@@ -69,20 +70,51 @@ const SHORT_PREFERRED_PIDS: &[u16] = &[
     0xC517, 0xC518, 0xC51A, 0xC51B, 0xC521, 0xC525, 0xC526, 0xC52B, 0xC52E, 0xC52F, 0xC531,
     0xC532, 0xC534, 0xC537, 0xC542,
 ];
-/// 已知有线直连鼠标 PID（只探直连 0xFF，不遍历接收器槽位）。
-const KNOWN_WIRED_PIDS: &[u16] = &[0xC0A8, 0xC0A9];
+/// 已知有线直连鼠标 PID（只探直连 0xFF，不遍历接收器槽位）；含 G502 LIGHTSPEED 有线 0xC08D。
+const KNOWN_WIRED_PIDS: &[u16] = &[0xC0A8, 0xC0A9, 0xC08D];
 /// 已知纯 HID++ 2.0 接收器/有线设备：无 HID++ 1.0 老寄存器回退，空槽不白等短集合。
 const MODERN_HIDPP2_PIDS: &[u16] = &[
     0xC0A8, 0xC0A9, 0xC539, 0xC53A, 0xC53F, 0xC541, 0xC543, 0xC545, 0xC547, 0xC54D, 0xC54F,
 ];
 /// 死端点负缓存：打不通的槽位两分钟内不再试。
 const DEAD_ENDPOINT_TTL: Duration = Duration::from_secs(120);
-/// 确认只报电压的设备永远出不了百分比，用长冷却避免反复探测。
-const VOLTAGE_ONLY_TTL: Duration = Duration::from_secs(3600);
 /// 单次问答超时：已知偏好时同格式重试 2 次共 0.35s，覆盖 100~300ms 唤醒且空槽不阻塞。
 const EXCHANGE_TIMEOUT_MS: u32 = 175;
 /// HID++ 1.0 老寄存器读超时。
 const OLD_REGISTER_TIMEOUT_MS: u32 = 250;
+
+/// 键鼠 `0x1001` 电池电压曲线（Solaar / myfinder / HaloBattery 同款）：mV → %。
+const BATTERY_VOLTAGE_CURVE: &[(i32, i32)] = &[
+    (4186, 100),
+    (4067, 90),
+    (3989, 80),
+    (3922, 70),
+    (3859, 60),
+    (3811, 50),
+    (3778, 40),
+    (3751, 30),
+    (3717, 20),
+    (3671, 10),
+    (3646, 5),
+    (3579, 2),
+    (3500, 0),
+];
+
+/// ADC Measurement（0x1F20）锂电曲线（vigil-watt adcLithium）：4030mV=100% … 3399mV=0%。
+const ADC_VOLTAGE_CURVE: &[(i32, i32)] = &[
+    (4030, 100),
+    (3951, 90),
+    (3828, 80),
+    (3762, 70),
+    (3716, 60),
+    (3677, 50),
+    (3643, 40),
+    (3611, 30),
+    (3579, 20),
+    (3546, 10),
+    (3499, 5),
+    (3399, 0),
+];
 
 /// 只给电压的罗技耳机：按型号曲线折算百分比。
 ///
@@ -495,6 +527,24 @@ fn remember_report_preference(path: &str, long: bool) {
     preferences.insert(path.to_string(), long);
 }
 
+/// 仅在尚无记录时按接口报告集合写入初始偏好，不覆盖问答学到的真实偏好。
+fn seed_report_preference(path: &str, long: bool) {
+    let mut preferences = lock(REPORT_PREFERENCE.get_or_init(|| Mutex::new(HashMap::new())));
+    if preferences.contains_key(path) {
+        return;
+    }
+    if preferences.len() >= 64 {
+        preferences.clear();
+    }
+    preferences.insert(path.to_string(), long);
+}
+
+fn forget_report_preference(path: &str) {
+    if let Some(preferences) = REPORT_PREFERENCE.get() {
+        lock(preferences).remove(path);
+    }
+}
+
 fn exchange_detailed(path: &str, request: &FrameRequest) -> Result<Vec<u8>, BlockedReason> {
     if crate::discover::scan_should_abort() {
         return Err(BlockedReason::ReadTimeout);
@@ -525,6 +575,8 @@ fn exchange_detailed(path: &str, request: &FrameRequest) -> Result<Vec<u8>, Bloc
             Err(error) => failure = merge_blocked(failure, blocked_from_io(error)),
         }
     }
+    // 全部尝试失败后清掉旧偏好，下次扫描重新按接口格式播种并探测。
+    forget_report_preference(path);
     Err(failure.unwrap_or(BlockedReason::ReadTimeout))
 }
 
@@ -597,14 +649,51 @@ fn parse_battery_status(resp: &[u8]) -> Option<(u8, bool)> {
     Some((level, (1..=4).contains(&status)))
 }
 
-/// 电压（`0x1001`）应答 → 毫伏；只用于确认设备支持电量上报。
+/// 电压（`0x1001`）应答 → 毫伏。长报告载荷从 `[4]` 起：`[4]`=mV 高、`[5]`=mV 低、`[6]`=flags。
 fn parse_voltage_mv(resp: &[u8]) -> Option<u16> {
     if is_error(resp) {
         return None;
     }
-    let hi = u16::from(*resp.get(7)?);
-    let lo = u16::from(*resp.get(8)?);
+    let hi = u16::from(*resp.get(4)?);
+    let lo = u16::from(*resp.get(5)?);
     Some((hi << 8) | lo)
+}
+
+/// Battery Voltage and Status（`0x1001`）应答 → (电量, 充电)。
+///
+/// G502 LIGHTSPEED 这类机型没有百分比字段，按 Solaar 锂电曲线把电压折算成百分比。
+/// flags bit7 表示外部供电：低 3 位 1 = 充满（直接 100%）、2 = 未充电，
+/// 其余按供电中处理且封顶 99%（避免未真正充满时虚报 100%）。
+fn parse_voltage_reading(resp: &[u8]) -> Option<(u8, bool)> {
+    let mv = i32::from(parse_voltage_mv(resp)?);
+    if !(2500..=5000).contains(&mv) {
+        return None;
+    }
+    let flags = *resp.get(6)?;
+    let percent = voltage_level(mv, BATTERY_VOLTAGE_CURVE).unwrap_or(0);
+    if flags & 0x80 == 0 {
+        return Some((percent, false));
+    }
+    match flags & 0x07 {
+        1 => Some((100, true)),
+        2 => Some((percent, false)),
+        _ => Some((percent.min(99), true)),
+    }
+}
+
+/// ADC Measurement（`0x1F20` 功能 0）：大端 mV + flags（01 放电 / 03 充电 / 07 充满），
+/// 其余状态（含 0F）保留电压换算但充电未知（按未充电处理）；毫伏范围 2000..5500。
+fn parse_adc_measurement(resp: &[u8]) -> Option<(u8, bool)> {
+    if is_error(resp) {
+        return None;
+    }
+    let millivolts = i32::from(*resp.get(4)?) << 8 | i32::from(*resp.get(5)?);
+    if !(2000..=5500).contains(&millivolts) {
+        return None;
+    }
+    let percent = voltage_level(millivolts, ADC_VOLTAGE_CURVE).unwrap_or(0);
+    let charging = matches!(*resp.get(6)?, 0x03 | 0x07);
+    Some((percent, charging))
 }
 
 fn probe_feature_state_with(
@@ -844,6 +933,10 @@ struct SlotState {
     unified_index: Option<u8>,
     /// 旧固件 `0x1000` 的索引；只在 `0x1004` 不支持时使用。
     status_index: Option<u8>,
+    /// `0x1001` 电池电压的特性索引；只在 `0x1004`/`0x1000` 都不支持且电压读数有效时使用。
+    voltage_index: Option<u8>,
+    /// `0x1F20` ADC Measurement 的特性索引；电压与既有特性都无结果时回退。
+    adc_index: Option<u8>,
     /// HID++ 1.0 老 Unifying 设备的电池寄存器（0x0D / 0x07）；`Some` 表示走寄存器读。
     old_register: Option<u8>,
     /// 上次成功读到的结果。
@@ -1192,11 +1285,17 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
     // 1) 特性发现（带缓存）。
     let cached = {
         let guard = lock(slots());
-        guard
-            .get(&key)
-            .map(|state| (state.unified_index, state.status_index, state.old_register))
+        guard.get(&key).map(|state| {
+            (
+                state.unified_index,
+                state.status_index,
+                state.voltage_index,
+                state.adc_index,
+                state.old_register,
+            )
+        })
     };
-    if let Some((None, None, Some(register))) = cached {
+    if let Some((None, None, None, None, Some(register))) = cached {
         let reading = read_old_register(legacy_path, dev_idx, register, &mut trace);
         let Some(reading) = reading else {
             mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
@@ -1211,15 +1310,50 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
         }
         return SlotOutcome::ok(reading);
     }
-    let (unified_index, status_index) = match cached {
-        Some((unified, status, _)) if unified.is_some() || status.is_some() => (unified, status),
+    let mut voltage_probe_reading: Option<(u8, bool)> = None;
+    let mut adc_probe_reading: Option<(u8, bool)> = None;
+    let (unified_index, status_index, voltage_index, adc_index) = match cached {
+        Some((unified, status, voltage, adc, _))
+            if unified.is_some() || status.is_some() || voltage.is_some() || adc.is_some() =>
+        {
+            (unified, status, voltage, adc)
+        }
         _ => {
             // 先只探 `0x1004`：完全无应答即空槽/休眠，跳过其余特性与老寄存器以免白等。
-            // 有应答（错误帧/不支持）才继续 `0x1000`/`0x1001` 与 HID++ 1.0 老寄存器回退。
-            let (unified, status, voltage_only) =
+            // 有应答（错误帧/不支持）才继续 `0x1000`/`0x1001`/`0x1F20` 与 HID++ 1.0 老寄存器回退。
+            let adc_request = |trace: &mut SlotTrace| -> (Option<u8>, Option<(u8, bool)>) {
+                match probe_feature_state_with(
+                    path,
+                    dev_idx,
+                    FEATURE_ADC_MEASUREMENT,
+                    trace,
+                ) {
+                    FeatureProbe::Found(index) => {
+                        let reading = exchange_with(
+                            path,
+                            &FrameRequest {
+                                dev_idx,
+                                feat_idx: index,
+                                func: 0,
+                                params: &[],
+                            },
+                            trace,
+                        )
+                        .as_deref()
+                        .and_then(parse_adc_measurement);
+                        if reading.is_some() {
+                            (Some(index), reading)
+                        } else {
+                            (None, None)
+                        }
+                    }
+                    _ => (None, None),
+                }
+            };
+            let (unified, status, voltage, adc) =
                 match probe_feature_state_with(path, dev_idx, FEATURE_UNIFIED_BATTERY, &mut trace)
                 {
-                    FeatureProbe::Found(index) => (Some(index), None, false),
+                    FeatureProbe::Found(index) => (Some(index), None, None, None),
                     FeatureProbe::Unsupported => {
                         match probe_feature_state_with(
                             path,
@@ -1227,7 +1361,7 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                             FEATURE_BATTERY_STATUS,
                             &mut trace,
                         ) {
-                            FeatureProbe::Found(index) => (None, Some(index), false),
+                            FeatureProbe::Found(index) => (None, Some(index), None, None),
                             FeatureProbe::Unsupported => {
                                 match probe_feature_state_with(
                                     path,
@@ -1236,7 +1370,7 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                                     &mut trace,
                                 ) {
                                     FeatureProbe::Found(index) => {
-                                        let confirmed = exchange_with(
+                                        let reading = exchange_with(
                                             path,
                                             &FrameRequest {
                                                 dev_idx,
@@ -1247,17 +1381,28 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                                             &mut trace,
                                         )
                                         .as_deref()
-                                        .and_then(parse_voltage_mv)
-                                        .is_some();
-                                        (None, None, confirmed)
+                                        .and_then(parse_voltage_reading);
+                                        if reading.is_some() {
+                                            voltage_probe_reading = reading;
+                                            (None, None, Some(index), None)
+                                        } else {
+                                            let (adc, adc_reading) = adc_request(&mut trace);
+                                            adc_probe_reading = adc_reading;
+                                            (None, None, None, adc)
+                                        }
                                     }
-                                    _ => (None, None, false),
+                                    FeatureProbe::Unsupported => {
+                                        let (adc, adc_reading) = adc_request(&mut trace);
+                                        adc_probe_reading = adc_reading;
+                                        (None, None, None, adc)
+                                    }
+                                    FeatureProbe::Silent => (None, None, None, None),
                                 }
                             }
-                            FeatureProbe::Silent => (None, None, false),
+                            FeatureProbe::Silent => (None, None, None, None),
                         }
                     }
-                    FeatureProbe::Silent => (None, None, false),
+                    FeatureProbe::Silent => (None, None, None, None),
                 };
             {
                 let mut guard = lock(slots());
@@ -1270,6 +1415,8 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                     SlotState {
                         unified_index: unified,
                         status_index: status,
+                        voltage_index: voltage,
+                        adc_index: adc,
                         old_register: None,
                         last: None,
                         identity: None,
@@ -1277,7 +1424,7 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                     },
                 );
             }
-            if unified.is_none() && status.is_none() {
+            if unified.is_none() && status.is_none() && voltage.is_none() && adc.is_none() {
                 // HID++ 1.0 老 Unifying 设备没有特性表，回退短集合读寄存器 0x0D / 0x07；
                 // 已知纯 HID++2 接收器/有线设备跳过，避免空槽/拒绝时白等。
                 if should_try_old_register(channel)
@@ -1293,6 +1440,8 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                         SlotState {
                             unified_index: None,
                             status_index: None,
+                            voltage_index: None,
+                            adc_index: None,
                             old_register: Some(register),
                             last: (reading.0 > 0).then_some(reading),
                             identity: None,
@@ -1303,17 +1452,11 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
                     clear_dead(&key);
                     return SlotOutcome::ok(reading);
                 }
-                // 只报电压的设备不伪造百分比；确认只报电压的设备用长冷却避免反复探测，
-                // 没应答的只是暂时打不通，走常规两分钟退避。
-                let ttl = if voltage_only {
-                    VOLTAGE_ONLY_TTL
-                } else {
-                    DEAD_ENDPOINT_TTL
-                };
-                mark_failed_slot(&key, ttl, trace.failure);
+                // 没应答或特性读取失败的槽位走常规两分钟退避。
+                mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
                 return SlotOutcome::missed(trace.failure);
             }
-            (unified, status)
+            (unified, status, voltage, adc)
         }
     };
 
@@ -1334,25 +1477,69 @@ fn read_slot(channel: &HidppChannel, dev_idx: u8) -> SlotOutcome {
             };
             parse_unified_battery(&resp)
         }
-        None => {
-            let Some(index) = status_index else {
-                return SlotOutcome::missed(None);
-            };
-            let Some(resp) = exchange_with(
-                path,
-                &FrameRequest {
-                    dev_idx,
-                    feat_idx: index,
-                    func: 0,
-                    params: &[],
+        None => match status_index {
+            Some(index) => {
+                let Some(resp) = exchange_with(
+                    path,
+                    &FrameRequest {
+                        dev_idx,
+                        feat_idx: index,
+                        func: 0,
+                        params: &[],
+                    },
+                    &mut trace,
+                ) else {
+                    mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
+                    return SlotOutcome::missed(trace.failure);
+                };
+                parse_battery_status(&resp)
+            }
+            None => match voltage_index {
+                Some(index) => {
+                    if let Some(reading) = voltage_probe_reading {
+                        Some(reading)
+                    } else {
+                        let Some(resp) = exchange_with(
+                            path,
+                            &FrameRequest {
+                                dev_idx,
+                                feat_idx: index,
+                                func: 0,
+                                params: &[],
+                            },
+                            &mut trace,
+                        ) else {
+                            mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
+                            return SlotOutcome::missed(trace.failure);
+                        };
+                        parse_voltage_reading(&resp)
+                    }
+                }
+                None => match adc_index {
+                    Some(index) => {
+                        if let Some(reading) = adc_probe_reading {
+                            Some(reading)
+                        } else {
+                            let Some(resp) = exchange_with(
+                                path,
+                                &FrameRequest {
+                                    dev_idx,
+                                    feat_idx: index,
+                                    func: 0,
+                                    params: &[],
+                                },
+                                &mut trace,
+                            ) else {
+                                mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
+                                return SlotOutcome::missed(trace.failure);
+                            };
+                            parse_adc_measurement(&resp)
+                        }
+                    }
+                    None => return SlotOutcome::missed(None),
                 },
-                &mut trace,
-            ) else {
-                mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
-                return SlotOutcome::missed(trace.failure);
-            };
-            parse_battery_status(&resp)
-        }
+            },
+        },
     };
     let Some(reading) = reading else {
         mark_failed_slot(&key, DEAD_ENDPOINT_TTL, trace.failure);
@@ -1683,26 +1870,28 @@ fn read_planned_path(channel: &HidppChannel, emit: &mut dyn FnMut(HidppDevice)) 
         }
     }
     if !plan.receiver.is_empty() {
-        // 接收器槽位是共享资源：拿不到跨进程互斥就跳过，别和 G HUB 抢。
-        let Some(_guard) = lock_receiver_query() else {
-            return;
-        };
-        for dev_idx in &plan.receiver {
-            if crate::discover::scan_should_abort() {
-                break;
-            }
-            let outcome = read_slot(channel, *dev_idx);
-            match outcome.reading {
-                Some((level, charging)) => {
-                    any_reading = true;
-                    emit(device_of(channel, *dev_idx, level, charging));
+        // 接收器槽位是共享资源：拿不到跨进程互斥就记为接口被占用，
+        // 不等待也不和 G HUB 抢，但保留可解释的阻断行。
+        if let Some(_guard) = lock_receiver_query() {
+            for dev_idx in &plan.receiver {
+                if crate::discover::scan_should_abort() {
+                    break;
                 }
-                None => {
-                    if let Some(reason) = outcome.reason {
-                        failures.push((*dev_idx, reason));
+                let outcome = read_slot(channel, *dev_idx);
+                match outcome.reading {
+                    Some((level, charging)) => {
+                        any_reading = true;
+                        emit(device_of(channel, *dev_idx, level, charging));
+                    }
+                    None => {
+                        if let Some(reason) = outcome.reason {
+                            failures.push((*dev_idx, reason));
+                        }
                     }
                 }
             }
+        } else if let Some(&dev_idx) = plan.receiver.first() {
+            failures.push((dev_idx, BlockedReason::OpenFailed { win32: 32 }));
         }
     }
     if !any_reading
@@ -1726,8 +1915,9 @@ pub fn scan_with(mut emit: impl FnMut(HidppDevice)) {
         if crate::discover::scan_should_abort() {
             break;
         }
-        // 按 caps 长度预置报告格式偏好（20B 长集合用 0x11 长报告，7B 短集合用 0x10 短报告）。
-        remember_report_preference(&channel.path, initial_report_preference(channel.format));
+        // 按 caps 长度播种初始格式偏好（20B 长集合用 0x11，7B 短集合用 0x10）；
+        // 已有问答学到的偏好时保持不动。
+        seed_report_preference(&channel.path, initial_report_preference(channel.format));
         read_planned_path(channel, &mut emit);
     }
 }
@@ -2140,15 +2330,17 @@ fn blocked_device_of(channel: &HidppChannel, dev_idx: u8, reason: BlockedReason)
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockedReason, DIRECT_DEVICE_INDEX, DeviceKind, FEATURE_BATTERY_STATUS,
-        FEATURE_UNIFIED_BATTERY, FEATURE_VOLTAGE_STATUS, G533_CURVE, Gpw5uReport, HidppDevice,
-        HidppIoFailure, LONG_REPORT_ID, MAX_SLOT, NAME_MAX_LEN, SW_ID, assemble_name,
-        blocked_from_io, build_report, build_request, choose_blocked, choose_firmware_name,
-        classify_hidpp_collection, decode_firmware_name, dedupe_units, fallback_label_from_sources,
-        ff00_collection_format, gpw5u_report_kind, initial_report_preference, keep_last_level,
-        kind_from_device_type, merge_blocked, model_hint_for_ids, old_register_reading, parse_battery_status,
-        parse_feature_index, parse_headset_voltage, parse_kind, parse_name_chunk, parse_name_length,
-        parse_unit_id, parse_unified_battery, parse_voltage_mv, pick_gpw5u_report_paths,
+        BATTERY_VOLTAGE_CURVE, BlockedReason, DIRECT_DEVICE_INDEX, DeviceKind,
+        FEATURE_ADC_MEASUREMENT, FEATURE_BATTERY_STATUS, FEATURE_UNIFIED_BATTERY,
+        FEATURE_VOLTAGE_STATUS, G533_CURVE, parse_adc_measurement,
+        Gpw5uReport, HidppDevice, HidppIoFailure, LONG_REPORT_ID, MAX_SLOT, NAME_MAX_LEN, SW_ID,
+        assemble_name, blocked_from_io, build_report, build_request, choose_blocked,
+        choose_firmware_name, classify_hidpp_collection, decode_firmware_name, dedupe_units,
+        fallback_label_from_sources, ff00_collection_format, gpw5u_report_kind,
+        initial_report_preference, keep_last_level, kind_from_device_type, merge_blocked,
+        model_hint_for_ids, old_register_reading, parse_battery_status, parse_feature_index,
+        parse_headset_voltage, parse_kind, parse_name_chunk, parse_name_length, parse_unit_id,
+        parse_unified_battery, parse_voltage_mv, parse_voltage_reading, pick_gpw5u_report_paths,
         pick_hidpp_channels, preferred_collection_format, report_attempts, should_cache_dead,
         should_try_old_register, slot_plan, vid_of, voltage_level,
     };
@@ -2298,7 +2490,12 @@ mod tests {
                 "marker {marker:#04X}"
             );
             assert_eq!(
-                parse_voltage_mv(&[0x11, 1, marker, 0, 0, 0, 0, 0x0F, 0xA0]),
+                parse_voltage_mv(&[0x11, 1, marker, 0, 0x0F, 0x7B, 0]),
+                None,
+                "marker {marker:#04X}"
+            );
+            assert_eq!(
+                parse_voltage_reading(&[0x11, 1, marker, 0, 0x0F, 0x7B, 0]),
                 None,
                 "marker {marker:#04X}"
             );
@@ -2467,6 +2664,10 @@ mod tests {
         let c0a8 = slot_plan(Some(0xC0A8));
         assert_eq!(c0a8.direct, Some(0xFF));
         assert_eq!(c0a8.slots(), vec![DIRECT_DEVICE_INDEX]);
+        // C08D（G502 LIGHTSPEED 有线）：只查 0xFF，不探接收器槽位。
+        let c08d = slot_plan(Some(0xC08D));
+        assert_eq!(c08d.direct, Some(0xFF));
+        assert_eq!(c08d.slots(), vec![DIRECT_DEVICE_INDEX]);
         // 未知罗技设备保持直连 0xFF + 槽位 1..=6。
         let ordinary = slot_plan(Some(0x1234));
         assert_eq!(ordinary.direct, Some(0xFF));
@@ -2698,10 +2899,49 @@ mod tests {
     #[test]
     fn parses_voltage_as_big_endian_millivolts() {
         assert_eq!(
-            parse_voltage_mv(&[0x11, 1, 0x0A, 0x1E, 0, 0, 0, 0x0F, 0xA0]),
+            parse_voltage_mv(&[0x11, 1, 0x0A, 0x1E, 0x0F, 0xA0, 0x00]),
             Some(4000)
         );
-        assert_eq!(parse_voltage_mv(&[0x11, 1, 0xFF, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(
+            parse_voltage_mv(&[0x11, 1, 0x0A, 0x1E, 0x0F, 0x7B, 0x00]),
+            Some(3963)
+        );
+        assert_eq!(parse_voltage_mv(&[0x11, 1, 0x0A, 0x1E, 0x0F]), None);
+        assert_eq!(parse_voltage_mv(&[0x11, 1, 0xFF, 0, 0x0F, 0x7B, 0]), None);
+    }
+
+    #[test]
+    fn g502_lightspeed_voltage_converts_to_percent_and_charging() {
+        // myfinder / HaloBattery 夹具：G502 LIGHTSPEED 0x1001 = 3963 mV → 76%，未充电。
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x0F, 0x7B, 0x00]),
+            Some((76, false))
+        );
+        assert_eq!(voltage_level(3963, BATTERY_VOLTAGE_CURVE), Some(76));
+        assert_eq!(voltage_level(4186, BATTERY_VOLTAGE_CURVE), Some(100));
+        assert_eq!(voltage_level(3500, BATTERY_VOLTAGE_CURVE), Some(0));
+        // bit7 + ChargeStatus：1 = 充满、2 = 未充电、其余按供电中封顶 99%。
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x0F, 0x7B, 0x81]),
+            Some((100, true))
+        );
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x0F, 0x7B, 0x82]),
+            Some((76, false))
+        );
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x0F, 0x7B, 0x80]),
+            Some((76, true))
+        );
+        // 越界电压视为无效，不产出百分比。
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x03, 0xE8, 0x00]),
+            None
+        );
+        assert_eq!(
+            parse_voltage_reading(&[0x11, 1, 0x06, 0x0E, 0x14, 0x00, 0x00]),
+            None
+        );
     }
 
     #[test]
@@ -2873,6 +3113,44 @@ mod tests {
     }
 
     #[test]
+    fn report_preference_seed_keeps_learned_value_and_failure_forgets_it() {
+        let path = "test-seed-report-preference";
+        super::forget_report_preference(path);
+        super::seed_report_preference(path, true);
+        assert_eq!(
+            super::REPORT_PREFERENCE
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .get(path),
+            Some(&true)
+        );
+        super::remember_report_preference(path, false);
+        super::seed_report_preference(path, true);
+        assert_eq!(
+            super::REPORT_PREFERENCE
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .get(path),
+            Some(&false),
+            "重新扫描不应覆盖已学到的偏好"
+        );
+        super::forget_report_preference(path);
+        assert_eq!(
+            super::REPORT_PREFERENCE
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .get(path),
+            None
+        );
+    }
+
+    #[test]
     fn choose_blocked_picks_one_slot_with_merged_reason() {
         let receiver = slot_plan(Some(0xC54D));
         // 整条接收器通道全失败：打开失败优先，并选计划序最前（槽位 1）。
@@ -2969,4 +3247,62 @@ mod tests {
         }
         super::clear_dead("test-dead-overflow");
     }
+    #[test]
+    fn adc_measurement_1f20_decodes_voltage_flags_and_rejects_out_of_range() {
+        assert_eq!(FEATURE_ADC_MEASUREMENT, 0x1F20);
+        // 4030 mV = 100%，flags 03=充电 / 07=充满。
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0xBE, 0x03]),
+            Some((100, true))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0xBE, 0x07]),
+            Some((100, true))
+        );
+        // 01=放电；0F 及其他状态保留电压但不判充电（充电未知）。
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0xBE, 0x01]),
+            Some((100, false))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0xBE, 0x0F]),
+            Some((100, false))
+        );
+        // 3963 mV → 92%，3677 mV 曲线点 50%，3399 mV = 0%。
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0x7B, 0x03]),
+            Some((92, true))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0E, 0x5D, 0x01]),
+            Some((50, false))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0D, 0x47, 0x01]),
+            Some((0, false))
+        );
+        // 边界外、错误帧、过短帧拒绝。
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0D, 0x46, 0x01]),
+            Some((0, false))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0C, 0x1C, 0x01]),
+            Some((0, false))
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x07, 0xCF, 0x03]),
+            None
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x15, 0x7D, 0x03]),
+            None
+        );
+        assert_eq!(
+            parse_adc_measurement(&[0x11, 1, 0xFF, 0x07, 0x0F, 0xBE, 0x03]),
+            None
+        );
+        assert_eq!(parse_adc_measurement(&[0x11, 1, 0x07, 0x00, 0x0F, 0xBE]), None);
+    }
+
 }

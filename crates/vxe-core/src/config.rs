@@ -639,9 +639,14 @@ impl Store {
             .enumerate()
             .filter_map(|(index, dev)| normalize_device(dev, index, &mut used))
             .collect();
+        let previous = self.data.clone();
         self.data
             .insert("devices".to_owned(), Value::Array(normalized));
-        self.save()
+        if let Err(error) = self.save() {
+            self.data = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// 追加一台设备，返回补齐后的设备。
@@ -733,6 +738,7 @@ impl Store {
     /// 删设备，同时清掉它的 `last_levels` 记录，并把硬件键记入墓碑
     /// （`removed_devices`）——自动添加会跳过墓碑里的设备，手动添加解除。
     pub fn remove_device(&mut self, id: &str) -> Result<(), StoreError> {
+        let previous = self.data.clone();
         let removed = self
             .devices()
             .iter()
@@ -744,9 +750,19 @@ impl Store {
             .filter(|dev| dev.get("id").and_then(Value::as_str) != Some(id))
             .cloned()
             .collect();
-        self.save_devices(devices)?;
+        self.data
+            .insert("devices".to_owned(), Value::Array(devices));
         if let Some(key) = removed {
-            self.mark_removed(&key)?;
+            let mut list = self.removed_devices();
+            if !list.iter().any(|item| item == &key) {
+                list.push(key);
+                if list.len() > 256 {
+                    let overflow = list.len() - 256;
+                    list.drain(..overflow);
+                }
+                self.data
+                    .insert("removed_devices".to_owned(), Value::from(list));
+            }
         }
         if self.tray_level_device() == id {
             let fallback = self
@@ -767,7 +783,19 @@ impl Store {
         levels.remove(id);
         self.data
             .insert("last_levels".to_owned(), Value::Object(levels));
-        self.save()
+        if let Some(Value::Array(items)) = self.get("taskbar_selected").cloned() {
+            let filtered: Vec<Value> = items
+                .into_iter()
+                .filter(|item| item.as_str().is_none_or(|value| value.trim() != id))
+                .collect();
+            self.data
+                .insert("taskbar_selected".to_owned(), Value::Array(filtered));
+        }
+        if let Err(error) = self.save() {
+            self.data = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// 用户删过的设备硬件键（`hardware_key_of` 格式）。
@@ -795,9 +823,14 @@ impl Store {
             let overflow = list.len() - 256;
             list.drain(..overflow);
         }
+        let previous = self.data.clone();
         self.data
             .insert("removed_devices".to_owned(), Value::from(list));
-        self.save()
+        if let Err(error) = self.save() {
+            self.data = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// 解除墓碑（手动添加时调用）。
@@ -807,9 +840,14 @@ impl Store {
         if filtered.len() == self.removed_devices().len() {
             return Ok(());
         }
+        let previous = self.data.clone();
         self.data
             .insert("removed_devices".to_owned(), Value::from(filtered));
-        self.save()
+        if let Err(error) = self.save() {
+            self.data = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// 改某台设备的字段（`fields` 为键值补丁），然后整体归一化落盘。
@@ -1432,6 +1470,54 @@ mod tests {
         store.remove_device("a").unwrap();
 
         assert_eq!(store.tray_level_device(), "b");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn removing_device_drops_it_from_taskbar_selected_and_persists() {
+        let path = temp_config("taskbar-remove");
+        let mut store = Store::load_at(&path);
+        store
+            .save_devices(vec![
+                json!({"id": "a", "label": "A", "vid": "1", "pid": "1"}),
+                json!({"id": "b", "label": "B", "vid": "1", "pid": "2"}),
+                json!({"id": "c", "label": "C", "vid": "1", "pid": "3"}),
+            ])
+            .unwrap();
+        store
+            .set("taskbar_selected", json!(["a", "b", " c ", "a"]))
+            .unwrap();
+
+        store.remove_device("b").unwrap();
+
+        assert_eq!(store.taskbar_selected(), ["a", "c"]);
+        let reloaded = Store::load_at(&path);
+        assert_eq!(reloaded.taskbar_selected(), ["a", "c"]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn failed_device_save_rolls_back_memory_and_revision() {
+        let path = temp_config("device-rollback");
+        let mut store = Store::load_at(&path);
+        store
+            .save_devices(vec![json!({"id": "a", "label": "A", "vid": "1", "pid": "1"})])
+            .unwrap();
+        store.set("taskbar_selected", json!(["a"])).unwrap();
+        let devices_before = store.devices().to_vec();
+        let selected_before = store.taskbar_selected();
+        let revision_before = store.revision();
+
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(store.remove_device("a").is_err());
+        assert!(store.save_devices(vec![]).is_err());
+        assert!(store.mark_removed("1:1:a").is_err());
+
+        assert_eq!(store.devices(), devices_before.as_slice());
+        assert_eq!(store.taskbar_selected(), selected_before);
+        assert!(store.removed_devices().is_empty());
+        assert_eq!(store.revision(), revision_before);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

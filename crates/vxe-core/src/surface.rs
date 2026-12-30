@@ -161,12 +161,6 @@ pub enum AlertPositionMode {
 pub enum SizeRule {
     /// 固定 1× 尺寸（添加窗、卡片设置、背景编辑器、托盘菜单）。
     Fixed { w: f64, h: f64 },
-    /// 固定设计尺寸 × 该窗口的倍率。
-    Scaled {
-        w: f64,
-        h: f64,
-        kind: SurfaceScaleKind,
-    },
     /// 主窗：内容逻辑尺寸 × `zoom` × `ui_scale`（1040×720 × 0.8 = 832×576）。
     Main {
         logical_w: f64,
@@ -221,10 +215,6 @@ impl SizeRule {
     pub fn resolve(&self, inputs: SizeInputs) -> (f64, f64) {
         match *self {
             SizeRule::Fixed { w, h } => (w, h),
-            SizeRule::Scaled { w, h, kind } => {
-                let scale = surface_scale(kind, Some(inputs.scale));
-                (w * scale, h * scale)
-            }
             SizeRule::Main {
                 logical_w,
                 logical_h,
@@ -759,14 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn scaled_rule_and_anchor_gaps() {
-        let scaled = SizeRule::Scaled {
-            w: 100.0,
-            h: 50.0,
-            kind: SurfaceScaleKind::Tip,
-        };
-        assert_size(scaled.resolve(SizeInputs::new(0, 0.25)), (50.0, 25.0));
-
+    fn anchor_gaps_match_window_spec() {
         assert_eq!(window_spec(SurfaceId::Popup).anchor_gap(), Some(7.5));
         assert_eq!(window_spec(SurfaceId::Tooltip).anchor_gap(), Some(6.8));
         assert_eq!(window_spec(SurfaceId::Menu).anchor_gap(), Some(2.0));

@@ -8,6 +8,7 @@
 //! 保证旧协议始终有可展示的设备身份；常用共用型号在 `MODELS_JSON` 里拆开。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +119,19 @@ impl ModelPick<'_> {
 }
 
 pub fn choice(model: &Model) -> ModelChoice {
+    let mut choice = choice_for(model, "", "");
+    choice.wired_pid = model
+        .known_ids
+        .iter()
+        .find(|known| !known.wired_pid.is_empty())
+        .map(|known| known.wired_pid.clone())
+        .unwrap_or_default();
+    choice
+}
+
+/// 按当前扫描到的 VID/PID 生成型号选项：只带出与本次连接匹配的 `wired_pid`，
+/// 避免共用 VID 的多连接型号把别的有线 PID 套到当前无线设备上。
+pub fn choice_for(model: &Model, vid: &str, pid: &str) -> ModelChoice {
     let mut search = Vec::new();
     for known in &model.known_ids {
         for pid in [known.pid.trim(), known.wired_pid.trim()] {
@@ -134,6 +148,23 @@ pub fn choice(model: &Model) -> ModelChoice {
             search.push(value.to_owned());
         }
     }
+    let vid = vid.trim();
+    let pid = pid.trim();
+    let wired_pid = if vid.is_empty() || pid.is_empty() {
+        String::new()
+    } else {
+        model
+            .known_ids
+            .iter()
+            .find(|known| {
+                known.vid.eq_ignore_ascii_case(vid)
+                    && (known.pid.eq_ignore_ascii_case(pid)
+                        || (!known.wired_pid.is_empty()
+                            && known.wired_pid.eq_ignore_ascii_case(pid)))
+            })
+            .map(|known| known.wired_pid.trim().to_owned())
+            .unwrap_or_default()
+    };
     ModelChoice {
         id: model.id.clone(),
         label: model.label.clone(),
@@ -143,18 +174,77 @@ pub fn choice(model: &Model) -> ModelChoice {
         icon: model.icon.clone(),
         link: model.link.clone(),
         wired_vid: model.wired_vid.clone(),
-        wired_pid: model
-            .known_ids
-            .iter()
-            .find(|known| !known.wired_pid.is_empty())
-            .map(|known| known.wired_pid.clone())
-            .unwrap_or_default(),
+        wired_pid,
         wired_match: model.wired_match.clone(),
         wireless_vid: model.wireless_vid.clone(),
         wireless_pid: model.wireless_pid.clone(),
         bt_match: model.bt_match.clone(),
         search: search.join(" "),
     }
+}
+
+/// 显式型号 id → 默认 profile id 的静态映射（不依赖 profile 表，供 `for_device` 优先按型号选协议）。
+///
+/// 仅当型号的 `known_ids` 为空（未限定 ID）或覆盖当前设备 VID/PID 时才采用其默认协议，
+/// 避免旧配置里残留/选错的型号（如 373B:11D9 配成只支持 10D8 的 ATK X1 Holtek）抢走
+/// 能按 VID:PID 正常解析的协议。
+pub fn profile_for_model(
+    model_id: &str,
+    vid: &str,
+    pid: &str,
+    wired_pid: &str,
+) -> Option<&'static str> {
+    struct Entry {
+        profile: String,
+        known_ids: Vec<KnownId>,
+    }
+    static MAP: OnceLock<HashMap<String, Entry>> = OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let mut map = HashMap::new();
+        for text in [MODELS_JSON, COMMUNITY_MODELS_JSON] {
+            let Ok(entries) = serde_json::from_str::<HashMap<String, serde_json::Value>>(text)
+            else {
+                continue;
+            };
+            for (id, value) in entries {
+                let Some(profile) = value.get("profile").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let profile = profile.trim().to_lowercase();
+                if profile.is_empty() {
+                    continue;
+                }
+                let known_ids = value
+                    .get("known_ids")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Vec<KnownId>>(value).ok())
+                    .unwrap_or_default();
+                map.insert(id, Entry { profile, known_ids });
+            }
+        }
+        map
+    });
+    let entry = map.get(model_id.trim())?;
+    let vid = vid.trim().to_uppercase();
+    let pids = super::candidate_pids(pid, wired_pid);
+    if !vid.is_empty()
+        && !pids.is_empty()
+        && !entry.known_ids.is_empty()
+        && !entry.known_ids.iter().any(|known| {
+            if known.vid.trim().to_uppercase() != vid {
+                return false;
+            }
+            let known_pid = known.pid.trim().to_uppercase();
+            let known_wired = known.wired_pid.trim().to_uppercase();
+            (known_pid.is_empty() && known_wired.is_empty())
+                || pids
+                    .iter()
+                    .any(|p| p == &known_pid || (!known_wired.is_empty() && p == &known_wired))
+        })
+    {
+        return None;
+    }
+    Some(entry.profile.as_str())
 }
 
 /// 显式拆分的型号。未列出的协议自动生成同 id 型号。
@@ -709,11 +799,6 @@ const MODELS_JSON: &str = r#"{
       },
       {
         "vid": "373B",
-        "pid": "11D9",
-        "wired_pid": ""
-      },
-      {
-        "vid": "373B",
         "pid": "11E4",
         "wired_pid": ""
       },
@@ -762,11 +847,6 @@ const MODELS_JSON: &str = r#"{
       },
       {
         "vid": "373B",
-        "pid": "11D9",
-        "wired_pid": ""
-      },
-      {
-        "vid": "373B",
         "pid": "11E4",
         "wired_pid": ""
       },
@@ -811,11 +891,6 @@ const MODELS_JSON: &str = r#"{
       {
         "vid": "373B",
         "pid": "12A9",
-        "wired_pid": ""
-      },
-      {
-        "vid": "373B",
-        "pid": "11D9",
         "wired_pid": ""
       },
       {
@@ -883,12 +958,17 @@ const MODELS_JSON: &str = r#"{
         "vid": "03F0",
         "pid": "0795",
         "wired_pid": ""
+      },
+      {
+        "vid": "03F0",
+        "pid": "069F",
+        "wired_pid": ""
       }
     ],
     "products": [
       "CLOUD II"
     ],
-    "keywords": "Cloud II Core HyperX Wireless"
+    "keywords": "Cloud II Core HyperX Wireless 069F"
   },
   "pulsar-x2": {
     "label": "派世 Pulsar X2 鼠标",
@@ -1121,6 +1201,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "373B",
         "pid": "11B6",
         "wired_pid": ""
+      },
+      {
+        "vid": "373B",
+        "pid": "11D9",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -1128,6 +1213,46 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     ],
     "keywords": "A9 Ultimate 艾泰克 ATK",
     "id": "atk-a9-ultimate"
+  },
+  "atk-f1-v2": {
+    "label": "艾泰克 ATK F1 V2 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11D9",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "f1 v2",
+      "f1v2"
+    ],
+    "keywords": "ATK 艾泰克 F1 V2 烈空 鼠标 11D9",
+    "id": "atk-f1-v2"
+  },
+  "atk-x1-v2": {
+    "label": "艾泰克 ATK X1 V2 鼠标",
+    "vendor": "艾泰克 ATK",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "atk-f1-family",
+    "known_ids": [
+      {
+        "vid": "373B",
+        "pid": "11D9",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "x1 v2",
+      "x1v2"
+    ],
+    "keywords": "ATK 艾泰克 X1 V2 烈空 鼠标 11D9",
+    "id": "atk-x1-v2"
   },
   "atk-zero": {
     "label": "艾泰克 ATK Zero 鼠标",
@@ -2666,7 +2791,10 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [
-      "k03s"
+      "k03s",
+      "k02s pro",
+      "k05s",
+      "s21"
     ],
     "keywords": "XIBERIA 西伯利亚 K03S 耳机",
     "id": "xiberia-k03s"
@@ -3152,14 +3280,14 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "1B1C",
         "pid": "2A08",
-        "wired_pid": ""
+        "wired_pid": "2A09"
       }
     ],
     "products": [
       "void v2",
       "void wireless v2"
     ],
-    "keywords": "Corsair Void v2 Wireless"
+    "keywords": "Corsair Void v2 Wireless 2A08 2A09"
   },
   "corsair-bragi": {
     "id": "corsair-bragi",
@@ -3171,10 +3299,35 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1B1C",
         "pid": "",
         "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A0F",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A0C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A05",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "2A12",
+        "wired_pid": ""
       }
     ],
     "products": [],
-    "keywords": "Corsair 海盗船 Bragi 通用 无线设备",
+    "keywords": "Corsair 海盗船 Bragi 通用 无线设备 2A03 2A05 2A0C 2A0F 2A12",
     "icon": "mouse"
   },
   "corsair-void-elite": {
@@ -3268,6 +3421,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "1B1C",
         "pid": "1B29",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "1B1C",
         "wired_pid": ""
       }
     ],
@@ -3368,6 +3526,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1B1C",
         "pid": "1B29",
         "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "1B1C",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -3467,6 +3630,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1B1C",
         "pid": "1B29",
         "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "1B1C",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -3565,6 +3733,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "1B1C",
         "pid": "1B29",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1B1C",
+        "pid": "1B1C",
         "wired_pid": ""
       }
     ],
@@ -3888,11 +4061,6 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1532",
         "pid": "0080",
         "wired_pid": ""
-      },
-      {
-        "vid": "1532",
-        "pid": "009A",
-        "wired_pid": ""
       }
     ],
     "products": [
@@ -3909,6 +4077,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "1532",
         "pid": "009C",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "009D",
         "wired_pid": ""
       }
     ],
@@ -4012,11 +4185,6 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "A8A5",
         "pid": "2255",
-        "wired_pid": ""
-      },
-      {
-        "vid": "A8A4",
-        "pid": "",
         "wired_pid": ""
       }
     ],
@@ -4493,11 +4661,14 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "known_ids": [
       {
         "vid": "36F9",
-        "pid": "",
+        "pid": "F008",
         "wired_pid": ""
       }
     ],
-    "products": [],
+    "products": [
+      "t7",
+      "t7 gt"
+    ],
     "keywords": "XIBERIA T7 耳机 西伯利亚 GT",
     "icon": "headset"
   },
@@ -5673,6 +5844,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "391D",
         "pid": "1A20",
         "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1023",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -5691,6 +5867,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "391D",
         "pid": "1A21",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1024",
         "wired_pid": ""
       }
     ],
@@ -5711,6 +5892,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "391D",
         "pid": "1A22",
         "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1025",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -5729,6 +5915,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "391D",
         "pid": "1A35",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "103C",
         "wired_pid": ""
       }
     ],
@@ -5749,6 +5940,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "391D",
         "pid": "1A36",
         "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "103D",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -5767,6 +5963,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "391D",
         "pid": "1A3B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1042",
         "wired_pid": ""
       }
     ],
@@ -5787,6 +5988,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "391D",
         "pid": "1A3C",
         "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1043",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -5805,6 +6011,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "391D",
         "pid": "1A3E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "1045",
         "wired_pid": ""
       }
     ],
@@ -5931,6 +6142,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1532",
         "pid": "0083",
         "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "0082",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -5975,6 +6191,16 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1532",
         "pid": "0095",
         "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00E0",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00E1",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -6014,6 +6240,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1532",
         "pid": "00B4",
         "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00B5",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -6030,6 +6261,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       {
         "vid": "1532",
         "pid": "00B9",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "00BA",
         "wired_pid": ""
       }
     ],
@@ -9969,6 +10205,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "0951",
         "pid": "16EB",
         "wired_pid": ""
+      },
+      {
+        "vid": "0951",
+        "pid": "0B92",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -9976,7 +10217,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       "cloud flight s",
       "hyperx"
     ],
-    "keywords": "HyperX Cloud II Wireless 0951 1718 Cloud Flight S 16EA 16EB 耳机"
+    "keywords": "HyperX Cloud II Wireless 0951 1718 Cloud Flight S 16EA 16EB 0B92 耳机"
   },
   "poly-bt600": {
     "id": "poly-bt600",
@@ -10484,17 +10725,12 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "093A",
         "pid": "E020",
         "wired_pid": ""
-      },
-      {
-        "vid": "093A",
-        "pid": "EA01",
-        "wired_pid": ""
       }
     ],
     "products": [
       "ninjutso ten"
     ],
-    "keywords": "Ninjutso Ten 鼠标 Ninjutso"
+    "keywords": "Ninjutso Ten 鼠标 Ninjutso EB01 E020"
   },
   "ninjutso-ten-air": {
     "id": "ninjutso-ten-air",
@@ -10506,16 +10742,6 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "known_ids": [
       {
         "vid": "093A",
-        "pid": "EB01",
-        "wired_pid": ""
-      },
-      {
-        "vid": "093A",
-        "pid": "E020",
-        "wired_pid": ""
-      },
-      {
-        "vid": "093A",
         "pid": "EA01",
         "wired_pid": ""
       }
@@ -10523,7 +10749,31 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "products": [
       "ninjutso ten air"
     ],
-    "keywords": "Ninjutso Ten Air 鼠标 Ninjutso"
+    "keywords": "Ninjutso Ten Air 鼠标 Ninjutso EA01"
+  },
+  "ninjutso-ten-air-pro": {
+    "id": "ninjutso-ten-air-pro",
+    "label": "Ninjutso Ten Air Pro 鼠标",
+    "vendor": "Ninjutso",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "ninjutso-ten-sora3",
+    "known_ids": [
+      {
+        "vid": "093A",
+        "pid": "EB03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "093A",
+        "pid": "E021",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "ninjutso ten air pro"
+    ],
+    "keywords": "Ninjutso Ten Air Pro 鼠标 Ninjutso EB03 E021"
   },
   "ninjutso-sora-v3": {
     "id": "ninjutso-sora-v3",
@@ -12796,6 +13046,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1532",
         "pid": "101E",
         "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "101F",
+        "wired_pid": ""
       }
     ],
     "products": [
@@ -14248,8 +14503,8 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12-342d-e4bc"
   },
   "p12-342d-e4c2": {
-    "label": "MonsGeek M1 V5 VIA 键盘（342D:E4C2）",
-    "vendor": "MonsGeek",
+    "label": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C2）",
+    "vendor": "魔极客 MonsGeek",
     "icon": "keyboard",
     "link": "2.4G",
     "profile": "sonix-keyboard",
@@ -14261,7 +14516,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [],
-    "keywords": "MonsGeek M1 V5 VIA 键盘（342D:E4C2） 342D E4C2",
+    "keywords": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C2） 342D E4C2",
     "id": "p12-342d-e4c2"
   },
   "p12-342d-e407": {
@@ -14588,8 +14843,8 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12-36b0-3122"
   },
   "p12-342d-e4c5": {
-    "label": "MonsGeek M1 V5 VIA 键盘（342D:E4C5）",
-    "vendor": "MonsGeek",
+    "label": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C5）",
+    "vendor": "魔极客 MonsGeek",
     "icon": "keyboard",
     "link": "2.4G",
     "profile": "sonix-keyboard",
@@ -14601,7 +14856,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [],
-    "keywords": "MonsGeek M1 V5 VIA 键盘（342D:E4C5） 342D E4C5",
+    "keywords": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4C5） 342D E4C5",
     "id": "p12-342d-e4c5"
   },
   "p12-342d-e471": {
@@ -15671,8 +15926,8 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12-342d-e554"
   },
   "p12-342d-e4d2": {
-    "label": "MonsGeek M1 V5 VIA 键盘（342D:E4D2）",
-    "vendor": "MonsGeek",
+    "label": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4D2）",
+    "vendor": "魔极客 MonsGeek",
     "icon": "keyboard",
     "link": "2.4G",
     "profile": "sonix-keyboard",
@@ -15684,12 +15939,12 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [],
-    "keywords": "MonsGeek M1 V5 VIA 键盘（342D:E4D2） 342D E4D2",
+    "keywords": "魔极客 MonsGeek M1 V5 VIA 键盘（342D:E4D2） 342D E4D2",
     "id": "p12-342d-e4d2"
   },
   "p12-342d-e4d3": {
-    "label": "MonsGeek M2 V5 VIA 键盘",
-    "vendor": "MonsGeek",
+    "label": "魔极客 MonsGeek M2 V5 VIA 键盘",
+    "vendor": "魔极客 MonsGeek",
     "icon": "keyboard",
     "link": "2.4G",
     "profile": "sonix-keyboard",
@@ -15701,7 +15956,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [],
-    "keywords": "MonsGeek M2 V5 VIA 键盘 342D E4D3",
+    "keywords": "魔极客 MonsGeek M2 V5 VIA 键盘 342D E4D3",
     "id": "p12-342d-e4d3"
   },
   "p12-342d-e4e3": {
@@ -17116,20 +17371,40 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12-363c-ff9d"
   },
   "p12-a8a9-2222": {
-    "label": "无线鼠标（A8A9:2222）",
-    "vendor": "其他",
+    "label": "YJX / 黑爵 AJAZZ 无线鼠标（A8A9）",
+    "vendor": "YJX / 黑爵 AJAZZ",
     "icon": "mouse",
     "link": "2.4G",
-    "profile": "thunderobot-ml903",
+    "profile": "yjx-mouse-f0",
     "known_ids": [
+      {
+        "vid": "A8A9",
+        "pid": "2213",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A9",
+        "pid": "2214",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A9",
+        "pid": "2218",
+        "wired_pid": ""
+      },
       {
         "vid": "A8A9",
         "pid": "2222",
         "wired_pid": ""
+      },
+      {
+        "vid": "A8A9",
+        "pid": "2224",
+        "wired_pid": ""
       }
     ],
     "products": [],
-    "keywords": "无线鼠标（A8A9:2222） 其他 A8A9 2222",
+    "keywords": "无线鼠标（A8A9:2222） 其他 A8A9 2222 2213 2214 2218 2222 2224",
     "id": "p12-a8a9-2222"
   },
   "p12-24ae-186a": {
@@ -19458,6 +19733,16 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "1915",
         "pid": "AE16",
         "wired_pid": ""
+      },
+      {
+        "vid": "1915",
+        "pid": "AE13",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1915",
+        "pid": "AE15",
+        "wired_pid": ""
       }
     ],
     "products": [],
@@ -19636,7 +19921,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "asus-rog-azoth-96-he"
   },
   "glorious-model-i2-wireless": {
-    "label": "Glorious Model I 2 Wireless 鼠标",
+    "label": "奥丁 Glorious Model I 2 Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -19653,7 +19938,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-i2-wireless"
   },
   "glorious-model-o2-wireless": {
-    "label": "Glorious Model O 2 Wireless 鼠标（093A:822D）",
+    "label": "奥丁 Glorious Model O 2 Wireless 鼠标（093A:822D）",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -19675,7 +19960,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-o2-wireless"
   },
   "glorious-model-d2-wireless": {
-    "label": "Glorious Model D 2 Wireless 鼠标",
+    "label": "奥丁 Glorious Model D 2 Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -19692,7 +19977,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-d2-wireless"
   },
   "glorious-model-o2-mini-wireless": {
-    "label": "Glorious Model O 2 Mini Wireless 鼠标",
+    "label": "奥丁 Glorious Model O 2 Mini Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -19947,7 +20232,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12f-compx-report8-373b-12cc"
   },
   "p12f-compx-report8-33e4-2619": {
-    "label": "G-Wolves HTX Mini Asym 鼠标（有线）",
+    "label": "游狼 G-Wolves HTX Mini Asym 鼠标（有线）",
     "vendor": "游狼 G-Wolves",
     "icon": "mouse",
     "link": "2.4G",
@@ -19964,7 +20249,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12f-compx-report8-33e4-2619"
   },
   "p12f-compx-report8-33e4-5618": {
-    "label": "G-Wolves HTXU 鼠标（有线）",
+    "label": "游狼 G-Wolves HTXU 鼠标（有线）",
     "vendor": "游狼 G-Wolves",
     "icon": "mouse",
     "link": "2.4G",
@@ -20348,7 +20633,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12f-eweadn-s9pro-331a-503f"
   },
   "p12f-hecate-g3m-38ee-0024": {
-    "label": "Akko 无线鼠标 8K（38EE:0024）",
+    "label": "艾酷 Akko 无线鼠标 8K（38EE:0024）",
     "vendor": "艾酷 Akko",
     "icon": "mouse",
     "link": "2.4G",
@@ -20925,7 +21210,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "vendor": "黑爵 AJAZZ",
     "icon": "mouse",
     "link": "2.4G",
-    "profile": "mchose-gmouse",
+    "profile": "yjx-mouse-f0",
     "known_ids": [
       {
         "vid": "A8A4",
@@ -20938,7 +21223,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "p12h-mchose-gmouse-a8a4-2255"
   },
   "p12h-ajazz-5c2f-248a-5c2e": {
-    "label": "黑爵 AJAZZ AJ179 鼠标（有线）",
+    "label": "黑爵 AJAZZ AJ179 / AJ179 V2 鼠标（有线）",
     "vendor": "黑爵 AJAZZ",
     "icon": "mouse",
     "link": "2.4G",
@@ -20948,10 +21233,20 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "248A",
         "pid": "5C2E",
         "wired_pid": ""
+      },
+      {
+        "vid": "248A",
+        "pid": "5D2E",
+        "wired_pid": ""
+      },
+      {
+        "vid": "248A",
+        "pid": "5E2E",
+        "wired_pid": ""
       }
     ],
     "products": [],
-    "keywords": "黑爵 AJAZZ AJ179 鼠标（有线） 248A 5C2E",
+    "keywords": "黑爵 AJAZZ AJ179 AJ179 V2 鼠标（有线） 248A 5C2E 5D2E 5E2E",
     "id": "p12h-ajazz-5c2f-248a-5c2e"
   },
   "asus-rog-azoth-extreme": {
@@ -22296,7 +22591,9 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "wired_pid": ""
       }
     ],
-    "products": [],
+    "products": [
+      "gs3104t"
+    ],
     "keywords": "高斯 GANSS GS3104T Pro 键盘 GS3104T-Pro 高斯 GANSS GS3104T-Pro 键盘",
     "id": "ganss-gs3104"
   },
@@ -22554,7 +22851,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "vgn-y2"
   },
   "epos-h3pro": {
-    "label": "EPOS H3PRO Hybrid 耳机",
+    "label": "音珀 EPOS H3PRO Hybrid 耳机",
     "vendor": "EPOS",
     "icon": "headset",
     "link": "2.4G",
@@ -22573,7 +22870,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "epos-h3pro"
   },
   "epos-gsp670": {
-    "label": "EPOS GSP 670 耳机",
+    "label": "音珀 EPOS GSP 670 耳机",
     "vendor": "EPOS",
     "icon": "headset",
     "link": "2.4G",
@@ -22597,7 +22894,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "epos-gsp670"
   },
   "epos-gsa70s": {
-    "label": "EPOS GSA 70S 耳机",
+    "label": "音珀 EPOS GSA 70S 耳机",
     "vendor": "EPOS",
     "icon": "headset",
     "link": "2.4G",
@@ -22616,7 +22913,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "epos-gsa70s"
   },
   "epos-gtw270": {
-    "label": "EPOS GTW 270 Hybrid 耳机",
+    "label": "音珀 EPOS GTW 270 Hybrid 耳机",
     "vendor": "EPOS",
     "icon": "headset",
     "link": "2.4G",
@@ -22635,7 +22932,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "epos-gtw270"
   },
   "epos-h3-hybrid": {
-    "label": "EPOS H3 Hybrid 耳机",
+    "label": "音珀 EPOS H3 Hybrid 耳机",
     "vendor": "EPOS",
     "icon": "headset",
     "link": "2.4G",
@@ -23287,6 +23584,11 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "260D",
         "pid": "1114",
         "wired_pid": ""
+      },
+      {
+        "vid": "260D",
+        "pid": "1117",
+        "wired_pid": ""
       }
     ],
     "products": [],
@@ -23632,7 +23934,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "vendor": "迈从 MCHOSE",
     "icon": "mouse",
     "link": "2.4G",
-    "profile": "mchose-g7",
+    "profile": "mchose-g7-max",
     "known_ids": [
       {
         "vid": "41E4",
@@ -23650,7 +23952,9 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "wired_pid": ""
       }
     ],
-    "products": [],
+    "products": [
+      "g7 max"
+    ],
     "keywords": "迈从 MCHOSE G7 Max 鼠标 41E4 1001 1003 1204",
     "id": "mchose-g7-max"
   },
@@ -24503,7 +24807,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "steelseries-prime-mini-wireless"
   },
   "glorious-model-o-wireless": {
-    "label": "Glorious Model O Wireless 鼠标",
+    "label": "奥丁 Glorious Model O Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24525,7 +24829,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-o-wireless"
   },
   "glorious-model-d-wireless": {
-    "label": "Glorious Model D Wireless 鼠标",
+    "label": "奥丁 Glorious Model D Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24547,7 +24851,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-d-wireless"
   },
   "glorious-model-o-minus-wireless": {
-    "label": "Glorious Model O- Wireless 鼠标",
+    "label": "奥丁 Glorious Model O- Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24569,7 +24873,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-o-minus-wireless"
   },
   "glorious-model-d-minus-wireless": {
-    "label": "Glorious Model D- Wireless 鼠标",
+    "label": "奥丁 Glorious Model D- Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24591,7 +24895,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-d-minus-wireless"
   },
   "glorious-model-o-pro-wireless": {
-    "label": "Glorious Model O PRO Wireless 鼠标",
+    "label": "奥丁 Glorious Model O PRO Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24608,7 +24912,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-o-pro-wireless"
   },
   "glorious-series-one-pro-wireless": {
-    "label": "Glorious Series One PRO Wireless 鼠标",
+    "label": "奥丁 Glorious Series One PRO Wireless 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24630,7 +24934,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-series-one-pro-wireless"
   },
   "glorious-model-o2-258a-wireless": {
-    "label": "Glorious Model O 2 Wireless 鼠标（258A:2033）",
+    "label": "奥丁 Glorious Model O 2 Wireless 鼠标（258A:2033）",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -24647,7 +24951,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "glorious-model-o2-258a-wireless"
   },
   "glorious-model-d2-pro-258a": {
-    "label": "Glorious Model D 2 PRO 鼠标",
+    "label": "奥丁 Glorious Model D 2 PRO 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -25983,13 +26287,18 @@ const COMMUNITY_MODELS_JSON: &str = r#"
         "vid": "05AC",
         "pid": "024F",
         "wired_pid": ""
+      },
+      {
+        "vid": "3554",
+        "pid": "FA0A",
+        "wired_pid": ""
       }
     ],
     "products": [
       "flow",
       "lite84"
     ],
-    "keywords": "洛斐 Lofree Flow Lite84 键盘 05AC 024F",
+    "keywords": "洛斐 Lofree Flow Lite84 键盘 05AC 024F 3554 FA0A",
     "id": "lofree-flow-lite84"
   },
   "lofree-hyzen": {
@@ -28688,7 +28997,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "lamzu-inca"
   },
   "akko-monsgeek-2g4-kb": {
-    "label": "艾酷 Akko / MonsGeek 2.4G 无线键盘（3151:5038 接收器）",
+    "label": "艾酷 Akko / 魔极客 MonsGeek 2.4G 无线键盘（3151:5038 接收器）",
     "vendor": "艾酷 Akko",
     "icon": "keyboard",
     "link": "2.4G",
@@ -28701,7 +29010,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       }
     ],
     "products": [],
-    "keywords": "艾酷 Akko MonsGeek 2.4G 键盘 3151 5038",
+    "keywords": "艾酷 Akko 魔极客 MonsGeek 2.4G 键盘 3151 5038",
     "id": "akko-monsgeek-2g4-kb"
   },
   "rongyuan-keyboard-2": {
@@ -31631,7 +31940,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "id": "gravastar-r1"
   },
   "glorious-model-o2-pro-258a": {
-    "label": "Glorious Model O 2 PRO 4K/8K 鼠标",
+    "label": "奥丁 Glorious Model O 2 PRO 4K/8K 鼠标",
     "vendor": "奥丁 Glorious",
     "icon": "mouse",
     "link": "2.4G",
@@ -31858,7 +32167,7 @@ const COMMUNITY_MODELS_JSON: &str = r#"
     "products": [
       "eweadn 8k"
     ],
-    "keywords": "前行者 EWEADN S9 V2 Master 鼠标 EWEADN 8K 鼠标 3554 F517 接收器 电压查表 s9 pro v2 s9 ultra v2",
+    "keywords": "前行者 EWEADN S9 V2 Master 鼠标 EWEADN 8K 鼠标 3554 F517 接收器 电压查表 s9 v2 master s9 pro v2 s9 ultra v2",
     "id": "eweadn-8k-3554"
   },
   "fl-esports-cmk98": {
@@ -32211,6 +32520,1979 @@ const COMMUNITY_MODELS_JSON: &str = r#"
       "jamesdonkey"
     ],
     "keywords": "贱驴 JamesDonkey RSR5S 鼠标 362D D028 D204"
+  },
+  "razer-pro-click-mini": {
+    "id": "razer-pro-click-mini",
+    "label": "雷蛇 Razer Pro Click Mini 鼠标",
+    "vendor": "雷蛇 Razer",
+    "icon": "mouse",
+    "link": "蓝牙",
+    "profile": "razer-90b-feature",
+    "known_ids": [
+      {
+        "vid": "1532",
+        "pid": "009A",
+        "wired_pid": ""
+      },
+      {
+        "vid": "1532",
+        "pid": "009B",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "pro click mini"
+    ],
+    "keywords": "Razer 雷蛇 Pro Click Mini 鼠标 009A 009B"
+  },
+  "ajazz-ak966": {
+    "id": "ajazz-ak966",
+    "label": "黑爵 AJAZZ AK966 键盘",
+    "vendor": "黑爵 AJAZZ",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "atk-v75x",
+    "known_ids": [
+      {
+        "vid": "320F",
+        "pid": "5088",
+        "wired_pid": "5055"
+      }
+    ],
+    "products": [
+      "ajazz ak966"
+    ],
+    "keywords": "AJAZZ 黑爵 AK966 键盘 320F 5088"
+  },
+  "yjx-a8a7-mouse": {
+    "id": "yjx-a8a7-mouse",
+    "label": "YJX / 黑爵 AJAZZ 无线鼠标（A8A7）",
+    "vendor": "YJX / 黑爵 AJAZZ",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "yjx-mouse-f0",
+    "known_ids": [
+      {
+        "vid": "A8A7",
+        "pid": "2213",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A7",
+        "pid": "2214",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A7",
+        "pid": "2218",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A7",
+        "pid": "2222",
+        "wired_pid": ""
+      },
+      {
+        "vid": "A8A7",
+        "pid": "2224",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "YJX AJAZZ 黑爵 无线鼠标 A8A7 2213 2214 2218 2222 2224"
+  },
+  "xiberia-k03s-f016": {
+    "id": "xiberia-k03s-f016",
+    "label": "西伯利亚 XIBERIA K03S 耳机（36F9:F016）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F016",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "xiberia k03s"
+    ],
+    "keywords": "XIBERIA 西伯利亚 K03S F016 耳机"
+  },
+  "xiberia-k06s": {
+    "id": "xiberia-k06s",
+    "label": "西伯利亚 XIBERIA K06S 无线耳机",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F002",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "xiberia k06s wireless"
+    ],
+    "keywords": "XIBERIA 西伯利亚 K06S F002 耳机"
+  },
+  "xiberia-t10": {
+    "id": "xiberia-t10",
+    "label": "西伯利亚 XIBERIA T10 无线耳机",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F001",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "xiberia t10 wireless"
+    ],
+    "keywords": "XIBERIA 西伯利亚 T10 F001 耳机"
+  },
+  "ajazz-aj199": {
+    "id": "ajazz-aj199",
+    "label": "黑爵 AJAZZ AJ199 鼠标",
+    "vendor": "黑爵 AJAZZ",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-feature-17b",
+    "known_ids": [
+      {
+        "vid": "25A7",
+        "pid": "FA7B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "25A7",
+        "pid": "FA7C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "aj199"
+    ],
+    "identity_codes": [
+      16385
+    ],
+    "keywords": "AJAZZ 黑爵 AJ199 鼠标 25A7 FA7B FA7C"
+  },
+  "fallen-pantera-pro": {
+    "id": "fallen-pantera-pro",
+    "label": "Fallen Pantera Pro 鼠标",
+    "vendor": "Fallen",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-feature-17b",
+    "known_ids": [
+      {
+        "vid": "25A7",
+        "pid": "FA7B",
+        "wired_pid": ""
+      },
+      {
+        "vid": "25A7",
+        "pid": "FA7C",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "pantera"
+    ],
+    "identity_codes": [
+      10754
+    ],
+    "keywords": "Fallen Pantera Pro 鼠标 25A7 FA7B FA7C"
+  },
+  "asus-rog-harpe-ii-ace-mini": {
+    "id": "asus-rog-harpe-ii-ace-mini",
+    "label": "华硕 ROG Harpe II Ace Mini 龙鳞 2 Ace Mini 鼠标",
+    "vendor": "华硕 ROG",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "asus-rog-speednova",
+    "known_ids": [
+      {
+        "vid": "0B05",
+        "pid": "1E32",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "harpe ii ace mini"
+    ],
+    "keywords": "华硕 ROG Harpe II Ace Mini 龙鳞 2 Ace Mini 鼠标 0B05 1E32"
+  },
+  "mchose-g87-v3": {
+    "id": "mchose-g87-v3",
+    "label": "迈从 MCHOSE G87 V3 键盘",
+    "vendor": "迈从 MCHOSE",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "mchose-qhw-0900-keyboard",
+    "known_ids": [
+      {
+        "vid": "3837",
+        "pid": "1015",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "g87 v3",
+      "g87v3"
+    ],
+    "keywords": "迈从 MCHOSE G87 V3 键盘 G87V3 3837 1015 0x2029 0x202A",
+    "identity_codes": [
+      8233,
+      8234
+    ]
+  },
+  "mchose-g98-v3-wired": {
+    "id": "mchose-g98-v3-wired",
+    "label": "迈从 MCHOSE G98 V3 有线键盘",
+    "vendor": "迈从 MCHOSE",
+    "icon": "keyboard",
+    "link": "有线",
+    "profile": "mchose-qhw-wired",
+    "known_ids": [
+      {
+        "vid": "3837",
+        "pid": "2025",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "g98 v3",
+      "g98v3"
+    ],
+    "keywords": "迈从 MCHOSE G98 V3 有线键盘 3837 2025"
+  },
+  "mchose-k87-v3-wired": {
+    "id": "mchose-k87-v3-wired",
+    "label": "迈从 MCHOSE K87 V3 有线键盘",
+    "vendor": "迈从 MCHOSE",
+    "icon": "keyboard",
+    "link": "有线",
+    "profile": "mchose-qhw-wired",
+    "known_ids": [
+      {
+        "vid": "3837",
+        "pid": "2023",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "k87 v3",
+      "k87v3"
+    ],
+    "keywords": "迈从 MCHOSE K87 V3 有线键盘 3837 2023"
+  },
+  "vgn-neon75-air": {
+    "id": "vgn-neon75-air",
+    "label": "VGN 霓虹 75 Air 键盘",
+    "vendor": "VGN",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-keyboard",
+    "known_ids": [
+      {
+        "vid": "391D",
+        "pid": "2A05",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "neon75"
+    ],
+    "keywords": "VGN 霓虹 75 Air 键盘 391D 2A05"
+  },
+  "ridlag-owl-x-8k": {
+    "id": "ridlag-owl-x-8k",
+    "label": "赴极 RIDLAG 猫头鹰 Owl X 8K 鼠标",
+    "vendor": "赴极 RIDLAG",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "skn-qinglong",
+    "known_ids": [
+      {
+        "vid": "362D",
+        "pid": "FF09",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "owl x"
+    ],
+    "keywords": "赴极 RIDLAG 猫头鹰 Owl X 8K 鼠标 362D FF09"
+  },
+  "keychron-m6-d060": {
+    "id": "keychron-m6-d060",
+    "label": "渴创 Keychron M6 鼠标（3434:D060）",
+    "vendor": "渴创 Keychron",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "keychron-link-km",
+    "known_ids": [
+      {
+        "vid": "3434",
+        "pid": "D060",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "keychron m6"
+    ],
+    "keywords": "渴创 Keychron M6 鼠标 3434 D060"
+  },
+  "xiberia-s21gs-f039": {
+    "id": "xiberia-s21gs-f039",
+    "label": "西伯利亚 XIBERIA S21GS 耳机（36F9:F039）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F039",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "s21gs"
+    ],
+    "keywords": "西伯利亚 XIBERIA S21GS 耳机 36F9 F039"
+  },
+  "xiberia-k03s-actions": {
+    "id": "xiberia-k03s-actions",
+    "label": "西伯利亚 XIBERIA K03S 耳机（36F9:C009）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "C009",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "xiberia k03s"
+    ],
+    "keywords": "西伯利亚 XIBERIA K03S 耳机 C009 Actions"
+  },
+  "xiberia-t7-gt-f009": {
+    "id": "xiberia-t7-gt-f009",
+    "label": "西伯利亚 XIBERIA CROCIRIS T7 GT 耳机（36F9:F009）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F009",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "crociris t7 gt"
+    ],
+    "keywords": "西伯利亚 XIBERIA CROCIRIS T7 GT 耳机 36F9 F009"
+  },
+  "xiberia-k03s-v2-pro": {
+    "id": "xiberia-k03s-v2-pro",
+    "label": "西伯利亚 XIBERIA K03S V2 PRO 耳机（36F9:F027）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "36F9",
+        "pid": "F027",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "k03s v2 pro"
+    ],
+    "keywords": "西伯利亚 XIBERIA K03S V2 PRO 耳机 36F9 F027"
+  },
+  "xiberia-k03s-10d6-4801": {
+    "id": "xiberia-k03s-10d6-4801",
+    "label": "西伯利亚 XIBERIA K03S 耳机（10D6:4801）",
+    "vendor": "西伯利亚 XIBERIA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "xiberia-t7",
+    "known_ids": [
+      {
+        "vid": "10D6",
+        "pid": "4801",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "xiberia k03s"
+    ],
+    "keywords": "西伯利亚 XIBERIA K03S 耳机 10D6 4801"
+  },
+  "aula-v9-pro-plus": {
+    "id": "aula-v9-pro-plus",
+    "label": "狼蛛 AULA V9 Pro+ 鼠标",
+    "vendor": "狼蛛 AULA",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "aula-v9pro-plus",
+    "known_ids": [
+      {
+        "vid": "320F",
+        "pid": "22BA",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "v9pro+",
+      "v9 pro+"
+    ],
+    "keywords": "狼蛛 AULA V9 Pro+ 鼠标 320F 22BA"
+  },
+  "aula-f99-max": {
+    "id": "aula-f99-max",
+    "label": "狼蛛 AULA F99 MAX 键盘",
+    "vendor": "狼蛛 AULA",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "sonix-f99-max",
+    "known_ids": [
+      {
+        "vid": "05AC",
+        "pid": "024F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "f99 max"
+    ],
+    "keywords": "狼蛛 AULA F99 MAX 键盘 05AC 024F F99 MAX Dongle"
+  },
+  "aula-f87-pro-v2d": {
+    "id": "aula-f87-pro-v2d",
+    "label": "狼蛛 AULA F87 Pro V2D 键盘",
+    "vendor": "狼蛛 AULA",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "sonix-f87-prov2d",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "FEFE",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "f87prov2d",
+      "f87 pro v2d"
+    ],
+    "keywords": "狼蛛 AULA F87 Pro V2D 键盘 0C45 FEFE F87ProV2D Dongle"
+  },
+  "aula-sc580-evo": {
+    "id": "aula-sc580-evo",
+    "label": "狼蛛 AULA SC580 EVO 鼠标",
+    "vendor": "狼蛛 AULA",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "langtu-m8led",
+    "known_ids": [
+      {
+        "vid": "B6A4",
+        "pid": "40C1",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "sc580 evo",
+      "sc580"
+    ],
+    "keywords": "狼蛛 AULA SC580 EVO 鼠标 B6A4 40C1"
+  },
+  "steelseries-aerox-3-gen1": {
+    "id": "steelseries-aerox-3-gen1",
+    "label": "赛睿 SteelSeries Aerox 3 Wireless 鼠标（一代 1038:183A）",
+    "vendor": "赛睿 SteelSeries",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "steelseries-aerox-wireless",
+    "known_ids": [
+      {
+        "vid": "1038",
+        "pid": "183A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "aerox 3"
+    ],
+    "keywords": "赛睿 SteelSeries Aerox 3 Wireless 一代 1038 183A"
+  },
+  "veekos-shine60": {
+    "id": "veekos-shine60",
+    "label": "Veekos 闪 Shine 60 2.4G 键盘",
+    "vendor": "Veekos",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-5026",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5026",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "veekos shine 60"
+    ],
+    "keywords": "Veekos 闪 Shine 60 2.4G 键盘 3151 5026"
+  },
+  "rongyuan-5026-generic": {
+    "id": "rongyuan-5026-generic",
+    "label": "容源 Rongyuan 2.4G 键盘（3151:5026）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-5026",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5026",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "2.4g",
+      "rongyuan"
+    ],
+    "keywords": "容源 Rongyuan 2.4G 键盘 3151 5026"
+  },
+  "rongyuan-ext-3151-4007": {
+    "id": "rongyuan-ext-3151-4007",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:4007）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "4007",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:4007）"
+  },
+  "rongyuan-ext-3151-5029": {
+    "id": "rongyuan-ext-3151-5029",
+    "label": "艾石头 IROK MG68 ACE 键盘（3151:5029）",
+    "vendor": "艾石头 IROK",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5029",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "irok",
+      "mg68"
+    ],
+    "keywords": "艾石头 IROK MG68 ACE 键盘（3151:5029）"
+  },
+  "rongyuan-ext-3151-502d": {
+    "id": "rongyuan-ext-3151-502d",
+    "label": "魔极客 MonsGeek 2.4G 键盘（3151:502D）",
+    "vendor": "魔极客 MonsGeek",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "502D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "monsgeek"
+    ],
+    "keywords": "魔极客 MonsGeek 2.4G 键盘（3151:502D）"
+  },
+  "rongyuan-ext-3151-5045": {
+    "id": "rongyuan-ext-3151-5045",
+    "label": "容源 Rongyuan 2.4G 无线鼠标（3151:5045）",
+    "vendor": "容源 Rongyuan",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5045",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 无线鼠标（3151:5045）"
+  },
+  "rongyuan-ext-3151-504e": {
+    "id": "rongyuan-ext-3151-504e",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:504E）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "504E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:504E）"
+  },
+  "rongyuan-ext-3151-5050": {
+    "id": "rongyuan-ext-3151-5050",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:5050）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5050",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:5050）"
+  },
+  "rongyuan-ext-3151-5052": {
+    "id": "rongyuan-ext-3151-5052",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:5052）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5052",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:5052）"
+  },
+  "rongyuan-ext-3151-505a": {
+    "id": "rongyuan-ext-3151-505a",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:505A）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "505A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:505A）"
+  },
+  "rongyuan-ext-3151-5072": {
+    "id": "rongyuan-ext-3151-5072",
+    "label": "容源 Rongyuan 2.4G 接收器（3151:5072）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "3151",
+        "pid": "5072",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（3151:5072）"
+  },
+  "rongyuan-ext-342d-e3e0": {
+    "id": "rongyuan-ext-342d-e3e0",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E0）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E0",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E0）"
+  },
+  "rongyuan-ext-342d-e3e1": {
+    "id": "rongyuan-ext-342d-e3e1",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E1）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E1",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E1）"
+  },
+  "rongyuan-ext-342d-e3e2": {
+    "id": "rongyuan-ext-342d-e3e2",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E2）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E2",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E2）"
+  },
+  "rongyuan-ext-342d-e3e6": {
+    "id": "rongyuan-ext-342d-e3e6",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E6）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E6）"
+  },
+  "rongyuan-ext-342d-e3e7": {
+    "id": "rongyuan-ext-342d-e3e7",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E7）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E7）"
+  },
+  "rongyuan-ext-342d-e3e8": {
+    "id": "rongyuan-ext-342d-e3e8",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3E8）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3E8",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3E8）"
+  },
+  "rongyuan-ext-342d-e3f5": {
+    "id": "rongyuan-ext-342d-e3f5",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3F5）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3F5",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3F5）"
+  },
+  "rongyuan-ext-342d-e3f6": {
+    "id": "rongyuan-ext-342d-e3f6",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3F6）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3F6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3F6）"
+  },
+  "rongyuan-ext-342d-e3f7": {
+    "id": "rongyuan-ext-342d-e3f7",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3F7）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3F7",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3F7）"
+  },
+  "rongyuan-ext-342d-e3fb": {
+    "id": "rongyuan-ext-342d-e3fb",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3FB）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3FB",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3FB）"
+  },
+  "rongyuan-ext-342d-e3fc": {
+    "id": "rongyuan-ext-342d-e3fc",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3FC）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3FC",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3FC）"
+  },
+  "rongyuan-ext-342d-e3fd": {
+    "id": "rongyuan-ext-342d-e3fd",
+    "label": "容源 Rongyuan 2.4G 接收器（342D:E3FD）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "342D",
+        "pid": "E3FD",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（342D:E3FD）"
+  },
+  "rongyuan-ext-374a-a205": {
+    "id": "rongyuan-ext-374a-a205",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A205）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A205",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A205）"
+  },
+  "rongyuan-ext-374a-a217": {
+    "id": "rongyuan-ext-374a-a217",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A217）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A217",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A217）"
+  },
+  "rongyuan-ext-374a-a220": {
+    "id": "rongyuan-ext-374a-a220",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A220）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A220",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A220）"
+  },
+  "rongyuan-ext-374a-a223": {
+    "id": "rongyuan-ext-374a-a223",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A223）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A223",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A223）"
+  },
+  "rongyuan-ext-374a-a226": {
+    "id": "rongyuan-ext-374a-a226",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A226）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A226",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A226）"
+  },
+  "rongyuan-ext-374a-a229": {
+    "id": "rongyuan-ext-374a-a229",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A229）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A229",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A229）"
+  },
+  "rongyuan-ext-374a-a234": {
+    "id": "rongyuan-ext-374a-a234",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A234）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A234",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A234）"
+  },
+  "rongyuan-ext-374a-a237": {
+    "id": "rongyuan-ext-374a-a237",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A237）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A237",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A237）"
+  },
+  "rongyuan-ext-374a-a251": {
+    "id": "rongyuan-ext-374a-a251",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A251）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A251",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A251）"
+  },
+  "rongyuan-ext-374a-a263": {
+    "id": "rongyuan-ext-374a-a263",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A263）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A263",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A263）"
+  },
+  "rongyuan-ext-374a-a268": {
+    "id": "rongyuan-ext-374a-a268",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A268）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A268",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A268）"
+  },
+  "rongyuan-ext-374a-a311": {
+    "id": "rongyuan-ext-374a-a311",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A311）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A311",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A311）"
+  },
+  "rongyuan-ext-374a-a314": {
+    "id": "rongyuan-ext-374a-a314",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A314）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A314",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A314）"
+  },
+  "rongyuan-ext-374a-a319": {
+    "id": "rongyuan-ext-374a-a319",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A319）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A319",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A319）"
+  },
+  "rongyuan-ext-374a-a355": {
+    "id": "rongyuan-ext-374a-a355",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A355）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A355",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A355）"
+  },
+  "rongyuan-ext-374a-a364": {
+    "id": "rongyuan-ext-374a-a364",
+    "label": "容源 Rongyuan 2.4G 接收器（374A:A364）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "374A",
+        "pid": "A364",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（374A:A364）"
+  },
+  "rongyuan-ext-38ee-0000": {
+    "id": "rongyuan-ext-38ee-0000",
+    "label": "容源 Rongyuan 2.4G 接收器（38EE:0000）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "38EE",
+        "pid": "0000",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（38EE:0000）"
+  },
+  "rongyuan-ext-38ee-0002": {
+    "id": "rongyuan-ext-38ee-0002",
+    "label": "容源 Rongyuan 2.4G 接收器（38EE:0002）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "38EE",
+        "pid": "0002",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（38EE:0002）"
+  },
+  "rongyuan-ext-38ee-0004": {
+    "id": "rongyuan-ext-38ee-0004",
+    "label": "容源 Rongyuan 2.4G 接收器（38EE:0004）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "38EE",
+        "pid": "0004",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（38EE:0004）"
+  },
+  "rongyuan-ext-38ee-0039": {
+    "id": "rongyuan-ext-38ee-0039",
+    "label": "容源 Rongyuan 2.4G 接收器（38EE:0039）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "38EE",
+        "pid": "0039",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（38EE:0039）"
+  },
+  "rongyuan-ext-347a-a302": {
+    "id": "rongyuan-ext-347a-a302",
+    "label": "容源 Rongyuan 2.4G 接收器（347A:A302）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "347A",
+        "pid": "A302",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（347A:A302）"
+  },
+  "rongyuan-ext-347a-a305": {
+    "id": "rongyuan-ext-347a-a305",
+    "label": "容源 Rongyuan 2.4G 接收器（347A:A305）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "347A",
+        "pid": "A305",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（347A:A305）"
+  },
+  "rongyuan-ext-379a-1804": {
+    "id": "rongyuan-ext-379a-1804",
+    "label": "容源 Rongyuan 2.4G 接收器（379A:1804）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "379A",
+        "pid": "1804",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（379A:1804）"
+  },
+  "rongyuan-ext-379a-1807": {
+    "id": "rongyuan-ext-379a-1807",
+    "label": "容源 Rongyuan 2.4G 接收器（379A:1807）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "379A",
+        "pid": "1807",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（379A:1807）"
+  },
+  "rongyuan-ext-38a9-0002": {
+    "id": "rongyuan-ext-38a9-0002",
+    "label": "容源 Rongyuan 2.4G 接收器（38A9:0002）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "38A9",
+        "pid": "0002",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（38A9:0002）"
+  },
+  "rongyuan-ext-25aa-2008": {
+    "id": "rongyuan-ext-25aa-2008",
+    "label": "容源 Rongyuan 2.4G 接收器（25AA:2008）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "25AA",
+        "pid": "2008",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（25AA:2008）"
+  },
+  "rongyuan-ext-25aa-4008": {
+    "id": "rongyuan-ext-25aa-4008",
+    "label": "容源 Rongyuan 2.4G 接收器（25AA:4008）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "25AA",
+        "pid": "4008",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（25AA:4008）"
+  },
+  "rongyuan-ext-25aa-4018": {
+    "id": "rongyuan-ext-25aa-4018",
+    "label": "容源 Rongyuan 2.4G 接收器（25AA:4018）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "25AA",
+        "pid": "4018",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（25AA:4018）"
+  },
+  "rongyuan-ext-0db0-197e": {
+    "id": "rongyuan-ext-0db0-197e",
+    "label": "容源 Rongyuan 2.4G 接收器（0DB0:197E）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "0DB0",
+        "pid": "197E",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（0DB0:197E）"
+  },
+  "rongyuan-ext-0db0-8e9a": {
+    "id": "rongyuan-ext-0db0-8e9a",
+    "label": "容源 Rongyuan 2.4G 接收器（0DB0:8E9A）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "0DB0",
+        "pid": "8E9A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（0DB0:8E9A）"
+  },
+  "rongyuan-ext-145f-0376": {
+    "id": "rongyuan-ext-145f-0376",
+    "label": "容源 Rongyuan 2.4G 接收器（145F:0376）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "145F",
+        "pid": "0376",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（145F:0376）"
+  },
+  "rongyuan-ext-145f-038d": {
+    "id": "rongyuan-ext-145f-038d",
+    "label": "容源 Rongyuan 2.4G 接收器（145F:038D）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "145F",
+        "pid": "038D",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（145F:038D）"
+  },
+  "rongyuan-ext-145f-03b5": {
+    "id": "rongyuan-ext-145f-03b5",
+    "label": "容源 Rongyuan 2.4G 接收器（145F:03B5）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "145F",
+        "pid": "03B5",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（145F:03B5）"
+  },
+  "rongyuan-ext-145f-03b6": {
+    "id": "rongyuan-ext-145f-03b6",
+    "label": "容源 Rongyuan 2.4G 接收器（145F:03B6）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "145F",
+        "pid": "03B6",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（145F:03B6）"
+  },
+  "rongyuan-ext-14a5-c045": {
+    "id": "rongyuan-ext-14a5-c045",
+    "label": "容源 Rongyuan 2.4G 接收器（14A5:C045）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "14A5",
+        "pid": "C045",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（14A5:C045）"
+  },
+  "rongyuan-ext-046a-012f": {
+    "id": "rongyuan-ext-046a-012f",
+    "label": "容源 Rongyuan 2.4G 接收器（046A:012F）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "046A",
+        "pid": "012F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（046A:012F）"
+  },
+  "rongyuan-ext-391d-1a34": {
+    "id": "rongyuan-ext-391d-1a34",
+    "label": "容源 Rongyuan 2.4G 接收器（391D:1A34）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "391D",
+        "pid": "1A34",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（391D:1A34）"
+  },
+  "rongyuan-ext-391d-2017": {
+    "id": "rongyuan-ext-391d-2017",
+    "label": "容源 Rongyuan 2.4G 接收器（391D:2017）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "391D",
+        "pid": "2017",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（391D:2017）"
+  },
+  "rongyuan-ext-39ab-7000": {
+    "id": "rongyuan-ext-39ab-7000",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7000）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7000",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7000）"
+  },
+  "rongyuan-ext-39ab-7003": {
+    "id": "rongyuan-ext-39ab-7003",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7003）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7003",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7003）"
+  },
+  "rongyuan-ext-39ab-7004": {
+    "id": "rongyuan-ext-39ab-7004",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7004）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7004",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7004）"
+  },
+  "rongyuan-ext-39ab-7005": {
+    "id": "rongyuan-ext-39ab-7005",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7005）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7005",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7005）"
+  },
+  "rongyuan-ext-39ab-7006": {
+    "id": "rongyuan-ext-39ab-7006",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7006）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7006",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7006）"
+  },
+  "rongyuan-ext-39ab-7007": {
+    "id": "rongyuan-ext-39ab-7007",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7007）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7007",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7007）"
+  },
+  "rongyuan-ext-39ab-7008": {
+    "id": "rongyuan-ext-39ab-7008",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7008）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7008",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7008）"
+  },
+  "rongyuan-ext-39ab-7009": {
+    "id": "rongyuan-ext-39ab-7009",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:7009）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "7009",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:7009）"
+  },
+  "rongyuan-ext-39ab-9019": {
+    "id": "rongyuan-ext-39ab-9019",
+    "label": "容源 Rongyuan 2.4G 接收器（39AB:9019）",
+    "vendor": "容源 Rongyuan",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "rongyuan-ext",
+    "known_ids": [
+      {
+        "vid": "39AB",
+        "pid": "9019",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "容源 Rongyuan 2.4G 接收器（39AB:9019）"
+  },
+  "p12-260d-1135": {
+    "id": "p12-260d-1135",
+    "label": "达尔优 DAREU 无线鼠标（1135 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1135",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1135 接收器"
+  },
+  "p12-260d-1163": {
+    "id": "p12-260d-1163",
+    "label": "达尔优 DAREU 无线鼠标（1163 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1163",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1163 接收器"
+  },
+  "p12-260d-1238": {
+    "id": "p12-260d-1238",
+    "label": "达尔优 DAREU 无线鼠标（1238 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1238",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1238 接收器"
+  },
+  "p12-260d-1246": {
+    "id": "p12-260d-1246",
+    "label": "达尔优 DAREU 无线鼠标（1246 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1246",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1246 接收器"
+  },
+  "p12-260d-1258": {
+    "id": "p12-260d-1258",
+    "label": "达尔优 DAREU 无线鼠标（1258 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1258",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1258 接收器"
+  },
+  "p12-260d-1333": {
+    "id": "p12-260d-1333",
+    "label": "达尔优 DAREU 无线鼠标（1333 接收器）",
+    "vendor": "达尔优 DAREU",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "compx-report8",
+    "known_ids": [
+      {
+        "vid": "260D",
+        "pid": "1333",
+        "wired_pid": ""
+      }
+    ],
+    "products": [],
+    "keywords": "达尔优 DAREU 无线鼠标 1333 接收器"
+  },
+  "corsair-k63-wireless": {
+    "id": "corsair-k63-wireless",
+    "label": "海盗船 Corsair K63 Wireless 键盘",
+    "vendor": "海盗船 Corsair",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "corsair-nxp",
+    "known_ids": [
+      {
+        "vid": "1B1C",
+        "pid": "1B50",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "k63 wireless",
+      "k63"
+    ],
+    "keywords": "Corsair 海盗船 K63 Wireless 键盘 1B1C 1B50"
+  },
+  "ajazz-aj179-v2-5c2f": {
+    "id": "ajazz-aj179-v2-5c2f",
+    "label": "黑爵 AJAZZ AJ179 V2 鼠标（249A:5C2F）",
+    "vendor": "黑爵 AJAZZ",
+    "icon": "mouse",
+    "link": "2.4G",
+    "profile": "ajazz-5c2f",
+    "known_ids": [
+      {
+        "vid": "249A",
+        "pid": "5C2F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "aj179 v2"
+    ],
+    "keywords": "AJAZZ 黑爵 AJ179 V2 249A 5C2F 鼠标"
+  },
+  "aula-a700": {
+    "id": "aula-a700",
+    "label": "狼蛛 AULA A700 耳机",
+    "vendor": "狼蛛 AULA",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "aula-a700",
+    "known_ids": [
+      {
+        "vid": "38A6",
+        "pid": "001F",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "a700"
+    ],
+    "keywords": "AULA 狼蛛 A700 耳机 38A6 001F"
+  },
+  "misiom-aries-pro": {
+    "id": "misiom-aries-pro",
+    "label": "Misiom Aries Pro 耳机",
+    "vendor": "Misiom",
+    "icon": "headset",
+    "link": "2.4G",
+    "profile": "misiom-aries-pro",
+    "known_ids": [
+      {
+        "vid": "39A5",
+        "pid": "3D21",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "aries pro"
+    ],
+    "keywords": "Misiom Aries Pro 耳机 39A5 3D21"
+  },
+  "vgn-v98pro-v4": {
+    "id": "vgn-v98pro-v4",
+    "label": "VGN V98Pro V4 键盘",
+    "vendor": "VGN",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "vgn-v98pro-v4",
+    "known_ids": [
+      {
+        "vid": "391D",
+        "pid": "2A03",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "2A04",
+        "wired_pid": ""
+      },
+      {
+        "vid": "391D",
+        "pid": "2A0A",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "v98pro v4",
+      "v98 pro v4"
+    ],
+    "keywords": "VGN V98Pro V4 键盘 2.4G 391D 2A03 2A04 2A0A"
+  },
+  "aula-mini60he-cable": {
+    "id": "aula-mini60he-cable",
+    "label": "狼蛛 AULA MINI60 HE 键盘（有线）",
+    "vendor": "狼蛛 AULA",
+    "icon": "keyboard",
+    "link": "USB",
+    "profile": "aula-mini60he-cable",
+    "known_ids": [
+      {
+        "vid": "0C45",
+        "pid": "8032",
+        "wired_pid": ""
+      }
+    ],
+    "products": [
+      "mini60 he",
+      "mini60he"
+    ],
+    "keywords": "AULA 狼蛛 MINI60 HE 键盘 有线 0C45 8032"
+  },
+  "cherry-xtrfy-k63w-pro": {
+    "id": "cherry-xtrfy-k63w-pro",
+    "label": "樱桃 CHERRY XTRFY K63W Pro 键盘",
+    "vendor": "樱桃 CHERRY",
+    "icon": "keyboard",
+    "link": "2.4G",
+    "profile": "cherry-xtrfy-k63w",
+    "known_ids": [
+      {
+        "vid": "046A",
+        "pid": "0144",
+        "wired_pid": "0142"
+      }
+    ],
+    "products": [
+      "k63w",
+      "xtrfy k63w"
+    ],
+    "keywords": "CHERRY 樱桃 XTRFY K63W Pro 键盘 046A 0144 0142"
   }
 }
 "#;
@@ -32305,76 +34587,80 @@ const ATK_HUB_MODELS_JSON: &str = include_str!("atk_models.json");
 
 /// 载入显式型号 + 协议表里没有显式条目的自动型号。
 pub fn load(profiles: &HashMap<String, Profile>) -> HashMap<String, Model> {
-    let mut models = HashMap::new();
-    let mut explicit: HashMap<String, Model> = HashMap::new();
-    for text in [MODELS_JSON, COMMUNITY_MODELS_JSON] {
-        if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(text) {
-            explicit.extend(map);
-        }
-    }
-    // fork 的 ATK HUB 目录只补上游尚未收录的型号：按 id / 标签 / 已知
-    // VID:PID 去重，避免覆盖上游 v3.7.2 的新身份或造成重复标签。
-    let mut used_labels: HashSet<String> = explicit
-        .values()
-        .map(|model| model.label.trim().to_lowercase())
-        .collect();
-    let mut used_ids: HashSet<(String, String)> = explicit
-        .values()
-        .flat_map(|model| {
-            model.known_ids.iter().flat_map(|known| {
-                [&known.pid, &known.wired_pid]
-                    .into_iter()
-                    .filter(|pid| !pid.is_empty())
-                    .map(move |pid| (known.vid.to_uppercase(), pid.to_uppercase()))
-            })
-        })
-        .collect();
-    if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(ATK_HUB_MODELS_JSON) {
-        for (id, model) in map {
-            let label_key = model.label.trim().to_lowercase();
-            if explicit.contains_key(&id)
-                || used_labels.contains(&label_key)
-                || model.known_ids.iter().any(|known| {
-                    [&known.pid, &known.wired_pid].into_iter().any(|pid| {
-                        !pid.is_empty()
-                            && used_ids.contains(&(known.vid.to_uppercase(), pid.to_uppercase()))
-                    })
-                })
-            {
-                continue;
+    static EXPLICIT: OnceLock<(HashMap<String, Model>, HashSet<String>)> = OnceLock::new();
+    let (explicit, covered) = EXPLICIT.get_or_init(|| {
+        let mut raw: HashMap<String, Model> = HashMap::new();
+        for text in [MODELS_JSON, COMMUNITY_MODELS_JSON] {
+            if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(text) {
+                raw.extend(map);
             }
-            used_labels.insert(label_key);
-            for known in &model.known_ids {
-                for pid in [&known.pid, &known.wired_pid] {
-                    if !pid.is_empty() {
-                        used_ids.insert((known.vid.to_uppercase(), pid.to_uppercase()));
+        }
+        // fork 的 ATK HUB 目录只补上游尚未收录的型号：按 id / 标签 / 已知
+        // VID:PID 去重，避免覆盖上游 v3.7.4 的新身份或造成重复标签。
+        let mut used_labels: HashSet<String> = raw
+            .values()
+            .map(|model| model.label.trim().to_lowercase())
+            .collect();
+        let mut used_ids: HashSet<(String, String)> = raw
+            .values()
+            .flat_map(|model| {
+                model.known_ids.iter().flat_map(|known| {
+                    [&known.pid, &known.wired_pid]
+                        .into_iter()
+                        .filter(|pid| !pid.is_empty())
+                        .map(move |pid| (known.vid.to_uppercase(), pid.to_uppercase()))
+                })
+            })
+            .collect();
+        if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(ATK_HUB_MODELS_JSON) {
+            for (id, model) in map {
+                let label_key = model.label.trim().to_lowercase();
+                if raw.contains_key(&id)
+                    || used_labels.contains(&label_key)
+                    || model.known_ids.iter().any(|known| {
+                        [&known.pid, &known.wired_pid].into_iter().any(|pid| {
+                            !pid.is_empty()
+                                && used_ids.contains(&(known.vid.to_uppercase(), pid.to_uppercase()))
+                        })
+                    })
+                {
+                    continue;
+                }
+                used_labels.insert(label_key);
+                for known in &model.known_ids {
+                    for pid in [&known.pid, &known.wired_pid] {
+                        if !pid.is_empty() {
+                            used_ids.insert((known.vid.to_uppercase(), pid.to_uppercase()));
+                        }
                     }
                 }
+                raw.insert(id, model);
             }
-            explicit.insert(id, model);
         }
-    }
-    // fork 自补的少量设备（如 GameSir T4n Lite、钛度 THS318、LEOBOG Hi75、
-    // ATK X1 Ultimate HUB 批次）：允许与上游共用 VID:PID，由产品串/协议区分。
-    if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(EXTRA_MODELS_JSON) {
-        for (id, model) in map {
-            let label_key = model.label.trim().to_lowercase();
-            if explicit.contains_key(&id) || used_labels.contains(&label_key) {
-                continue;
+        // fork 自补的少量设备（如 GameSir T4n Lite、钛度 THS318、LEOBOG Hi75、
+        // ATK X1 Ultimate HUB 批次）：允许与上游共用 VID:PID，由产品串/协议区分。
+        if let Ok(map) = serde_json::from_str::<HashMap<String, Model>>(EXTRA_MODELS_JSON) {
+            for (id, model) in map {
+                let label_key = model.label.trim().to_lowercase();
+                if raw.contains_key(&id) || used_labels.contains(&label_key) {
+                    continue;
+                }
+                used_labels.insert(label_key);
+                raw.insert(id, model);
             }
-            used_labels.insert(label_key);
-            explicit.insert(id, model);
         }
-    }
-    let mut covered: HashSet<String> = HashSet::new();
-    for (id, model) in explicit {
-        let mut model = model;
-        model.id = id;
-        if let Some(model) = normalize_model(model) {
-            covered.insert(model.profile.clone());
-            models.insert(model.id.clone(), model);
+        let mut models = HashMap::new();
+        let mut covered = HashSet::new();
+        for (id, mut model) in raw {
+            model.id = id;
+            if let Some(model) = normalize_model(model) {
+                covered.insert(model.profile.clone());
+                models.insert(model.id.clone(), model);
+            }
         }
-    }
+        (models, covered)
+    });
+    let mut models = explicit.clone();
     for profile in profiles.values() {
         if covered.contains(&profile.id) || profile.known_ids.is_empty() {
             continue;
@@ -32383,17 +34669,6 @@ pub fn load(profiles: &HashMap<String, Profile>) -> HashMap<String, Model> {
         models.entry(model.id.clone()).or_insert(model);
     }
     models
-}
-
-fn candidate_pids(pid: &str, wired_pid: &str) -> Vec<String> {
-    let mut pids = Vec::new();
-    for value in [pid, wired_pid] {
-        let value = value.trim().to_uppercase();
-        if !value.is_empty() && !pids.contains(&value) {
-            pids.push(value);
-        }
-    }
-    pids
 }
 
 /// 同 VID/PID 的型号候选；精确 PID 优先，没有精确命中时退回同 VID 的通配型号。
@@ -32407,7 +34682,7 @@ pub fn for_ids<'a>(
     if vid.is_empty() {
         return Vec::new();
     }
-    let pids = candidate_pids(pid, wired_pid);
+    let pids = super::candidate_pids(pid, wired_pid);
     let mut exact: Vec<&Model> = table
         .values()
         .filter(|model| {
@@ -32659,6 +34934,41 @@ mod tests {
                 picked.selected.map(|model| model.id.as_str()),
                 Some("razer-viper-v2-pro"),
                 "1532:{pid}"
+            );
+        }
+    }
+
+    #[test]
+    fn atk_373b_11d9_is_shared_by_a9_ultimate_f1_v2_and_x1_v2_not_f1() {
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profiles);
+        let mut ids: Vec<&str> = for_ids("373B", "11D9", "", &models)
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["atk-a9-ultimate", "atk-f1-v2", "atk-x1-v2"]);
+        let generic = pick(
+            "373B",
+            "11D9",
+            "",
+            None,
+            "Wireless mouse 8k dongle-L",
+            &models,
+        );
+        assert_eq!(generic.selected.map(|model| model.id.as_str()), None);
+        for (product, expected) in [
+            ("ATK X1 V2", "atk-x1-v2"),
+            ("ATK F1 V2", "atk-f1-v2"),
+            ("ATK A9 Ultimate", "atk-a9-ultimate"),
+        ] {
+            assert_eq!(
+                pick("373B", "11D9", "", None, product, &models)
+                    .selected
+                    .map(|model| model.id.as_str()),
+                Some(expected),
+                "{product}"
             );
         }
     }
@@ -32938,7 +35248,7 @@ mod tests {
                 pairs += 1;
             }
         }
-        assert_eq!(pairs, 185);
+        assert_eq!(pairs, 190);
         // 产品串挑选：单候选直接选定，多候选按产品名分流。
         let picked = pick("36BC", "0001", "", None, "Fractal Design Scape", &models);
         assert_eq!(
@@ -33137,7 +35447,7 @@ mod tests {
                 .map(|model| model.profile.as_str())
                 .collect();
             assert!(
-                profiles.iter().any(|profile| *profile == expected),
+                profiles.contains(&expected),
                 "{vid}:{pid} 应含协议 {expected}: {profiles:?}"
             );
         }
@@ -33188,7 +35498,7 @@ mod tests {
             ("1B1C", "0A51", "corsair-void-legacy"),
             ("1B1C", "0A3F", "corsair-bragi"),
             ("3738", "00F0", "audeze-maxwell"),
-            ("A8A4", "2255", "mchose-gmouse"),
+            ("A8A4", "2255", "yjx-mouse-f0"),
             ("248A", "5C2E", "ajazz-5c2f"),
         ] {
             let profiles: Vec<&str> = for_ids(vid, pid, "", &models)
@@ -33196,7 +35506,7 @@ mod tests {
                 .map(|model| model.profile.as_str())
                 .collect();
             assert!(
-                profiles.iter().any(|profile| *profile == expected),
+                profiles.contains(&expected),
                 "{vid}:{pid} 应含协议 {expected}: {profiles:?}"
             );
         }
@@ -33240,7 +35550,7 @@ mod tests {
                 .map(|model| model.profile.as_str())
                 .collect();
             assert!(
-                profiles.iter().any(|profile| *profile == expected),
+                profiles.contains(&expected),
                 "{vid}:{pid} 应含协议 {expected}: {profiles:?}"
             );
         }
@@ -33331,6 +35641,21 @@ mod tests {
     }
 
     #[test]
+    fn choice_for_matches_scanned_pid_and_clears_other_wired_pid() {
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profiles);
+        let zero = &models["atk-zero"];
+        assert_eq!(choice(zero).wired_pid, "1154");
+        assert_eq!(choice_for(zero, "373B", "124F").wired_pid, "");
+        assert_eq!(choice_for(zero, "373B", "1216").wired_pid, "");
+        assert_eq!(choice_for(zero, "373B", "1155").wired_pid, "1154");
+        assert_eq!(choice_for(zero, "373B", "1154").wired_pid, "1154");
+        assert_eq!(choice_for(zero, "1234", "1155").wired_pid, "");
+        assert_eq!(choice_for(zero, "373B", "FFFF").wired_pid, "");
+    }
+
+    #[test]
     fn identity_codes_only_select_their_exact_models() {
         let (profiles, errors) = crate::battery::profiles::load(&[]);
         assert!(errors.is_empty(), "{errors:?}");
@@ -33362,19 +35687,21 @@ mod tests {
             assert_eq!(picked.candidates.len(), 6);
         }
 
-        // MCHOSE 3837:1015：配对本体 PID 0x2023/2024 → K87 V3，0x2025/2026 → G98 V3。
+        // MCHOSE 3837:1015：配对本体 PID 0x2023/2024 → K87 V3，0x2025/2026 → G98 V3，0x2029/202A → G87 V3。
         for (code, id) in [
             (0x2023u16, "mchose-k87-v3"),
             (0x2024, "mchose-k87-v3"),
             (0x2025, "mchose-g98-v3"),
             (0x2026, "mchose-g98-v3"),
+            (0x2029, "mchose-g87-v3"),
+            (0x202A, "mchose-g87-v3"),
         ] {
             let picked = pick("3837", "1015", "", Some(code), "", &models);
             assert_eq!(picked.selected.map(|model| model.id.as_str()), Some(id), "0x{code:04X}");
         }
         let unresolved = pick("3837", "1015", "", None, "", &models);
         assert_eq!(unresolved.selected.map(|model| model.id.as_str()), None);
-        assert_eq!(unresolved.candidates.len(), 2);
+        assert_eq!(unresolved.candidates.len(), 3);
         assert_eq!(models["mchose-g98-v3"].profile, "mchose-qhw-0900-keyboard");
         assert_eq!(models["mchose-k87-v3"].profile, "mchose-qhw-0900-keyboard");
         assert_eq!(models["mchose-g98-v3"].icon, "keyboard");
@@ -33491,15 +35818,15 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         let models = load(&profiles);
         for (id, label, pairs) in [
-            ("epos-h3pro", "EPOS H3PRO Hybrid 耳机", vec![("0303", "0101")]),
+            ("epos-h3pro", "音珀 EPOS H3PRO Hybrid 耳机", vec![("0303", "0101")]),
             (
                 "epos-gsp670",
-                "EPOS GSP 670 耳机",
+                "音珀 EPOS GSP 670 耳机",
                 vec![("0089", ""), ("0300", "008A")],
             ),
-            ("epos-gsa70s", "EPOS GSA 70S 耳机", vec![("0301", "")]),
-            ("epos-gtw270", "EPOS GTW 270 Hybrid 耳机", vec![("009E", "")]),
-            ("epos-h3-hybrid", "EPOS H3 Hybrid 耳机", vec![("0102", "")]),
+            ("epos-gsa70s", "音珀 EPOS GSA 70S 耳机", vec![("0301", "")]),
+            ("epos-gtw270", "音珀 EPOS GTW 270 Hybrid 耳机", vec![("009E", "")]),
+            ("epos-h3-hybrid", "音珀 EPOS H3 Hybrid 耳机", vec![("0102", "")]),
         ] {
             let model = models.get(id).unwrap_or_else(|| panic!("缺少型号 {id}"));
             assert_eq!(model.profile, "epos-capricorn", "{id}");
@@ -34832,7 +37159,7 @@ mod tests {
         }
         assert_eq!(
             models["glorious-model-o2-pro-258a"].label,
-            "Glorious Model O 2 PRO 4K/8K 鼠标"
+            "奥丁 Glorious Model O 2 PRO 4K/8K 鼠标"
         );
     }
 
@@ -35255,5 +37582,82 @@ mod tests {
         assert_eq!(models["beitop-kp40a"].profile, "beitong-kp40a");
         assert_eq!(models["beitop-kp40a"].known_ids[0].pid, "5146");
         assert_eq!(models["beitop-kp40a"].known_ids[0].wired_pid, "5145");
+    }
+
+    #[test]
+    fn brimdeck_and_other_20261228_models_resolve() {
+        let (profiles, errors) = crate::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let models = load(&profiles);
+
+        let by_profile = |profile: &str| {
+            models
+                .values()
+                .filter(|model| model.profile == profile)
+                .count()
+        };
+        assert_eq!(by_profile("mchose-qhw-wired"), 2);
+        assert_eq!(by_profile("aula-v9pro-plus"), 1);
+        assert_eq!(by_profile("sonix-f99-max"), 1);
+        assert_eq!(by_profile("sonix-f87-prov2d"), 1);
+        assert_eq!(by_profile("rongyuan-5026"), 2);
+        assert_eq!(by_profile("rongyuan-ext"), 68);
+
+        for (vid, pid, product, expected) in [
+            ("3837", "2025", "G98 V3", "mchose-g98-v3-wired"),
+            ("3837", "2023", "K87 V3", "mchose-k87-v3-wired"),
+            ("320F", "22BA", "AULA-V9Pro+", "aula-v9-pro-plus"),
+            ("05AC", "024F", "F99 MAX Dongle", "aula-f99-max"),
+            ("0C45", "FEFE", "AULA F87ProV2D Dongle", "aula-f87-pro-v2d"),
+            ("B6A4", "40C1", "SC580 EVO", "aula-sc580-evo"),
+            ("0B05", "1E32", "ROG HARP E II ACE MINI", "asus-rog-harpe-ii-ace-mini"),
+            ("3434", "D060", "Keychron M6", "keychron-m6-d060"),
+            ("362D", "FF09", "RIDLAG Owl X 8K", "ridlag-owl-x-8k"),
+            ("36F9", "F039", "S21GS", "xiberia-s21gs-f039"),
+            ("36F9", "C009", "XIBERIA K03S", "xiberia-k03s-actions"),
+            ("36F9", "F009", "CROCIRIS T7 GT", "xiberia-t7-gt-f009"),
+            ("36F9", "F027", "XIBERIA K03S V2 PRO", "xiberia-k03s-v2-pro"),
+            ("10D6", "4801", "XIBERIA K03S", "xiberia-k03s-10d6-4801"),
+            ("3151", "5026", "Veekos Shine 60", "veekos-shine60"),
+            ("3151", "4007", "", "rongyuan-ext-3151-4007"),
+            ("3151", "5029", "IROK MG68 ACE", "rongyuan-ext-3151-5029"),
+            ("39AB", "9019", "", "rongyuan-ext-39ab-9019"),
+            ("260D", "1135", "", "p12-260d-1135"),
+            ("260D", "1163", "", "p12-260d-1163"),
+            ("260D", "1238", "", "p12-260d-1238"),
+            ("260D", "1246", "", "p12-260d-1246"),
+            ("260D", "1258", "", "p12-260d-1258"),
+            ("260D", "1333", "", "p12-260d-1333"),
+            ("391D", "1023", "Dragonfly 3 Turbo", "vgn-dragonfly-3-turbo"),
+            ("391D", "1045", "Dragonfly 3 RT+", "vgn-dragonfly-3-rt-plus"),
+            ("1038", "183A", "Aerox 3", "steelseries-aerox-3-gen1"),
+            ("1915", "AE13", "", "p12b-ninjutso-sora-v2-1915-ae8a"),
+            ("1915", "AE15", "", "p12b-ninjutso-sora-v2-1915-ae8a"),
+            ("260D", "1117", "", "dareu-a950-pro-mg"),
+        ] {
+            assert_eq!(
+                pick(vid, pid, "", None, product, &models)
+                    .selected
+                    .map(|model| model.id.as_str()),
+                Some(expected),
+                "{vid}:{pid} {product}"
+            );
+        }
+
+        for (vid, pid, expected_model, expected_profile) in [
+            ("362D", "FF09", "ridlag-owl-x-8k", "skn-qinglong"),
+            ("1038", "183A", "steelseries-aerox-3-gen1", "steelseries-aerox-wireless"),
+            ("260D", "1117", "dareu-a950-pro-mg", "dareu-a950-air"),
+            ("1915", "AE13", "p12b-ninjutso-sora-v2-1915-ae8a", "ninjutso-sora-v2"),
+            ("1915", "AE15", "p12b-ninjutso-sora-v2-1915-ae8a", "ninjutso-sora-v2"),
+        ] {
+            let found = for_ids(vid, pid, "", &models);
+            assert!(
+                found
+                    .iter()
+                    .any(|model| model.id == expected_model && model.profile == expected_profile),
+                "{vid}:{pid} -> {expected_model}/{expected_profile}"
+            );
+        }
     }
 }

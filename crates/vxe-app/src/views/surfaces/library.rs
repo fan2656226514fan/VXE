@@ -383,7 +383,7 @@ impl Render for LibraryView {
             )
         };
         let tokens = theme.tokens;
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let style = ControlStyle::new(theme, metrics);
         // Keep the bare search editor's ink/caret on the current theme.
         self.search_field.update(cx, |field, cx| field.set_style(style, cx));
@@ -701,7 +701,7 @@ impl Render for LibraryView {
                                 if active { accent_fg } else { muted },
                             )),
                     )
-                    .press_feedback()
+                    .press_feedback(metrics)
                     .into_any_element(),
             );
         }

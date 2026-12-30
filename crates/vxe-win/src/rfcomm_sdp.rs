@@ -9,7 +9,7 @@
 use windows::Win32::Devices::Bluetooth::{AF_BTH, NS_BTH, SOCKADDR_BTH};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Networking::WinSock::{
-    LUP_FLUSHCACHE, LUP_RETURN_ADDR, LUP_RETURN_NAME, WSA_E_NO_MORE, WSAEFAULT, WSAGetLastError,
+    LUP_FLUSHCACHE, LUP_RETURN_ADDR, LUP_RETURN_NAME, WSAEFAULT, WSAGetLastError,
     WSALookupServiceBeginW, WSALookupServiceEnd, WSALookupServiceNextW, WSAQUERYSETW,
 };
 use windows::core::{GUID, PWSTR};
@@ -88,7 +88,7 @@ pub fn find_channels(service_class: GUID, kind: ServiceKind) -> Vec<SdpChannel> 
                 continue;
             }
             // `WSA_E_NO_MORE` 是正常收尾，其他错误同样没有可读的结果。
-            debug_assert!(error == WSA_E_NO_MORE || error.0 != 0);
+            debug_assert_ne!(error.0, 0, "WSALookupServiceNextW 失败后应设置非零错误码");
             break;
         }
         // SAFETY: `result` 指向 API 已填好的 `WSAQUERYSETW`，其内部指针在 `buffer`

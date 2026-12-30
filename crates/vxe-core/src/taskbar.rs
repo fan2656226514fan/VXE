@@ -120,14 +120,6 @@ impl TaskbarDeviceMode {
             _ => Self::All,
         }
     }
-
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Selected => "selected",
-        }
-    }
 }
 
 /// 托盘图标隐藏（`tray_taskbar_mode = taskbar`）时托盘闪烁不可用，
@@ -328,9 +320,6 @@ mod tests {
             ("SELECTED", TaskbarDeviceMode::All),
         ] {
             assert_eq!(TaskbarDeviceMode::parse(raw), mode, "{raw}");
-        }
-        for mode in [TaskbarDeviceMode::All, TaskbarDeviceMode::Selected] {
-            assert_eq!(TaskbarDeviceMode::parse(mode.as_str()), mode);
         }
     }
 

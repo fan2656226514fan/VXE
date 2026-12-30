@@ -433,8 +433,10 @@ pub struct BgEditorView {
     preview_key: Option<PreviewKey>,
     /// Key of the background bake currently requested, and its result channel.
     preview_pending: Option<PreviewKey>,
-    preview_rx: Option<Receiver<(PreviewKey, Arc<RenderImage>)>>,
+    preview_rx: Option<Receiver<(PreviewKey, Arc<RenderImage>, Option<(u16, Arc<RgbaImage>)>)>>,
     preview_pumping: bool,
+    preview_last_spawn: Option<std::time::Instant>,
+    preview_debounce_pending: bool,
     /// Bumped whenever the preview source changes; in-flight loads compare it.
     source_epoch: u64,
     source_loaded: bool,
@@ -485,7 +487,7 @@ impl BgEditorView {
         let has_image = images::background_exists();
         draft.has_image = has_image;
         let source = shared_wallpaper()
-            .unwrap_or_else(|| Arc::new(crate::views::fallback_wallpaper(theme)));
+            .unwrap_or_else(|| crate::views::fallback_wallpaper(theme));
         println!(
             "[bg] view ratio={:.2} dx={} dy={} blur={} dim={} rot={} custom={}",
             draft.ratio, draft.dx, draft.dy, draft.blur, draft.dim, draft.rotation, has_image
@@ -558,6 +560,8 @@ impl BgEditorView {
             preview_pending: None,
             preview_rx: None,
             preview_pumping: false,
+            preview_last_spawn: None,
+            preview_debounce_pending: false,
             source_epoch: 0,
             source_loaded: false,
             source_loading: false,
@@ -658,6 +662,32 @@ impl BgEditorView {
             // Keep the previous texture on screen until the new bake lands.
             return self.preview.clone();
         }
+        if self.preview_rx.is_some() {
+            // 已有一次预览在烘焙：合并到最新 key，结果返回后由下一帧补发，避免拖动时并发整窗烘焙。
+            return self.preview.clone();
+        }
+        const DRAG_PREVIEW_SPACING: Duration = Duration::from_millis(60);
+        if self.drag_origin.is_some()
+            && self
+                .preview_last_spawn
+                .is_some_and(|at| at.elapsed() < DRAG_PREVIEW_SPACING)
+        {
+            if !self.preview_debounce_pending {
+                self.preview_debounce_pending = true;
+                let weak = cx.weak_entity();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(DRAG_PREVIEW_SPACING)
+                        .await;
+                    let _ = weak.update(cx, |view, cx| {
+                        view.preview_debounce_pending = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return self.preview.clone();
+        }
         wallpaper.bg_blur *= blur_scale;
         let params = BackgroundParams {
             wallpaper,
@@ -665,29 +695,41 @@ impl BgEditorView {
         };
         let source = Arc::clone(&self.source);
         let rotation = self.draft.rotation;
+        let cached_rotated = if rotation != 0 && self.rotated_for == Some(rotation) {
+            self.rotated.clone()
+        } else {
+            None
+        };
+        let worker_rotated = cached_rotated.clone();
         let worker_source = Arc::clone(&source);
         let (sender, receiver) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("vxe-bg-preview".to_owned())
             .spawn(move || {
-                let source = if rotation == 0 {
-                    worker_source
+                let (source, rotated_result) = if rotation == 0 {
+                    (worker_source, None)
+                } else if let Some(rotated) = worker_rotated {
+                    (rotated, None)
                 } else {
-                    Arc::new(rotate_source(&worker_source, rotation))
+                    let rotated = Arc::new(rotate_source(&worker_source, rotation));
+                    (Arc::clone(&rotated), Some((rotation as u16, rotated)))
                 };
                 let preview = glass::bake_window(&source, &theme, pixels.0, pixels.1, 1.0, params);
-                let _ = sender.send((key, preview));
+                let _ = sender.send((key, preview, rotated_result));
             });
         match spawned {
             Ok(_) => {
                 self.preview_pending = Some(key);
                 self.preview_rx = Some(receiver);
+                self.preview_last_spawn = Some(std::time::Instant::now());
                 self.pump_preview(cx);
             }
             Err(_) => {
                 // Fall back to an inline bake if the worker thread can't start.
                 let source = if rotation == 0 {
                     source
+                } else if let Some(rotated) = cached_rotated {
+                    rotated
                 } else {
                     Arc::new(rotate_source(&source, rotation))
                 };
@@ -733,12 +775,17 @@ impl BgEditorView {
     }
 
     fn poll_preview_worker(&mut self, window: &Window) {
-        let Some(receiver) = self.preview_rx.as_ref() else {
+        let Some(receiver) = self.preview_rx.take() else {
             return;
         };
         match receiver.try_recv() {
-            Ok((key, preview)) => {
-                self.preview_rx = None;
+            Ok((key, preview, rotated_result)) => {
+                if let Some((rotated_for, rotated)) = rotated_result
+                    && self.draft.rotation == rotated_for
+                {
+                    self.rotated_for = Some(rotated_for);
+                    self.rotated = Some(rotated);
+                }
                 if self.preview_pending != Some(key) {
                     // A newer request replaced this bake; the next render starts it.
                     self.preview_pending = None;
@@ -750,9 +797,10 @@ impl BgEditorView {
                 }
                 self.preview_key = Some(key);
             }
-            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Empty) => {
+                self.preview_rx = Some(receiver);
+            }
             Err(TryRecvError::Disconnected) => {
-                self.preview_rx = None;
                 self.preview_pending = None;
             }
         }
@@ -794,6 +842,7 @@ impl BgEditorView {
         self.preview_key = None;
         self.preview_pending = None;
         self.preview_rx = None;
+        self.preview_last_spawn = None;
         self.source_epoch = self.source_epoch.wrapping_add(1);
     }
 
@@ -801,7 +850,7 @@ impl BgEditorView {
     fn use_builtin_source(&mut self, cx: &Context<Self>) {
         let theme = Theme::from_id(self.state.read(cx).theme);
         self.source = shared_wallpaper()
-            .unwrap_or_else(|| Arc::new(crate::views::fallback_wallpaper(theme)));
+            .unwrap_or_else(|| crate::views::fallback_wallpaper(theme));
         self.source_loaded = true;
         self.invalidate_preview();
     }
@@ -1036,7 +1085,7 @@ impl BgEditorView {
             )
         };
         let pal = crate::views::minimal_style::pal(theme_id);
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let ink: Hsla = pal.ink;
         let ink2: Hsla = pal.ink2;
         let ink3: Hsla = pal.ink3;
@@ -1146,7 +1195,7 @@ impl Render for BgEditorView {
             )
         };
         let tokens = theme.tokens;
-        let metrics = window_motion::metrics(Metrics::default(), &motion);
+        let metrics = window_motion::metrics(Metrics::default());
         let style = ControlStyle::new(theme, metrics);
         for field in &self.pan_fields {
             if field.read(cx).style() != style {

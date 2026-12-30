@@ -75,6 +75,7 @@ impl ColorKey {
 }
 
 /// `colorHex(key, fallback)`：未知 / 空色名回落 `fallback`（默认 `var(--accent)`）。
+#[cfg(test)]
 pub fn color_hex(key: Option<&str>, fallback: &str) -> String {
     match key.and_then(ColorKey::from_str) {
         Some(color) => color.hex().to_owned(),

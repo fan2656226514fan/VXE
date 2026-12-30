@@ -84,7 +84,25 @@ fn scale_battery_value(
     Some(percent.clamp(0, 100) as u8)
 }
 
-fn open_zero_access(path: &str) -> Option<HANDLE> {
+/// 零权限打开的 HID 句柄守卫：离开作用域时关闭一次。
+struct ZeroAccessHandle(HANDLE);
+
+impl ZeroAccessHandle {
+    fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for ZeroAccessHandle {
+    fn drop(&mut self) {
+        // SAFETY: 句柄由 open_zero_access 的 CreateFileW 成功打开，仅在这里关闭。
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn open_zero_access(path: &str) -> Option<ZeroAccessHandle> {
     let wide: Vec<u16> = std::ffi::OsStr::new(path)
         .encode_wide()
         .chain(std::iter::once(0))
@@ -100,7 +118,10 @@ fn open_zero_access(path: &str) -> Option<HANDLE> {
             None,
         )
     };
-    handle.ok().filter(|handle| !handle.is_invalid())
+    handle
+        .ok()
+        .filter(|handle| !handle.is_invalid())
+        .map(ZeroAccessHandle)
 }
 
 fn product_string(handle: HANDLE) -> String {
@@ -189,10 +210,6 @@ fn read_battery_from(
         if !ok {
             continue;
         }
-        // 全零报告没有可采信的数据（空描述符或未初始化的副本）。
-        if buffer.len() > 1 && buffer[1..].iter().all(|byte| *byte == 0) {
-            continue;
-        }
         let mut value = 0u32;
         let status = unsafe {
             HidP_GetUsageValue(
@@ -215,28 +232,37 @@ fn read_battery_from(
     None
 }
 
+fn supported_usage_page(page: u16) -> bool {
+    page != 0x84 && page != 0x0D
+}
+
 fn read_path(path: &str) -> Option<(String, String, String, String, u8)> {
     let (vid, pid, is_bluetooth) = hid::parse_ids(path);
     if vid.is_empty() || pid.is_empty() || is_bluetooth {
         return None;
     }
     let handle = open_zero_access(path)?;
+    read_handle(&handle, &vid, &pid).map(|(label, icon, level)| (vid, pid, label, icon, level))
+}
+
+/// 用已打开的零权限句柄读取电池字段；失败时句柄由调用方的守卫关闭。
+fn read_handle(handle: &ZeroAccessHandle, vid: &str, pid: &str) -> Option<(String, String, u8)> {
+    if vid.is_empty() || pid.is_empty() {
+        return None;
+    }
     let mut preparsed = PHIDP_PREPARSED_DATA::default();
-    let got = unsafe { HidD_GetPreparsedData(handle, &mut preparsed) };
+    let got = unsafe { HidD_GetPreparsedData(handle.raw(), &mut preparsed) };
     if !got {
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
         return None;
     }
     let mut caps = windows::Win32::Devices::HumanInterfaceDevice::HIDP_CAPS::default();
     let status = unsafe { HidP_GetCaps(preparsed, &mut caps) };
     let mut reading = None;
-    if status == HIDP_STATUS_SUCCESS && caps.UsagePage != 0x84 && caps.UsagePage != 0x85 && caps.UsagePage != 0x0D {
+    if status == HIDP_STATUS_SUCCESS && supported_usage_page(caps.UsagePage) {
         let apple = vid.eq_ignore_ascii_case("05AC");
         let feature = value_caps(preparsed, HidP_Feature, caps.NumberFeatureValueCaps);
         if let Some(level) = read_battery_from(
-            handle,
+            handle.raw(),
             preparsed,
             HidP_Feature,
             &feature,
@@ -247,7 +273,7 @@ fn read_path(path: &str) -> Option<(String, String, String, String, u8)> {
         } else {
             let input = value_caps(preparsed, HidP_Input, caps.NumberInputValueCaps);
             if let Some(level) = read_battery_from(
-                handle,
+                handle.raw(),
                 preparsed,
                 HidP_Input,
                 &input,
@@ -258,18 +284,16 @@ fn read_path(path: &str) -> Option<(String, String, String, String, u8)> {
             }
         }
         if let Some(level) = reading {
-            let label = product_string(handle);
+            let label = product_string(handle.raw());
             let icon = icon_for(caps.UsagePage, caps.Usage, &label);
             unsafe {
                 let _ = HidD_FreePreparsedData(preparsed);
-                let _ = CloseHandle(handle);
             }
-            return Some((vid, pid, label, icon, level));
+            return Some((label, icon, level));
         }
     }
     unsafe {
         let _ = HidD_FreePreparsedData(preparsed);
-        let _ = CloseHandle(handle);
     }
     None
 }
@@ -324,12 +348,8 @@ pub fn diagnose_target(addr: &str) -> crate::diag::TargetProbe {
             "接口在场，但打开失败",
         );
     };
-    // SAFETY: handle 由 open_zero_access 成功打开且只在这里关闭一次。
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
-    match read_path(trimmed) {
-        Some((_vid, _pid, label, _icon, level)) => TargetProbe::present(
+    match read_handle(&handle, &vid, &pid) {
+        Some((label, _icon, level)) => TargetProbe::present(
             Ok(Some((level, false))),
             format!(
                 "标准 HID 电池字段 API 读取成功：{label}（{vid}:{pid}）电量 {level}%"
@@ -344,6 +364,14 @@ pub fn diagnose_target(addr: &str) -> crate::diag::TargetProbe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usage_page_allows_battery_system_0x85_and_skips_reserved_pages() {
+        assert!(super::supported_usage_page(0x06));
+        assert!(super::supported_usage_page(0x85));
+        assert!(super::supported_usage_page(0x01));
+        assert!(!super::supported_usage_page(0x84));
+        assert!(!super::supported_usage_page(0x0D));
+    }
     use super::{PROFILE_ID, battery_usage, scale_battery_value};
 
     #[test]
