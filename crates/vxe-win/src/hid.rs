@@ -4687,14 +4687,26 @@ pub fn wired_connected(dev: &DeviceSpec) -> bool {
     false
 }
 
-fn matches_profile_pid(device: &HidDevice, profile: &Profile) -> bool {
+fn matches_profile_pid(device: &HidDevice, dev: &DeviceSpec, profile: &Profile) -> bool {
     // New filtered protocols never widen a read to another product of the vendor.
-    !profile.request.read_matching
-        || profile.known_ids.iter().any(|id| {
-            device.vid.eq_ignore_ascii_case(&id.vid)
-                && (device.pid.eq_ignore_ascii_case(&id.pid)
-                    || (!id.wired_pid.is_empty() && device.pid.eq_ignore_ascii_case(&id.wired_pid)))
-        })
+    // 设备条目里显式绑定的有线 VID:PID 不是"放宽"：过滤协议（上游 v3.7.4 起
+    // atk-f1-family 开了 read_matching）若先删掉有线接口，插线充电时读取会一直
+    // 落在无线接收器一侧的冻结旧值上，而不是有线接口的实时回包。
+    if !profile.request.read_matching {
+        return true;
+    }
+    let (wired_vid, wired_pid) = wired_identity(dev);
+    if !wired_pid.is_empty()
+        && device.vid.eq_ignore_ascii_case(wired_vid)
+        && device.pid.eq_ignore_ascii_case(wired_pid)
+    {
+        return true;
+    }
+    profile.known_ids.iter().any(|id| {
+        device.vid.eq_ignore_ascii_case(&id.vid)
+            && (device.pid.eq_ignore_ascii_case(&id.pid)
+                || (!id.wired_pid.is_empty() && device.pid.eq_ignore_ascii_case(&id.wired_pid)))
+    })
 }
 
 /// 协议自身的回包约束能否证明「0」是真实读数而不是空帧/全零。
@@ -5163,7 +5175,7 @@ fn read_evision_keyboard(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResu
         .into_iter()
         .filter(|interface| interface_ok(interface, &vid, rule, want_bluetooth))
         .filter(|interface| matches_instance_for(&interface.dev, dev))
-        .filter(|interface| matches_profile_pid(&interface.dev, profile))
+        .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
         .filter(|interface| profile_interface_ok(profile, interface))
         .collect();
     let mut ordered: Vec<&Interface> = Vec::new();
@@ -5418,7 +5430,7 @@ fn read_hero68_air(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
         .find(|interface| {
             interface_ok(interface, &vid, rule, want_bluetooth)
                 && matches_instance_for(&interface.dev, dev)
-                && matches_profile_pid(&interface.dev, profile)
+                && matches_profile_pid(&interface.dev, dev, profile)
                 && profile_interface_ok(profile, interface)
         })?;
     let handle = open_path_with(&interface.dev.path, Access::Write, true)?;
@@ -5496,7 +5508,7 @@ fn read_razer_90b(dev: &DeviceSpec, profile: &Profile) -> Option<ReadResult> {
         .into_iter()
         .filter(|interface| interface_ok(interface, &vid, rule, want_bluetooth))
         .filter(|interface| matches_instance_for(&interface.dev, dev))
-        .filter(|interface| matches_profile_pid(&interface.dev, profile))
+        .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
         .collect();
     let all: Vec<&Interface> = matching.iter().collect();
     if all.is_empty() {
@@ -5656,7 +5668,7 @@ fn custom_interfaces(dev: &DeviceSpec, profile: &Profile) -> Vec<Interface> {
             .into_iter()
             .filter(|interface| interface_ok(interface, &vid, rule, want_bluetooth))
             .filter(|interface| matches_instance_for(&interface.dev, dev))
-            .filter(|interface| matches_profile_pid(&interface.dev, profile))
+            .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
             .filter(|interface| profile_interface_ok(profile, interface))
             .collect();
     let mut ordered: Vec<&Interface> = Vec::new();
@@ -13584,7 +13596,7 @@ fn read_once(dev: &DeviceSpec, profile: &Profile) -> ReadResult {
     let mut all: Vec<Interface> = matching
         .into_iter()
         .filter(|interface| matches_instance_for(&interface.dev, dev))
-        .filter(|interface| matches_profile_pid(&interface.dev, profile))
+        .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
         .collect();
     // 插线时优先走有线 PID 接口：其充电状态按有线定义，避免先命中仍在场的接收器。
     if !wired_pid.is_empty() {
@@ -13738,7 +13750,7 @@ pub fn probe_exchange(dev: &DeviceSpec, profile: &Profile) -> Option<ProbeReply>
             .filter(|interface| interface_ok(interface, &vid, rule, want_bluetooth))
             .filter(|interface| profile_interface_ok(profile, interface))
             .filter(|interface| matches_instance_for(&interface.dev, dev))
-            .filter(|interface| matches_profile_pid(&interface.dev, profile))
+            .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
             .collect();
     let mut ordered: Vec<&Interface> = Vec::new();
     if (!pid.is_empty() || !wired_pid.is_empty()) && !rule.require_pid_hit {
@@ -14055,7 +14067,7 @@ pub fn passive_path(dev: &DeviceSpec, profile: &Profile) -> Option<(String, u16)
             .into_iter()
             .filter(|interface| interface_ok(interface, &vid, rule, want_bluetooth))
             .filter(|interface| matches_instance_for(&interface.dev, dev))
-            .filter(|interface| matches_profile_pid(&interface.dev, profile))
+            .filter(|interface| matches_profile_pid(&interface.dev, dev, profile))
             .filter(|interface| profile_interface_ok(profile, interface))
             .collect();
     if !rule.require_pid_hit
@@ -14210,7 +14222,7 @@ pub fn classify_interface(
     if !matches_instance_for(&interface.dev, dev) {
         return Err("实例与配置不一致（同 VID:PID 的另一实例）".to_string());
     }
-    if !matches_profile_pid(&interface.dev, profile) {
+    if !matches_profile_pid(&interface.dev, dev, profile) {
         return Err("PID 不在该协议的过滤列表中".to_string());
     }
     Ok(())
@@ -14957,6 +14969,7 @@ mod tests {
         parse_pmo_battery_level, parse_rainy75_v2, wlmouse_4k_request, parse_wlmouse_4k,
         LEVEL_UNKNOWN_CHARGING, is_bluetooth_instance, is_usb_instance, parse_iton_l8_air,
         retries_silent, usb_instance_has, wired_identity, matches_instance_for,
+        matches_profile_pid,
         akko_request, crc16_akko, parse_akko_link, parse_akko_battery,
         parse_ajazz_5c2f, parse_ajazz_ahub_awake, parse_ajazz_ahub_battery, AhubReply,
         ajazz_ahub_request, ajazz_ahub_is_cable, parse_alienware_pro,
@@ -18852,6 +18865,55 @@ mod tests {
             (100, true),
             "另一台设备首次满电不应复用 dev-a 的缓存"
         );
+    }
+
+    #[test]
+    fn atk_x1_ultimate_wired_charging_reply_parses_95() {
+        let (table, errors) = vxe_core::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["atk-f1-family"];
+        // 2027-01 真机有线充电回包（373B:103D，FF02:0002，17 字节）：
+        // offset 6=0x5F(95%)、offset 7=0x01 充电中、8..9=0x1082(4226mV)、
+        // 校验字节 16=0x55（85-sum8）。
+        let wired_reply = [
+            0x08, 0x04, 0x00, 0x00, 0x00, 0x02, 0x5F, 0x01, 0x10, 0x82, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x55,
+        ];
+        let (level, charging) = parse_report_pid(profile, &wired_reply, true, Some("103D"));
+        assert_eq!(level, Some(95));
+        assert!(charging);
+        // 2026-12-22 真机 2.4G 未充电回包：同样 95%，充电位为 0。
+        let dongle_reply = [
+            0x08, 0x04, 0x00, 0x00, 0x00, 0x02, 0x5F, 0x00, 0x0F, 0xEC, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0xED,
+        ];
+        let (level, charging) = parse_report_pid(profile, &dongle_reply, false, Some("101B"));
+        assert_eq!(level, Some(95));
+        assert!(!charging);
+    }
+
+    #[test]
+    fn wired_pid_passes_filtered_profile_pid_gate() {
+        let (table, errors) = vxe_core::battery::profiles::load(&[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let profile = &table["atk-f1-family"];
+        // 上游 v3.7.4 起 atk-f1-family 是过滤协议（read_matching=true）：
+        // 配置绑定的有线 PID 必须放行，否则插线时有线接口先被 known_ids
+        // 过滤删掉，读取永远落在接收器一侧的冻结旧值上。
+        let mut spec = vxe_core::battery::DeviceSpec::default();
+        spec.vid = "373B".into();
+        spec.pid = "101B".into();
+        spec.wired_pid = "103D".into();
+        let dongle = virtual_interface("373B", "101B", "", 0xFF02, 0x0002, 17, 17).dev;
+        let wired = virtual_interface("373B", "103D", "", 0xFF02, 0x0002, 17, 17).dev;
+        assert!(matches_profile_pid(&dongle, &spec, profile));
+        assert!(matches_profile_pid(&wired, &spec, profile));
+        // 未配置有线绑定时仍按 known_ids 收窄：有线 PID 不放行，
+        // 同厂其它型号（373B:9999）依旧被过滤，不发生"放宽"。
+        spec.wired_pid.clear();
+        assert!(!matches_profile_pid(&wired, &spec, profile));
+        let stranger = virtual_interface("373B", "9999", "", 0xFF02, 0x0002, 17, 17).dev;
+        assert!(!matches_profile_pid(&stranger, &spec, profile));
     }
 
     #[test]
